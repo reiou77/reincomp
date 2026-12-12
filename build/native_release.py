@@ -150,7 +150,8 @@ def prepare_windows_pod_files(pods, bunker):
 
 
 def add_desktop_pages(app):
-    """Give Pod Programs the desktop Display page and its timeline links to the Archive."""
+    """Adapt the packaged Pod Programs pages for both desktop players."""
+    run(sys.executable, NATIVE/'startup_backport.py', app)
     templates = app/'web/templates'
     shutil.copy2(NATIVE/'desktop-display.html', templates)
     # The launcher's home page and the in-game Bunker already open the Archive.

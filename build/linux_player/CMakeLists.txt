@@ -11,12 +11,17 @@ endif()
 set(bunker_core "${BUNKER}/android/app/src/main/cpp")
 set(header_builder "${root}/build/native_player/header_button.py")
 set(header_source "${CMAKE_CURRENT_BINARY_DIR}/bunker_button.c")
+set(startup_builder "${root}/build/native_player/startup_backport.py")
+set(controller_source "${CMAKE_CURRENT_BINARY_DIR}/controller_actions.c")
+add_custom_command(OUTPUT "${controller_source}"
+    COMMAND "${Python3_EXECUTABLE}" "${startup_builder}" "${bunker_core}" "${CMAKE_CURRENT_BINARY_DIR}"
+    DEPENDS "${startup_builder}" "${root}/build/native_player/bunker-1.17.3-startup.patch" "${bunker_core}/controller_actions.c" VERBATIM)
 add_custom_command(OUTPUT "${header_source}"
     COMMAND "${Python3_EXECUTABLE}" "${header_builder}" "${bunker_core}" "${header_source}"
     DEPENDS "${header_builder}" "${bunker_core}/bunker_button.c" VERBATIM)
 set(bunker_sources
     "${header_source}" "${bunker_core}/bunker_button_layout.c" "${bunker_core}/arena_season.c" "${bunker_core}/big_hunt_season.c"
-    "${bunker_core}/controller_rules.c" "${bunker_core}/controller_actions.c"
+    "${bunker_core}/controller_rules.c" "${controller_source}"
     "${bunker_core}/voice_language.c" "${bunker_core}/voice_language_step.c" "${bunker_core}/roulette_ads.c" "${bunker_core}/title_now.c"
     "${bunker_core}/free_cam.c" "${bunker_core}/free_cam_pose.c" "${bunker_core}/free_cam_ui.c")
 set_source_files_properties(${bunker_sources} PROPERTIES COMPILE_OPTIONS "-std=gnu11")

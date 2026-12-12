@@ -9,6 +9,7 @@ from follow_path import build as follow_path, build_scroll
 from header_button import adapted_source, header_source
 from liveness import build as liveness
 from metadata_accessors import lower
+from startup_backport import stage_controller
 
 SOURCE = Path(__file__).resolve().parent
 ROOT = SOURCE.parents[1]
@@ -93,8 +94,9 @@ def compile_adapter(work, dest, cxx, flags, original, bunker, abi):
     modules = []
     for name in ('title_now','badge_pace','arena_season','big_hunt_season','render_pace','flying_mom',
                  'roulette_ads','bunker_button_layout','controller_rules','controller_actions','free_cam','free_cam_pose','free_cam_ui'):
+        source = stage_controller(mobile, work) if name == 'controller_actions' else mobile/(name+'.c')
         obj = work/(name+'.o')
-        run(cxx,'-x','c','-std=gnu11','-O2','-c',mobile/(name+'.c'),'-o',obj)
+        run(cxx,'-x','c','-std=gnu11','-O2','-I'+str(mobile),'-c',source,'-o',obj)
         modules.append(obj)
     # MethodInfo contains a guest address. Enter the original method through
     # the VM, and free its returned type name with the matching allocator.

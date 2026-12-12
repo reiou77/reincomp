@@ -3,6 +3,10 @@
 What changed, newest first, by date and area. A release's heading comes
 above the dated sections it holds.
 
+## Unreleased
+
+- **Startup.** On Windows and Linux, enable **Skip splash screens and startup videos** in **Pod Programs → Mods → Startup** to skip the opening screens and automatic login movies. The change takes effect on the next launch.
+
 ## 0.7.3 (2026-12-12)
 
 Includes [Bunker 1.17.3](https://github.com/veritr1x/bunker/releases/tag/v1.17.3).

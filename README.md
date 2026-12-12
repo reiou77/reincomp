@@ -137,6 +137,13 @@ account port 6865. Saved changes apply the next time Lunar Tear starts.
   flag will connect to the running server. Bunker's `docs/REMOTE.md` covers
   the phones and tablets.
 
+## Startup
+
+In **Bunker → Pod Programs → Mods → Startup**, turn on **Skip splash screens and startup videos** and select **Save**.
+The next launch skips the opening notice, logos, sound reminder and automatic login movies.
+You still get **Tap to Start**, and you can watch story movies and title-screen replays as usual.
+The option is off by default. Uncheck it and save to restore the intro.
+
 ## Controls
 
 - Mouse or touch: tap and drag.
