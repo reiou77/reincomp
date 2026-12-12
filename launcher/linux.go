@@ -456,9 +456,14 @@ func linuxCommand(game, root, data, view, home string, window bool, display disp
 	cmd := exec.Command(game, append(args, linuxUnityArgs...)...)
 	cmd.Dir = filepath.Dir(game)
 	cmd.Env = append(os.Environ(), "REINCOMP_INSTALL_ROOT="+root, "REINCOMP_PLAYER_DATA="+data,
-		"REINCOMP_LAUNCHER_URL="+home, "REINCOMP_VIEW_STATE="+view, "REINCOMP_DISPLAY_FILE="+linuxDisplayFile(data))
+		"REINCOMP_LAUNCHER_URL="+home, "REINCOMP_VIEW_STATE="+view, "REINCOMP_DISPLAY_FILE="+linuxDisplayFile(data), display.colorEnvironment())
 	if window {
 		cmd.Env = append(cmd.Env, "REINCOMP_VIEW_SOCKET="+linuxViewSocket(data))
+	}
+	if display.hdr && !display.software && os.Getenv("SDL_OPENGL_LIBRARY") == "" {
+		// GameAssembly exports SDL's GLX swap entry point. Its libGL
+		// dependency supplies the normal graphics driver for this process.
+		cmd.Env = append(cmd.Env, "SDL_OPENGL_LIBRARY="+filepath.Join(cmd.Dir, "GameAssembly.so"))
 	}
 	if display.software {
 		cmd.Env = append(cmd.Env, softwareEnvironment(true)...)
@@ -498,6 +503,9 @@ func writeLinuxDisplay(data string, display displaySettings) error {
 	// supersample is the percent of the window the scene is drawn at (150 or 200), 0 for off (supersample.cpp).
 	state := fmt.Sprintf("width=%d\nheight=%d\nmode=%s\nfps=%s\ntexture_skip=%s\neffects_off=%d\nidle=%d\nsupersample=%d\n",
 		width, height, display.windowMode, display.fps, skip, display.effectsOff, idle, display.supersample)
+	state += fmt.Sprintf("shadow_map=%d\nshadow_strength=%d\nshadow_detail=%d\n",
+		display.shadowMap, display.shadowStrength, display.shadowDetail)
+	state += "profile=" + display.colorProfile() + "\n"
 	path := linuxDisplayFile(data)
 	if err := os.WriteFile(path+".part", []byte(state), 0644); err != nil {
 		return err

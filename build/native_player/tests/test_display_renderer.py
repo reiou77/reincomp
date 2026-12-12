@@ -103,6 +103,117 @@ class RendererPage(unittest.TestCase):
         self.assertIn('<div id="software-note" hidden>', html)
         self.assertIn('<div id="upscaler">', html)
 
+    def test_hdr(self):
+        client = self.page(upscalers=False)
+        html = client.get("/display").text
+        self.assertIn('id="hdr-controls" hidden', html)
+        self.assertIn('Scene HDR', html)
+        self.assertIn('F9', html)
+        self.assertIn('value="160"', html)
+        self.assertIn('for="hdr_color">100%</output>', html)
+        self.assertIn('for="hdr_hue">0°</output>', html)
+        self.assertIn('for="hdr_warmth">0</output>', html)
+        self.assertIn('id="hdr-reset"', html)
+        form = self.form(upscale="off", hdr="on", hdr_peak=1450, hdr_paper=220, hdr_ui=170, hdr_color=125,
+                         hdr_hue=-37, hdr_warmth=12, hdr_contrast=124, hdr_midtones=86)
+        self.assertEqual(client.post("/display", data=form, follow_redirects=False).status_code, 303)
+        html = client.get("/display").text
+        self.assertIn('<div id="hdr-controls">', html)
+        self.assertIn('1450 nits', html)
+        self.assertIn('for="hdr_color">125%</output>', html)
+        self.assertIn('for="hdr_hue">-37°</output>', html)
+        self.assertIn('for="hdr_warmth">12</output>', html)
+        self.assertIn('for="hdr_contrast">124%</output>', html)
+        self.assertIn('for="hdr_midtones">86%</output>', html)
+        client.post("/display", data=self.form(upscale="off", renderer="software"))
+        self.assertIn('id="hdr-settings" hidden', client.get("/display").text)
+        for line in ("hdr=on", "hdr_peak=1450", "hdr_paper=220", "hdr_ui=170", "hdr_color=125",
+                     "hdr_hue=-37", "hdr_warmth=12", "hdr_contrast=124", "hdr_midtones=86"):
+            self.assertIn(line, self.conf.read_text().splitlines())
+
+    def test_hdr_color_limits_and_older_settings(self):
+        client = self.page("hdr=on\nhdr_color=125\nhdr_paper=260\n")
+        html = client.get("/display").text
+        self.assertIn('for="hdr_color">125%</output>', html)
+        self.assertIn('for="hdr_midtones">100%</output>', html)
+        for endpoint in (3, 4):
+            values = {item[0]: item[endpoint] for item in desktop_display.HDR_COLORS}
+            response = client.post("/display", data=self.form(**values), follow_redirects=False)
+            self.assertEqual(response.status_code, 303)
+            lines = self.conf.read_text().splitlines()
+            self.assertIn("hdr_paper=260", lines)
+            for key, value in values.items():
+                self.assertIn(f"{key}={value}", lines)
+
+    def test_invalid_hdr(self):
+        client = self.page("hdr=invalid\nhdr_paper=7\nhdr_peak=99999\nhdr_ui=no\n")
+        html = client.get("/display").text
+        for level in (400, 160, 140):
+            self.assertIn(f"{level} nits", html)
+        before = self.conf.read_bytes()
+        for bad in ({"hdr": "unknown"}, {"hdr_peak": 0}, {"hdr_paper": 401}, {"hdr_ui": -1},
+                    {"hdr_color": -1}, {"hdr_color": 201}, {"hdr_hue": -181}, {"hdr_hue": 181},
+                    {"hdr_contrast": 49}, {"hdr_midtones": 151}, {"hdr_warmth": -101}, {"hdr_warmth": 101}):
+            client.post("/display", data=self.form(**bad))
+            self.assertEqual(self.conf.read_bytes(), before)
+
+    def test_hdr_and_sdr_color_on_both_players(self):
+        for platform in ("linux", "win32"):
+            with self.subTest(platform=platform), mock.patch.object(desktop_display.sys, "platform", platform):
+                client = self.page("hdr=off\n")
+                html = client.get("/display").text
+                self.assertIn('id="hdr-controls" hidden', html)
+                self.assertIn('id="hdr-colors" role="group"', html)
+                self.assertIn('for="hdr_color">100%</output>', html)
+                for mode in ("on", "off"):
+                    form = self.form(hdr=mode, hdr_peak=900, hdr_ui=210, hdr_paper=260, hdr_color=100,
+                                     hdr_hue=-17, hdr_warmth=31, hdr_contrast=89, hdr_midtones=105)
+                    response = client.post("/display", data=form, follow_redirects=False)
+                    self.assertEqual(response.status_code, 303)
+                    fields = dict(line.split("=", 1) for line in self.conf.read_text().splitlines())
+                    for name, value in form.items():
+                        if name.startswith("hdr"):
+                            self.assertEqual(fields[name], str(value))
+                    self.assertIn('for="hdr_hue">-17°</output>', client.get("/display").text)
+
+    def test_3d_shadows_on_both_players(self):
+        for platform in ("linux", "win32"):
+            with self.subTest(platform=platform), mock.patch.object(desktop_display.sys, "platform", platform):
+                client = self.page("hdr_color=100\n")
+                html = client.get("/display").text
+                self.assertIn('id="shadow-controls"', html)
+                self.assertIn('value="0" selected>Game default</option>', html)
+                self.assertIn('for="shadow_strength">100%</output>', html)
+                self.assertIn('for="shadow_detail">0%</output>', html)
+                response = client.post("/display", data=self.form(
+                    upscale="off", renderer="software", shadow_map="2048", shadow_strength=115, shadow_detail=30))
+                self.assertIn('value="2048" selected>High (2048)</option>', response.text)
+                self.assertIn('for="shadow_strength">115%</output>', response.text)
+                self.assertIn('for="shadow_detail">30%</output>', response.text)
+                # A save from an older form must preserve the new keys.
+                client.post("/display", data=self.form(upscale="off", shadows="off"))
+                lines = self.conf.read_text().splitlines()
+                self.assertIn("shadows=off", lines)
+                for setting in ("shadow_map=2048", "shadow_strength=115", "shadow_detail=30"):
+                    self.assertEqual(lines.count(setting), 1)
+                self.assertIn("hdr_color=100", lines)
+                self.assertIn('id="shadow-cast" hidden', client.get("/display").text)
+                client.post("/display", data=self.form(
+                    upscale="off", shadow_map="4096", shadow_strength=0, shadow_detail=100))
+                self.assertIn("shadow_strength=0", self.conf.read_text().splitlines())
+
+    def test_invalid_shadow_options_do_not_replace_settings(self):
+        client = self.page("shadow_map=1025\nshadow_strength=bad\nshadow_detail=-3\n")
+        html = client.get("/display").text
+        self.assertIn('value="0" selected>Game default</option>', html)
+        self.assertIn('for="shadow_strength">100%</output>', html)
+        self.assertIn('for="shadow_detail">0%</output>', html)
+        before = self.conf.read_bytes()
+        for change in ({"shadow_map": "3000"}, {"shadow_strength": -1}, {"shadow_strength": 151},
+                       {"shadow_detail": -1}, {"shadow_detail": 101}):
+            client.post("/display", data=self.form(**change))
+            self.assertEqual(self.conf.read_bytes(), before)
+
     def test_software_hides_the_upscalers_and_says_why(self):
         html = self.page("upscale=dlss\nrenderer=software\n").get("/display").text
         self.assertIn('<option value="software" selected>', html)

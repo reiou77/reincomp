@@ -9,6 +9,16 @@ import (
 	"unsafe"
 )
 
+// The 64-bit player unpacks four unsigned 16-bit fields per word. Bias
+// the two signed values so even a zero-saturation preset is unambiguous.
+func (display displaySettings) hdrMessage() (uintptr, uintptr) {
+	pack := func(a, b, c, d int) uintptr {
+		return uintptr(uint64(a) | uint64(b)<<16 | uint64(c)<<32 | uint64(d)<<48)
+	}
+	return pack(display.hdrPeak, display.hdrPaper, display.hdrUI, display.hdrColor),
+		pack(display.hdrHue+180, display.hdrWarmth+100, display.hdrContrast, display.hdrMidtones)
+}
+
 func init() {
 	hideHelperWindow = func(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true} }
 	closePlayerWindow = closeUnityWindow
@@ -41,6 +51,14 @@ func init() {
 				result, _, _ := send.Call(window, 0x8000+0x371, flags, uintptr(uint32(w)<<16|uint32(h)),
 					2, 400, uintptr(unsafe.Pointer(&accepted)))
 				if result != 0 && accepted == 1 {
+					// The player consumes 3D lighting settings on its main thread in
+					// both SDR and HDR. Older players ignore this message.
+					send.Call(window, 0x8000+0x375, uintptr(display.shadowMap),
+						uintptr(display.shadowStrength|display.shadowDetail<<16), 2, 400, uintptr(unsafe.Pointer(&accepted)))
+					// The same message carries SDR scene color on displays without HDR.
+					levels, colors := display.hdrMessage()
+					send.Call(window, 0x8000+0x374, levels, colors,
+						2, 400, uintptr(unsafe.Pointer(&accepted)))
 					return nil
 				}
 				if result != 0 && accepted == ^uintptr(0) {

@@ -33,6 +33,7 @@
 #include "bunker_events.h"
 #include "bunker_pointer.h"
 #include "header_button.h"
+#include "hdr_linux.h"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -564,6 +565,13 @@ public:
         if (pc == il2cpp_thread_detach || pc == il2cpp_shutdown) {
             auto owner=pthread_self();
             if (pthread_equal(owner,subclassOwner.load())) subclassOwner.store(pthread_t{});
+        }
+        if (pc==il2cpp_shutdown && hdr::requested) hdr::shutdown();
+        if (pc==il2cpp_runtime_invoke && args[0] && !args[1] && hdr::requested &&
+            reinterpret_cast<void *>(args[0])==hdr::pipeline.load()) {
+            auto result=run(pc,args);
+            if (!args[3] || !*reinterpret_cast<void **>(args[3])) hdr::afterCamera(hdr::issue,hdr::menu);
+            return result;
         }
         if (traceCalls && pc==il2cpp_runtime_invoke && args[0]) {
             bool first;

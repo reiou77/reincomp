@@ -5,7 +5,7 @@
 // key=value lines: width, height, mode (windowed, borderless, exclusive), fps
 // (a number or "game"; above 30 the game's render interval is repaired, see
 // frame_rate.h), texture_skip, effects_off, idle, supersample (the percent of
-// the window the scene is drawn at, see supersample.cpp). The window's first
+// the window the scene is drawn at), 3D shadows and scene color. The window's first
 // size comes from Unity's own arguments; this applies the rest and any change
 // while the game runs. Effects and idle pacing are not applied here: on
 // Windows they come from Bunker's native modules, which this player lacks.
@@ -21,11 +21,15 @@
 #include <sys/stat.h>
 
 #include "frame_rate.h"
+#include "hdr_linux.h"
+#include "../native_player/scene-shadows.h"
 
 namespace {
 using P = void *;
 extern "C" {
 P il2cpp_resolve_icall(const char *);
+const char16_t *il2cpp_string_chars(P);
+int32_t il2cpp_string_length(P);
 P il2cpp_domain_get();
 P *il2cpp_domain_get_assemblies(P, size_t *);
 P il2cpp_assembly_get_image(P);
@@ -40,6 +44,8 @@ template<class F> F engine(const char *name) { return reinterpret_cast<F>(il2cpp
 
 struct Settings {
     int width=0,height=0,mode=3,fps=0,textureSkip=0,supersample=0;
+    scene_shadows::Settings shadows;
+    hdr::Levels levels;
     bool valid=false;
 };
 Settings read(const char *path) {
@@ -61,8 +67,51 @@ Settings read(const char *path) {
     s.fps=values["fps"]=="game" ? 0 : number("fps",1,1000);
     s.textureSkip=number("texture_skip",0,2);
     s.supersample=number("supersample",0,200);
+    s.shadows.map=number("shadow_map",0,4096);
+    if (values.count("shadow_strength")) s.shadows.strength=number("shadow_strength",0,150);
+    s.shadows.detail=number("shadow_detail",0,100);
+    if (!s.shadows.valid()) s.shadows={};
+    s.levels.read(values["profile"].c_str());
     s.valid=true;
     return s;
+}
+
+void applyShadows(scene_shadows::Settings shadows) {
+    static const auto active=engine<void(*)(int *)>("UnityEngine.SceneManagement.SceneManager::GetActiveScene_Injected");
+    static const auto name=engine<P(*)(int)>("UnityEngine.SceneManagement.Scene::GetNameInternal");
+    if (!active || !name) return;
+    if (hdr::requested) {
+        static const auto key=engine<uint8_t(*)(int)>("UnityEngine.Input::GetKeyDownInt");
+        if (key && key(290)) hdr::bypass=!hdr::bypass.load(); // F9
+        static const bool ready=[] {
+            size_t count=0;
+            auto assemblies=il2cpp_domain_get_assemblies(il2cpp_domain_get(),&count);
+            for (size_t i=0;assemblies && i<count;++i) {
+                auto type=il2cpp_class_from_name(il2cpp_assembly_get_image(assemblies[i]),
+                                                "UnityEngine.Rendering","RenderPipelineManager");
+                if (!type) continue;
+                hdr::issue=engine<hdr::Issue>("UnityEngine.GL::GLIssuePluginEvent");
+                hdr::record=engine<hdr::Record>("UnityEngine.Rendering.CommandBuffer::IssuePluginEventInternal");
+                hdr::pipeline=il2cpp_class_get_method_from_name(type,"DoRenderLoop_Internal",-1);
+                break;
+            }
+            return hdr::pipeline!=nullptr;
+        }();
+        (void)ready;
+    }
+    static int last=-1;
+    static bool world=false;
+    int handle=-1;
+    active(&handle);
+    if (handle!=last) {
+        auto scene=name(handle);
+        world=scene && scene_shadows::isWorld(il2cpp_string_chars(scene),il2cpp_string_length(scene));
+        if (hdr::requested)
+            hdr::menu=!scene || std::u16string_view(il2cpp_string_chars(scene),il2cpp_string_length(scene))==u"default";
+        last=handle;
+    }
+    shadows.colors=hdr::sceneColors();
+    scene_shadows::update(shadows,handle,world,il2cpp_resolve_icall);
 }
 
 // Field actors advance by one physics step per frame. Above the game's
@@ -160,6 +209,7 @@ void applyLinuxDisplay() {
                     if ((!width || !height) && desktop) { int size[3]{}; desktop(size); width=size[0]; height=size[1]; }
                     if (setSize && width>0 && height>0) setSize(width,height,next.mode,0);
                 }
+                hdr::updateLevels(next.levels);
                 current=next; first=false;
             }
         }
@@ -170,5 +220,8 @@ void applyLinuxDisplay() {
         if (target()!=current.fps) setTarget(current.fps);
         linux_frame_rate::apply(current.fps);
     }
-    if (current.valid) applyFieldStep(current.fps);
+    if (current.valid) {
+        applyFieldStep(current.fps);
+        applyShadows(current.shadows);
+    }
 }

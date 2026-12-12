@@ -412,6 +412,8 @@ static void applyFieldAffinity(unsigned state,FILE *log){
         if(SetThreadAffinityMask(GetCurrentThread(),previous))previous=0;
     }
 }
+// The default scene draws the out-of-game menus through the scene camera.
+static bool menuScene = false;
 static void observePlayerFrame(){
 #ifdef FREE_CAM_HAS_FOLLOW
     free_cam_begin_frame();
@@ -536,10 +538,13 @@ static void observePlayerFrame(){
     auto now=Clock::now();
     int handle=-1;
     scene(&handle);
+    static bool world=false;
     if(lastScene!=handle){
         auto name=sceneName(handle);
         auto size=static_cast<int>(name?invoke("il2cpp_string_length",name):0);
         auto chars=name?reinterpret_cast<const wchar_t *>(invoke("il2cpp_string_chars",name)):nullptr;
+        menuScene=chars && size==7 && !std::wmemcmp(chars,L"default",7);
+        world=scene_shadows::isWorld(chars,size);
         if(log){std::fprintf(log,"Frame %d active scene %d %.*ls\n",id,handle,size,chars?chars:L"");std::fflush(log);}
         intervals.clear();
         window=now;
@@ -549,6 +554,12 @@ static void observePlayerFrame(){
         intervals.push_back(std::chrono::duration<double,std::milli>(now-previous).count());
     }
     lastFrame=id;lastScene=handle;previous=now;
+    auto lighting=player_window::shadows();
+    lighting.colors=hdr::sceneColors();
+    scene_shadows::update(lighting,handle,world,[](const char *name) {
+        auto it=registry.find(name);
+        return it==registry.end()?nullptr:it->second;
+    });
     if(id%32==0){
         DWORD front=0;
         GetWindowThreadProcessId(GetForegroundWindow(),&front);

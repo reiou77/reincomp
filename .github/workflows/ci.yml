@@ -66,6 +66,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./field-step.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/scene-shadows.cpp build/native_player/scene-shadows.cpp -o scene-shadows.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scene-shadows.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $compiler -std=c++17 -O2 -static build/native_player/tests/fsr4-gpu.cpp -o fsr4-gpu.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./fsr4-gpu.exe
@@ -73,6 +77,14 @@ jobs:
           & $compiler -std=c++17 -O2 -static build/native_player/tests/dlss-sharpen.cpp -o dlss-sharpen.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./dlss-sharpen.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/hdr-output.cpp -lopengl32 -lgdi32 -ldxgi -ld3d11 -ldcomp -o hdr-output.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./hdr-output.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/hdr-vulkan.cpp -lopengl32 -lgdi32 -o hdr-vulkan.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./hdr-vulkan.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python build/build.py --compile-only --out out --cxx $compiler
 
@@ -110,6 +122,14 @@ jobs:
       - run: python3 -m compileall -q build recompiler
       - run: python3 recompiler/tests/runtime.py
       - run: python3 recompiler/tests/linux-web-launch.py
+      - name: Test Linux scene lighting, HDR conversion and SDR fallback
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl-dev libx11-dev mesa-vulkan-drivers xvfb xauth
+          g++ -std=c++17 -O2 build/native_player/tests/scene-shadows.cpp build/native_player/scene-shadows.cpp -o scene-shadows
+          ./scene-shadows
+          g++ -std=c++17 -O2 build/native_player/tests/hdr-vulkan.cpp -lGL -lX11 -ldl -o hdr-vulkan
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ./hdr-vulkan
       - run: python3 recompiler/native/tests/test_native.py
       - uses: actions/setup-node@v4
         with:

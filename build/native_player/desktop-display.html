@@ -8,11 +8,52 @@
   </select>
 </div>
 {% endmacro %}
+{% macro level_slider(item, unit) %}
+{% set key, label, default, minimum, maximum = item %}
+<div class="setting level">
+  <label for="{{ key }}">{{ label }}</label>
+  <input type="range" name="{{ key }}" id="{{ key }}" min="{{ minimum }}" max="{{ maximum }}"
+         step="1" value="{{ settings[key] }}" data-default="{{ default }}" data-unit="{{ unit }}">
+  <output for="{{ key }}">{{ settings[key] }}{{ unit }}</output>
+</div>
+{% endmacro %}
 {% block content %}
 <style>
   .setting select option {
     background-color: var(--panel);
     color: var(--fg-dark);
+  }
+  form[action="/display"] .panel { container-type: inline-size; }
+  @media (max-width: 860px) {
+    .page-split:has(form[action="/display"]) {
+      grid-template-columns: 146px minmax(0, 1fr);
+      gap: 12px;
+    }
+  }
+  form[action="/display"] .setting.level {
+    display: grid;
+    grid-template-columns: minmax(9em, 1fr) minmax(6em, 2fr) 10ch;
+    gap: 0 12px;
+    align-items: center;
+    padding: 6px 0;
+  }
+  form[action="/display"] .setting.level label { margin: 0; }
+  .level input { width: 100%; min-width: 0; margin: 0; min-height: 32px; accent-color: var(--accent); }
+  .level output { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #hdr-colors .actions, #shadow-controls .actions { align-items: center; margin-bottom: 0; flex-wrap: wrap; }
+  @container (max-width: 460px) {
+    .page-main .setting { display: block; }
+    .page-main .setting label { margin-bottom: 4px; }
+    .setting select { min-width: 0; max-width: 100%; }
+    form[action="/display"] .setting.level { grid-template-columns: minmax(0, 1fr) auto; gap: 0 6px; }
+    .level input { grid-row: 2; grid-column: 1 / -1; }
+  }
+  @container (max-width: 220px) {
+    form[action="/display"] .setting.level { grid-template-columns: minmax(0, 1fr); }
+    .level input { grid-row: 3; }
+    .level output { text-align: left; }
+    #hdr-colors button, #shadow-controls button { width: 100%; padding-inline: 5px; }
+    #hdr-color-title { letter-spacing: .1em; }
   }
 </style>
 <h1 data-side>{{ t("pods.display.title") }}</h1>
@@ -73,6 +114,26 @@
       })();
     </script>
     {% endif %}
+    <div id="hdr-settings"{% if settings.renderer == "software" %} hidden{% endif %}>
+      {{ choice("hdr", "HDR (experimental)", [("off", "Off"), ("on", "Scene HDR")]) }}
+      <div id="hdr-controls"{% if settings.hdr != "on" %} hidden{% endif %}>
+        <p>{% if linux %}Enable HDR in your display session. The game needs an HDR surface from Vulkan through X11 or XWayland.{% else %}Turn on HDR for your game display in Windows or your Proton session.{% endif %} Save and restart the game. Unsupported displays and GPUs keep SDR.</p>
+        <p>Press F9 in the game to compare with SDR. Raise paper white if the scene looks dim. Peak brightness controls small lights and UI brightness controls menus.</p>
+        {% for item in hdr_levels %}{{ level_slider(item, " nits") }}{% endfor %}
+      </div>
+    </div>
+    <script>
+      (() => {
+        const mode = document.getElementById("hdr");
+        const renderer = document.getElementById("renderer");
+        const show = () => {
+          document.getElementById("hdr-settings").hidden = renderer?.value === "software";
+          document.getElementById("hdr-controls").hidden = mode.value !== "on";
+        };
+        mode.addEventListener("change", show);
+        renderer?.addEventListener("change", show);
+      })();
+    </script>
     {% if renderers|length > 1 %}
     <script>
       (() => {
@@ -87,7 +148,36 @@
       })();
     </script>
     {% endif %}
-    <p>{% if linux %}Changes apply when you save.{% else %}Window mode and resolution apply when you save. Other settings apply on the next launch.{% endif %}</p>
+    <p>Save to apply window size, scene color and 3D shadow adjustments. Brightness changes apply while HDR is running. Restart the game to switch HDR or renderer.</p>
+  </div>
+  <h2 class="bracket-header" data-toc id="hdr-color-title">Scene color</h2>
+  <div class="panel" id="hdr-colors" role="group" aria-labelledby="hdr-color-title">
+    <p>Adjust 3D scenes in SDR or HDR. At 100% saturation, colors follow the game. Hue shifts colors around the color wheel. Move warmth left for cooler tones or right for warmer tones.</p>
+    {% for item in hdr_colors %}
+    {{ level_slider(item, "°" if item[0] == "hdr_hue" else "" if item[0] == "hdr_warmth" else "%") }}
+    {% endfor %}
+    <p>Raise contrast to deepen shadows and brighten light areas. Adjust midtones to change how bright the scene looks. Reset colors leaves brightness and shadow settings alone.</p>
+    <div class="actions">
+      <button type="submit">{{ t("common.save") }}</button>
+      <button class="secondary" type="button" id="hdr-reset">Reset colors</button>
+    </div>
+    <script>
+      (() => {
+        const colors = document.querySelectorAll("#hdr-colors input");
+        const reset = document.getElementById("hdr-reset");
+        reset.addEventListener("click", () => {
+          for (const slider of colors) {
+            slider.value = slider.dataset.default;
+            slider.dispatchEvent(new Event("input"));
+          }
+        });
+        const updateReset = () => {
+          reset.disabled = Array.from(colors).every(s => s.value === s.dataset.default);
+        };
+        for (const slider of colors) slider.addEventListener("input", updateReset);
+        updateReset();
+      })();
+    </script>
   </div>
   <h2 class="bracket-header" data-toc>{{ t("pods.display.frame_rate") }}</h2>
   <div class="panel">
@@ -97,9 +187,52 @@
   <h2 class="bracket-header" data-toc>{{ t("pods.display.effects") }}</h2>
   <div class="panel">
     {{ choice("textures", "pods.display.textures", textures) }}
-    {% if linux %}<p>The Linux player does not yet have the idle frame rate or the shadow, reflection and bloom switches.</p>
-    {% else %}{% for name in ("shadows", "reflections", "bloom") %}{{ choice(name, "pods.display." + name, effects) }}{% endfor %}{% endif %}
+    {% if linux %}<p>Idle frame rate, reflections and bloom switches are unavailable on Linux.</p>
+    {% else %}{% for name in ("reflections", "bloom") %}{{ choice(name, "pods.display." + name, effects) }}{% endfor %}{% endif %}
   </div>
+  <h2 class="bracket-header" data-toc>3D shadows</h2>
+  <div class="panel" id="shadow-controls">
+    {{ choice("shadows", "pods.display.shadows", [("on", "On"), ("off", "Off")] if linux else effects) }}
+    <div id="shadow-cast"{% if settings.shadows == "off" %} hidden{% endif %}>
+      {{ choice("shadow_map", "Shadow resolution", shadow_maps) }}
+      {{ level_slider(shadow_levels[0], "%") }}
+      <p>Higher resolution sharpens cast shadows and uses more GPU memory. At 100%, cast strength follows each scene’s lighting.</p>
+    </div>
+    {{ level_slider(shadow_levels[1], "%") }}
+    <p>Raise dark detail to reveal textures in dim areas. Save to apply these settings to 3D exploration and battles.{% if not linux %} If the game started with shadows off, restart to turn them back on.{% endif %}</p>
+    <div class="actions">
+      <button type="button" class="secondary" id="shadow-enhance">Enhance shadows</button>
+      <button type="button" class="secondary" id="shadow-reset">Reset shadows</button>
+    </div>
+  </div>
+  <script>
+    (() => {
+      for (const slider of document.querySelectorAll(".level input[data-unit]")) {
+        const sync = () => {
+          const text = slider.value + slider.dataset.unit;
+          slider.nextElementSibling.value = text;
+          slider.setAttribute("aria-valuetext", text);
+        };
+        slider.addEventListener("input", sync);
+        sync();
+      }
+      const shadows = document.getElementById("shadows");
+      const show = () => { document.getElementById("shadow-cast").hidden = shadows.value === "off"; };
+      shadows.addEventListener("change", show);
+      const preset = (size, strength, detail) => {
+        shadows.value = "on";
+        show();
+        document.getElementById("shadow_map").value = size;
+        for (const [id, value] of [["shadow_strength", strength], ["shadow_detail", detail]]) {
+          const slider = document.getElementById(id);
+          slider.value = value;
+          slider.dispatchEvent(new Event("input"));
+        }
+      };
+      document.getElementById("shadow-enhance").onclick = () => preset(2048, 120, 25);
+      document.getElementById("shadow-reset").onclick = () => preset(0, 100, 0);
+    })();
+  </script>
   <div class="actions"><button type="submit">{{ t("common.save") }}</button></div>
 </form>
 {% endblock %}

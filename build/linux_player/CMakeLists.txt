@@ -33,6 +33,7 @@ add_library(GameAssembly SHARED api.S asset_bundles.cpp bunker_events.cpp engine
     "${root}/host/signal_host.cpp" "${root}/host/semaphore_host.cpp" "${root}/host/nonlocal_jmp.cpp"
     "${root}/host/signal_delivery.cpp" "${root}/runtime/signal_frame.cpp"
     "${root}/host/module_registry.cpp" "${root}/host/module_registry_elf.cpp" "${root}/host/firebase_app.cpp" ${objects})
+target_sources(GameAssembly PRIVATE hdr_linux.cpp ../native_player/scene-shadows.cpp)
 target_compile_features(GameAssembly PRIVATE cxx_std_17)
 target_compile_options(GameAssembly PRIVATE -O2 -fvisibility=hidden)
 target_compile_definitions(GameAssembly PRIVATE ADDRESS_SIZE_BITS=64)
@@ -41,9 +42,23 @@ target_include_directories(GameAssembly PRIVATE "${GENERATED}" "${root}/runtime"
 if(BUNKER_PAD_TRACE)
   target_compile_definitions(GameAssembly PRIVATE BUNKER_PAD_TRACE)
 endif()
-target_link_libraries(GameAssembly PRIVATE pthread dl atomic m OpenSSL::Crypto)
-target_link_options(GameAssembly PRIVATE -Wl,-z,defs -Wl,--wrap=sub_825aad50 -Wl,--wrap=sub_836175ec -Wl,--wrap=sub_853395b8 -Wl,--wrap=sub_85343504 -Wl,--wrap=sub_84bc1da8 -Wl,--wrap=sub_84bc1edc -Wl,--wrap=sub_84bc1efc "-Wl,--version-script=${GENERATED}/exports.map")
-set_target_properties(GameAssembly PROPERTIES PREFIX "" LINK_DEPENDS "${GENERATED}/exports.map")
+target_link_libraries(GameAssembly PRIVATE pthread dl atomic m OpenSSL::Crypto GL X11)
+# The generated export list belongs to the game. Include the player's GLX
+# entry points at link time, even when reusing previously translated objects.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${GENERATED}/exports.map")
+file(READ "${GENERATED}/exports.map" game_exports)
+if(NOT game_exports MATCHES "global:")
+  message(FATAL_ERROR "Missing global symbols in the game export list")
+endif()
+foreach(entry glXSwapBuffers glXGetProcAddressARB)
+  if(NOT game_exports MATCHES "${entry};")
+    string(REPLACE "global:" "global: ${entry};" game_exports "${game_exports}")
+  endif()
+endforeach()
+set(player_exports "${CMAKE_CURRENT_BINARY_DIR}/player-exports.map")
+file(GENERATE OUTPUT "${player_exports}" CONTENT "${game_exports}")
+target_link_options(GameAssembly PRIVATE -Wl,-z,defs -Wl,--wrap=sub_825aad50 -Wl,--wrap=sub_836175ec -Wl,--wrap=sub_853395b8 -Wl,--wrap=sub_85343504 -Wl,--wrap=sub_84bc1da8 -Wl,--wrap=sub_84bc1edc -Wl,--wrap=sub_84bc1efc "-Wl,--version-script=${player_exports}")
+set_target_properties(GameAssembly PROPERTIES PREFIX "" LINK_DEPENDS "${player_exports}")
 # The character spring animation group (build_spring_group.py): its object and
 # the wraps that send the group's entries to it. Empty for a partial build.
 file(READ "${GENERATED}/spring.rsp" spring)

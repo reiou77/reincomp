@@ -83,7 +83,7 @@ The experimental native x86-64 player uses Unity 2019.4.29f1's
 `linux64_withgfx_nondevelopment_il2cpp` module, its matching
 `UnityPlayer_s.debug`, and a prepared install's `.bunker-player` directory.
 Build on x86-64 Linux with Python 3.11+, a C++17 compiler, CMake, GNU
-binutils, the OpenSSL development headers (`libssl-dev` on Ubuntu), and the
+binutils, the OpenSSL, OpenGL and X11 headers (`libssl-dev libgl-dev libx11-dev` on Ubuntu), and the
 recompiler dependencies listed below.
 
 ```sh

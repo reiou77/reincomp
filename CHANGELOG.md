@@ -5,6 +5,10 @@ above the dated sections it holds.
 
 ## Unreleased
 
+- **Story.** Entering Chapter 1 through the main quest door in the Cage now continues past the opening movie to *Windblown Sand*. The fix is included in the bundled Windows and Linux servers.
+
+- **Windows and Linux display.** Adjust 3D shadow resolution, cast strength, dark detail and scene color in **Bunker → Display**. **Enhance shadows** applies the High preset. Saturation defaults to 100%.
+- **Experimental HDR.** Enable Scene HDR with the GPU renderer and restart. Save brightness changes during play and press F9 to compare with SDR. Windows, Proton and native Linux keep SDR when HDR output is unavailable.
 - **Free camera.** After framing a shot, choose **TURN** (F7 or X) to turn with the character or **FIXED** (F8 or Y) to follow at a fixed angle. Press F6 or both sticks to detach in place. Camera buttons hide after three seconds and reappear on a click.
 - **Startup.** On Windows and Linux, enable **Skip splash screens and startup videos** in **Pod Programs → Mods → Startup** to skip the opening screens and automatic login movies. The change takes effect on the next launch.
 - **Mods.** Skip Mama’s daily news under **Startup**. Under **Interface**, hide the mission and gift counts or Mama’s roulette button. Rewards remain available to claim manually.

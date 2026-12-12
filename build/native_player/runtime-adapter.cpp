@@ -8,6 +8,7 @@
 #include <cstring>
 #include "frame-memory.h"
 #include "class-hierarchy.h"
+#include "hdr-output.h"
 #include "unity-object.h"
 #include "../../runtime/fast_tls.h"
 #include <map>
@@ -119,6 +120,7 @@ R1(il2cpp_unity_liveness_calculation_from_statics,void,P)
 R0(il2cpp_class_get_userdata_offset,int32_t)
 R0(il2cpp_domain_get,P)
 extern "C" __declspec(dllexport) void il2cpp_shutdown(){
+    hdr::shutdown();
     subclassCacheOwner.store(0);
     frame_memory::shutdown();
     if(auto flush=reinterpret_cast<void(*)()>(GetProcAddress(GetModuleHandleW(L"EngineCalls.dll"),"FlushCheckpointPreferences")))flush();
@@ -230,6 +232,11 @@ R1(il2cpp_free,void,P)
 R1(il2cpp_runtime_class_init,void,P)
 #include "frame-cpu.h"
 #include "native-frame-log.h"
+extern "C" __declspec(dllexport) void DesktopHdrPostProcess(void *command) {
+    if(menuScene)return;
+    static const auto event=registry.find("UnityEngine.Rendering.CommandBuffer::IssuePluginEventInternal");
+    if(event!=registry.end())hdr::postProcess(reinterpret_cast<hdr::Record>(event->second),command);
+}
 #include "managed-profile.h"
 #ifdef REINCOMP_BUNKER_MODULES
 #include "outgame-header.h"
@@ -360,6 +367,11 @@ extern "C" __declspec(dllexport) P il2cpp_runtime_invoke(P method,P object,P *ar
         routeAutoHandle=static_cast<uint32_t>(invoke("il2cpp_gchandle_new_weakref",object,false));
     }
     if(cameraPass && (!exception || !*exception)){
+        static const bool hdrRequested=std::getenv("REINCOMP_HDR")!=nullptr;
+        if(hdrRequested){
+            static const auto event=registry.find("UnityEngine.GL::GLIssuePluginEvent");
+            hdr::afterCamera(event==registry.end()?nullptr:reinterpret_cast<hdr::Issue>(event->second),menuScene);
+        }
         useOverlayColorSpace(true);
         if(paced){
             static auto finish=reinterpret_cast<void(*)()>(GetProcAddress(GetModuleHandleW(L"EngineCalls.dll"),"AfterRenderPipeline"));

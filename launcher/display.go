@@ -13,16 +13,21 @@ import (
 // A normal launch in a fresh installation starts in a 1600x900 window.
 // Explicit command-line choices override the corresponding saved choice.
 type displaySettings struct {
-	fps, size, textureSkip string
-	effectsOff             int
-	idle                   bool
-	windowMode             string
-	nativeResolution       bool
-	nativeSizeUnknown      bool
-	upscaler               string // "", "fsr31", "fsr4" or "dlss"
-	fsrQuality, sharpness  int
-	supersample            int  // percent of the window's size the scene is drawn at (150 or 200), 0 for off
-	software               bool // Mesa's llvmpipe on the CPU (renderer.go)
+	fps, size, textureSkip                  string
+	effectsOff                              int
+	idle                                    bool
+	windowMode                              string
+	nativeResolution                        bool
+	nativeSizeUnknown                       bool
+	upscaler                                string // "", "fsr31", "fsr4" or "dlss"
+	fsrQuality, sharpness                   int
+	supersample                             int // percent of the window's size the scene is drawn at (150 or 200), 0 for off
+	hdr                                     bool
+	hdrPeak, hdrPaper, hdrUI                int
+	hdrColor, hdrHue, hdrWarmth             int
+	hdrContrast, hdrMidtones                int
+	shadowMap, shadowStrength, shadowDetail int
+	software                                bool // Mesa's llvmpipe on the CPU (renderer.go)
 }
 
 func desktopDisplay(conf, fps, size string, mode func() (int, int, int)) displaySettings {
@@ -74,9 +79,9 @@ func desktopDisplay(conf, fps, size string, mode func() (int, int, int)) display
 			effectsOff |= 1 << bit
 		}
 	}
-	integer := func(key string, fallback, maximum int) int {
+	integer := func(key string, fallback, minimum, maximum int) int {
 		value, err := strconv.Atoi(settings[key])
-		if err != nil || value < 0 || value > maximum {
+		if err != nil || value < minimum || value > maximum {
 			return fallback
 		}
 		return value
@@ -93,10 +98,22 @@ func desktopDisplay(conf, fps, size string, mode func() (int, int, int)) display
 	if software || upscaler != "" {
 		supersample = 0
 	}
+	shadowMap := map[string]int{"2048": 2048, "4096": 4096}[settings["shadow_map"]]
+	shadowStrength := integer("shadow_strength", 100, 0, 150)
+	if effectsOff&1 != 0 {
+		// Keep dark detail independent of the switch for cast shadows.
+		shadowMap, shadowStrength = 0, 0
+	}
 	return displaySettings{fps: fps, size: size, textureSkip: map[string]string{"half": "1", "quarter": "2"}[settings["textures"]],
 		effectsOff: effectsOff, idle: settings["idle"] == "on", windowMode: windowMode, nativeResolution: nativeResolution,
 		nativeSizeUnknown: nativeResolution && (width == 0 || height == 0), upscaler: upscaler,
-		fsrQuality: integer("fsr_quality", 1, 4), sharpness: integer("fsr_sharpness", 20, 100), supersample: supersample, software: software}
+		fsrQuality: integer("fsr_quality", 1, 0, 4), sharpness: integer("fsr_sharpness", 20, 0, 100), supersample: supersample, software: software,
+		shadowMap: shadowMap, shadowStrength: shadowStrength, shadowDetail: integer("shadow_detail", 0, 0, 100),
+		hdr: !software && settings["hdr"] == "on", hdrPeak: integer("hdr_peak", 400, 400, 4000),
+		hdrPaper: integer("hdr_paper", 160, 80, 400), hdrUI: integer("hdr_ui", 140, 80, 400),
+		hdrColor: integer("hdr_color", 100, 0, 200), hdrHue: integer("hdr_hue", 0, -180, 180),
+		hdrWarmth: integer("hdr_warmth", 0, -100, 100), hdrContrast: integer("hdr_contrast", 100, 50, 150),
+		hdrMidtones: integer("hdr_midtones", 100, 50, 150)}
 }
 
 // The launcher and its save commands can also be built on a non-Windows host.
@@ -127,6 +144,18 @@ func savedDisplay(data, fps, render string) (displaySettings, error) {
 	return desktopDisplay(string(conf), fps, render, displayMode), nil
 }
 
+func (display displaySettings) colorProfile() string {
+	return fmt.Sprintf("%d,%d,%d,%d,%d,%d,%d,%d", display.hdrPeak, display.hdrPaper, display.hdrUI,
+		display.hdrColor, display.hdrHue, display.hdrWarmth, display.hdrContrast, display.hdrMidtones)
+}
+
+func (display displaySettings) colorEnvironment() string {
+	if display.hdr && !display.software {
+		return "REINCOMP_HDR=" + display.colorProfile()
+	}
+	return "REINCOMP_SCENE_COLOR=" + display.colorProfile()
+}
+
 func desktopCommand(game, root, data string, display displaySettings, windowSize string) (*exec.Cmd, error) {
 	width, height, err := renderDimensions(windowSize)
 	if err != nil {
@@ -138,6 +167,8 @@ func desktopCommand(game, root, data string, display displaySettings, windowSize
 		"REINCOMP_INTERACTIVE_WINDOW=1", "REINCOMP_WINDOW_WIDTH="+width, "REINCOMP_WINDOW_HEIGHT="+height,
 		"REINCOMP_INSTALL_ROOT="+root, "REINCOMP_PLAYER_DATA="+data, "REINCOMP_TARGET_FPS="+display.fps)
 	if os.Getenv("REINCOMP_BENCHMARK_HIGHEST") != "1" {
+		cmd.Env = append(cmd.Env, fmt.Sprintf("REINCOMP_SCENE_SHADOWS=%d,%d,%d",
+			display.shadowMap, display.shadowStrength, display.shadowDetail))
 		if display.textureSkip != "" {
 			cmd.Args = append(cmd.Args, "-texture-mipmap-skip-level", display.textureSkip)
 		}
@@ -170,6 +201,7 @@ func desktopCommand(game, root, data string, display displaySettings, windowSize
 	if display.software {
 		cmd.Env = append(cmd.Env, softwareEnvironment(false)...)
 	}
+	cmd.Env = append(cmd.Env, display.colorEnvironment())
 	if display.upscaler != "" {
 		// REINCOMP_FSR31 loads the upscaler plugin; REINCOMP_UPSCALER picks FSR 3.1, FSR 4 or DLSS in it.
 		cmd.Env = append(cmd.Env, "REINCOMP_FSR31=1", "REINCOMP_UPSCALER="+display.upscaler, "REINCOMP_FSR_QUALITY="+strconv.Itoa(display.fsrQuality),

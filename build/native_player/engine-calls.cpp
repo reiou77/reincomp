@@ -35,6 +35,7 @@
 #include "../../host/web_controller.h"
 #include "octo-login-prewarm.h"
 #include "desktop-bundle.h"
+#include "scene-shadows.h"
 namespace {
 using P=void *;
 using Call=void(*)(State &,void *);
@@ -189,13 +190,18 @@ static P managedPath(const std::wstring &value){
     static auto make=reinterpret_cast<P(*)(const wchar_t *,int)>(GetProcAddress(GetModuleHandleW(L"GameAssembly.dll"),"il2cpp_string_new_utf16"));
     return make(value.c_str(),static_cast<int>(value.size()));
 }
-static std::wstring pathText(P object){
+// Borrow only for the duration of this engine call. Command buffer names
+// are inspected repeatedly while rendering, without allocating a copy.
+static std::wstring_view managedStringView(P object){
     if(!object)return {};
     static auto dll=GetModuleHandleW(L"GameAssembly.dll");
     static auto length=reinterpret_cast<int(*)(P)>(GetProcAddress(dll,"il2cpp_string_length"));
     static auto chars=reinterpret_cast<const wchar_t *(*)(P)>(GetProcAddress(dll,"il2cpp_string_chars"));
     const int n=length(object);
-    return n>0&&n<32768?std::wstring(chars(object),n):std::wstring();
+    return n>0&&n<32768?std::wstring_view(chars(object),n):std::wstring_view();
+}
+static std::wstring pathText(P object){
+    return std::wstring(managedStringView(object));
 }
 static auto privateClient(){
     if(auto path=_wgetenv(L"REINCOMP_PLAYER_DATA"))return std::filesystem::path(path);
@@ -215,6 +221,7 @@ extern "C" __declspec(dllexport) void RealTimeBattleFrame(
     desktop_input::combat.frame(display,input,GetTickCount64());
 }
 #include "fsr31-engine.h"
+#include "hdr-engine.h"
 static void picturebookMousePosition(State &s,void *original){
     // In Global 3.7.1, Input.get_mousePosition passes its own stack buffer to
     // the native getter. Only the spell's homing effect needs event coordinates.
@@ -455,7 +462,23 @@ extern "C" __declspec(dllexport) Call BindEngineCall(const char *key,void *fn) {
            !std::memcmp(static_cast<const char *>(fn)+0x9b,"\xe8\xf0\xeb\x45\x00",5))
             return transformVector<0x9905d0, 0xdef260>;
         if(!std::strcmp(key,"UnityEngine.Component::GetComponentsForListInternal"))return getComponentsForList;
-        if(auto callback=fsr_engine::bind(key))return callback;
+        if(!std::strcmp(key,"UnityEngine.Rendering.CommandBuffer::SetGlobalVector_Injected") ||
+           !std::strcmp(key,"UnityEngine.MaterialPropertyBlock::SetVectorImpl_Injected")){
+            static const auto state=[]{
+                auto get=reinterpret_cast<const scene_shadows::ShaderState *(*)()>(
+                    GetProcAddress(GetModuleHandleW(L"GameAssembly.dll"),"DesktopSceneShadows"));
+                return get?get():nullptr;
+            }();
+            if(state){
+                if(!std::strcmp(key,"UnityEngine.Rendering.CommandBuffer::SetGlobalVector_Injected"))return [](State &s,void *fn){
+                    state->setVector<true>(fn,reinterpret_cast<P>(s.gpr.x0.qword),int(s.gpr.x1.qword),reinterpret_cast<P>(s.gpr.x2.qword));
+                };
+                return [](State &s,void *fn){
+                    state->setVector<false>(fn,reinterpret_cast<P>(s.gpr.x0.qword),int(s.gpr.x1.qword),reinterpret_cast<P>(s.gpr.x2.qword));
+                };
+            }
+        }
+        if(auto callback=hdr_engine::bind(key,fsr_engine::bind(key)))return callback;
         if(!std::strcmp(key,"UnityEngine.Texture2D::Internal_CreateImpl"))return createTexture2D;
         // The game's two RenderManager.SetResolution calls always request
         // mobile fullscreen. Windows owns the surface during interactive play.

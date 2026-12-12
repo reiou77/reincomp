@@ -108,5 +108,6 @@ for name in exports:
     if f' {name}(' not in source and f'({name},' not in source:
         source += f'\nextern "C" __declspec(dllexport) void {name}() {{ boundary("{name}"); }}\n'
 (root/'runtime-adapter.generated.cpp').write_text(source)
-run(compiler, '-std=c++17', '-O2', '-static', '-shared', root/'runtime-adapter.generated.cpp',
-    repo/'host/bunker_view.cpp','-lole32','-luuid','-lcomctl32','-o', test/'GameAssembly.dll')
+run(compiler, '-std=c++17', '-O2', '-static', '-shared', root/'runtime-adapter.generated.cpp', root/'hdr-output.cpp', root/'scene-shadows.cpp',
+    repo/'host/bunker_view.cpp','-lole32','-luuid','-lcomctl32','-lopengl32','-lgdi32','-ldxgi','-ld3d11','-ldcomp',
+    '-o', test/'GameAssembly.dll')

@@ -1,4 +1,6 @@
 #include "bridge.h"
+#include "hdr_linux.h"
+#include "../native_player/scene-shadows.h"
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
@@ -45,6 +47,41 @@ static std::u16string packagedUrl(std::u16string_view url,const std::filesystem:
 Callback wrapLinuxSupersample(const char *name,Callback call);
 
 Callback bindUnityMethod(const char *name, void *function, unsigned assetPort, const std::filesystem::path &streaming) {
+    // Preserve the FP16 buffers before LWRP releases them at the end of
+    // the same post-processing pass used on Windows.
+    static thread_local P post{};
+    if (hdr::requested && !std::strcmp(name,"UnityEngine.Rendering.CommandBuffer::set_name")) {
+        return [function](State &s) {
+            auto cmd=reinterpret_cast<P>(s.gpr.x0.qword);
+            auto text=reinterpret_cast<P>(s.gpr.x1.qword);
+            if (text && std::u16string_view(il2cpp_string_chars(text),il2cpp_string_length(text))==u"Render PostProcessing Effects")
+                post=cmd;
+            else if (post==cmd) post=nullptr;
+            reinterpret_cast<void(*)(P,P)>(function)(cmd,text);
+        };
+    }
+    if (hdr::requested && !std::strcmp(name,"UnityEngine.Rendering.ScriptableRenderContext::ExecuteCommandBuffer_Internal_Injected")) {
+        return [function](State &s) {
+            auto cmd=reinterpret_cast<P>(s.gpr.x1.qword);
+            if (cmd && post==cmd) {
+                post=nullptr;
+                hdr::postProcess(hdr::record,cmd);
+            }
+            reinterpret_cast<void(*)(P,P)>(function)(reinterpret_cast<P>(s.gpr.x0.qword),cmd);
+        };
+    }
+    if (!std::strcmp(name,"UnityEngine.Rendering.CommandBuffer::SetGlobalVector_Injected")) {
+        return [function](State &s) {
+            scene_shadows::shader.setVector<true>(function,reinterpret_cast<P>(s.gpr.x0.qword),
+                                                   int(s.gpr.x1.qword),reinterpret_cast<P>(s.gpr.x2.qword));
+        };
+    }
+    if (!std::strcmp(name,"UnityEngine.MaterialPropertyBlock::SetVectorImpl_Injected")) {
+        return [function](State &s) {
+            scene_shadows::shader.setVector<false>(function,reinterpret_cast<P>(s.gpr.x0.qword),
+                                                    int(s.gpr.x1.qword),reinterpret_cast<P>(s.gpr.x2.qword));
+        };
+    }
     if (!std::strcmp(name,"UnityEngine.Networking.UnityWebRequest::SetUrl")) {
         const auto local="http://127.0.0.1:"+std::to_string(assetPort);
         return [setUrl=reinterpret_cast<int32_t(*)(P,P)>(function),base=std::u16string(local.begin(),local.end()),streaming](State &s) {

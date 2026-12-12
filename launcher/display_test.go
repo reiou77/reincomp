@@ -133,3 +133,55 @@ func TestDesktopSupersampling(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopShadows(t *testing.T) {
+	t.Setenv("REINCOMP_BENCHMARK_HIGHEST", "")
+	t.Setenv("REINCOMP_SCENE_SHADOWS", "")
+	mode := func() (int, int, int) { return 1920, 1080, 60 }
+	for _, tc := range []struct{ conf, want string }{
+		{"", "0,100,0"},
+		{"shadow_map=8192\nshadow_strength=151\nshadow_detail=-1", "0,100,0"},
+		{"shadow_map=2048\nshadow_strength=115\nshadow_detail=30", "2048,115,30"},
+		{"hdr=on\nshadow_map=4096\nshadow_strength=150\nshadow_detail=100", "4096,150,100"},
+		{"renderer=software\nshadow_map=2048\nshadow_strength=0\nshadow_detail=10", "2048,0,10"},
+		{"shadows=off\nshadow_map=4096\nshadow_strength=115\nshadow_detail=42", "0,0,42"},
+	} {
+		display := desktopDisplay(tc.conf, "", "", mode)
+		cmd, err := desktopCommand("player", "game", "data", display, display.size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains("\n"+strings.Join(cmd.Env, "\n")+"\n", "\nREINCOMP_SCENE_SHADOWS="+tc.want+"\n") {
+			t.Errorf("shadow settings for %q did not produce %q", tc.conf, tc.want)
+		}
+	}
+}
+
+func TestDesktopHDR(t *testing.T) {
+	t.Setenv("REINCOMP_HDR", "")
+	mode := func() (int, int, int) { return 1920, 1080, 60 }
+	for _, tc := range []struct{ conf, want string }{
+		{"", ""}, {"hdr=off", ""}, {"hdr=invalid", ""}, {"hdr=on\nrenderer=software", ""},
+		{"hdr=on", "400,160,140,100,0,0,100,100"},
+		{"hdr=on\nhdr_peak=399\nhdr_paper=401\nhdr_ui=-1\nhdr_color=201\nhdr_hue=-181\nhdr_warmth=101\nhdr_contrast=49\nhdr_midtones=151", "400,160,140,100,0,0,100,100"},
+		{"hdr=on\nhdr_peak=1450\nhdr_paper=200\nhdr_ui=120", "1450,200,120,100,0,0,100,100"},
+		{"hdr=on\nhdr_peak=900\nhdr_paper=260\nhdr_ui=210\nhdr_color=125", "900,260,210,125,0,0,100,100"},
+		{"hdr=on\nhdr_color=0\nhdr_hue=-180\nhdr_warmth=-100\nhdr_contrast=50\nhdr_midtones=150", "400,160,140,0,-180,-100,50,150"},
+		{"hdr=on\nhdr_color=200\nhdr_hue=180\nhdr_warmth=100\nhdr_contrast=150\nhdr_midtones=50", "400,160,140,200,180,100,150,50"},
+	} {
+		display := desktopDisplay(tc.conf+"\nupscale=dlss", "", "", mode)
+		cmd, err := desktopCommand("player.exe", ".", ".", display, "1280x720")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var actual string
+		for _, pair := range cmd.Environ() {
+			if value, ok := strings.CutPrefix(pair, "REINCOMP_HDR="); ok {
+				actual = value
+			}
+		}
+		if actual != tc.want || (tc.want != "" && display.upscaler != "dlss") {
+			t.Errorf("%q gave HDR %q, upscaler %q", tc.conf, actual, display.upscaler)
+		}
+	}
+}

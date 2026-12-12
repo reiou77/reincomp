@@ -6,12 +6,30 @@
 #include "../../host/web_controller.h"
 #include "game-pages.h"
 #include "window-size.h"
+#include "hdr-output.h"
+#include "scene-shadows.h"
 
 namespace player_window {
 static std::unique_ptr<bunker::windows::BunkerView> bunker;
 static std::atomic<HWND> attached;
 static std::atomic<HHOOK> setupHook;
 static std::atomic<uint32_t> pendingResolution;
+static uint32_t packShadows(scene_shadows::Settings s) {
+    return (uint32_t(s.map)<<16) | (uint32_t(s.strength)<<8) | s.detail;
+}
+static std::atomic<uint32_t> &shadowOptions() {
+    static std::atomic<uint32_t> options{[] {
+        scene_shadows::Settings s;
+        const char *value=std::getenv("REINCOMP_SCENE_SHADOWS");
+        if (!value || std::sscanf(value,"%d,%d,%d",&s.map,&s.strength,&s.detail)!=3 || !s.valid()) s={};
+        return packShadows(s);
+    }()};
+    return options;
+}
+static scene_shadows::Settings shadows() {
+    auto word=shadowOptions().load(std::memory_order_relaxed);
+    return {int(word>>16),int(word>>8 & 255),int(word & 255)};
+}
 using window_size::Mode;
 static window_size::Fullscreen fullscreen;
 static HWND launcherWindow(){
@@ -30,6 +48,25 @@ static bool setMode(HWND window,Mode mode,LPARAM size=0){
 }
 
 static LRESULT CALLBACK events(HWND window,UINT message,WPARAM w,LPARAM l,UINT_PTR id,DWORD_PTR){
+    if (message==WM_APP+0x375) {
+        scene_shadows::Settings s{int(LOWORD(w)),int(LOWORD(l)),int(HIWORD(l))};
+        if (w>UINT16_MAX || uint64_t(l)>UINT32_MAX || !s.valid()) return 0;
+        shadowOptions().store(packShadows(s),std::memory_order_relaxed);
+        return 1;
+    }
+    if(message==WM_APP+0x374){
+        // Matches displaySettings.hdrMessage in the 64-bit Windows launcher.
+        const uint64_t levels=w, colors=l;
+        return hdr::updateLevels({LOWORD(levels),HIWORD(levels),LOWORD(levels>>32),HIWORD(levels>>32),
+                                  LOWORD(colors)-180,HIWORD(colors)-100,LOWORD(colors>>32),HIWORD(colors>>32)});
+    }
+    if(message==WM_APP+0x373 && w<=UINT32_MAX && GetEnvironmentVariableW(L"REINCOMP_HDR",nullptr,0))
+        return hdr::updateLevels({LOWORD(w),HIWORD(l),LOWORD(l),HIWORD(w) ? HIWORD(w) : 100});
+    if(message==WM_KEYDOWN && w==VK_F9 && !(l&(LPARAM(1)<<30)) &&
+       GetEnvironmentVariableW(L"REINCOMP_HDR",nullptr,0)){
+        hdr::toggle();
+        return 0;
+    }
     if(message==WM_WINDOWPOSCHANGING && fullscreen.mode!=Mode::Windowed){
         const auto result=DefSubclassProc(window,message,w,l);
         fullscreen.constrain(window,*reinterpret_cast<WINDOWPOS *>(l));
@@ -107,6 +144,7 @@ static LRESULT CALLBACK events(HWND window,UINT message,WPARAM w,LPARAM l,UINT_P
     if(message==WM_ACTIVATE && fullscreen.mode==Mode::Exclusive)
         PostMessageW(window,window_size::refreshDisplay,LOWORD(w)==WA_INACTIVE,0);
     if(message==window_size::refreshDisplay){fullscreen.present(window,!w && GetForegroundWindow()==window);return 0;}
+    if(message==WM_SIZE && std::getenv("REINCOMP_HDR")) hdr::prepareSurface(window);
     if(message==WM_SIZE || message==WM_ACTIVATE || (message>=bunker::web_controller::Press && message<=bunker::web_controller::Back)){
         for(auto &[name,page]:game_pages::pages)if(page.view->Message(window,message,w,l))return 0;
     }
@@ -150,6 +188,7 @@ static void attach(HWND window){
             PostMessageW(window,window_size::applyDisplay,UINT(Mode::Exclusive),MAKELPARAM(height,width));
     }
     attached=window;
+    if(std::getenv("REINCOMP_HDR")) hdr::prepareSurface(window);
     SetWindowTextW(window,L"Nier Reincarnation");
     for(int small:{0,1}){
         auto icon=LoadImageW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(101),IMAGE_ICON,

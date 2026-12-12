@@ -141,5 +141,5 @@ def compile_adapter(work, dest, cxx, flags, original, bunker, abi):
         dest/'WindowsPlayer_Data', bunker, work/'bunker_icon.h')
     compile_module('bunker_button', header_source(mobile))
     run(cxx, *flags, '-DREINCOMP_BUNKER_MODULES', '-I'+str(mobile),
-        '-static', '-shared', cpp, *modules, ROOT/'host/bunker_view.cpp',
-        '-lole32','-luuid','-lcomctl32','-o',dest/'GameAssembly.dll')
+        '-static', '-shared', cpp, SOURCE/'hdr-output.cpp', SOURCE/'scene-shadows.cpp', *modules, ROOT/'host/bunker_view.cpp',
+        '-lole32','-luuid','-lcomctl32','-lopengl32','-lgdi32','-ldxgi','-ld3d11','-ldcomp','-o',dest/'GameAssembly.dll')

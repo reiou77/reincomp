@@ -1,4 +1,4 @@
-"""Windows choices for Pod Programs' authenticated Display page."""
+"""Desktop choices for Pod Programs' authenticated Display page."""
 import os
 from pathlib import Path
 import sys
@@ -9,6 +9,9 @@ from urllib.request import Request as ControlRequest, urlopen
 from fastapi import APIRouter, Form, Request
 
 WINDOW_MODES = {"windowed": "Windowed", "borderless": "Borderless fullscreen", "exclusive": "Exclusive fullscreen"}
+SHADOW_MAPS = {"0": "Game default", "2048": "High (2048)", "4096": "Ultra (4096)"}
+SHADOW_LEVELS = (("shadow_strength", "Cast strength", 100, 0, 150),
+                 ("shadow_detail", "Dark detail", 0, 0, 100))
 # Software draws with Mesa's llvmpipe on the CPU, for a GPU driver that crashes the game or leaves it
 # black. The launcher reads renderer= from display.conf (launcher/renderer.go).
 RENDERERS = {"gpu": "GPU", "software": "Software (slow, for troubleshooting)"}
@@ -16,6 +19,15 @@ RENDERERS = {"gpu": "GPU", "software": "Software (slow, for troubleshooting)"}
 # file's supersample on Linux; launcher/display.go, launcher/linux.go):
 # the game has no anti-aliasing, and this smooths its edges for that many more pixels every frame.
 SUPERSAMPLE = {"off": "Off", "150": "1.5× the window", "200": "2× the window"}
+HDR_LEVELS = (("hdr_peak", "Peak brightness", 400, 400, 4000),
+              ("hdr_paper", "Paper white", 160, 80, 400),
+              ("hdr_ui", "UI brightness", 140, 80, 400))
+# Keep the original hdr_color key so existing saturation settings survive upgrades.
+HDR_COLORS = (("hdr_color", "Saturation", 100, 0, 200),
+              ("hdr_hue", "Hue", 0, -180, 180),
+              ("hdr_warmth", "Warmth", 0, -100, 100),
+              ("hdr_contrast", "Contrast", 100, 50, 150),
+              ("hdr_midtones", "Midtones", 100, 50, 150))
 # Mesa's DLLs, which the Windows launcher places beside the player for a Software start.
 SOFTWARE_DLLS = ("opengl32.dll", "libgallium_wgl.dll")
 # Windows' class of display adapters: one subkey per adapter with a driver.
@@ -104,12 +116,16 @@ def install(control, token):
         result["supersample"] = supersample if supersample in SUPERSAMPLE else "off"
         # The launcher chose Software after the game crashed while starting; the page's next save drops the reason.
         result["renderer_reason"] = stored.get("renderer_reason", "") if result["renderer"] == "software" else ""
-        for key, default, maximum in (("fsr_quality", 1, 4), ("fsr_sharpness", 20, 100)):
+        result["hdr"] = "on" if stored.get("hdr") == "on" else "off"
+        size = stored.get("shadow_map")
+        result["shadow_map"] = size if size in SHADOW_MAPS else "0"
+        for key, _, default, minimum, maximum in (("fsr_quality", "", 1, 0, 4), ("fsr_sharpness", "", 20, 0, 100),
+                                                  *HDR_LEVELS, *HDR_COLORS, *SHADOW_LEVELS):
             try:
                 value = int(stored.get(key, default))
             except ValueError:
                 value = default
-            result[key] = value if 0 <= value <= maximum else default
+            result[key] = value if minimum <= value <= maximum else default
         return result
 
     @router.get("/display")
@@ -118,15 +134,33 @@ def install(control, token):
             "active": "display", "settings": settings(), "fps": display.FPS, "upscalers": display.UPSCALE,
             "window_modes": WINDOW_MODES.items(), "resolutions": display.RESOLUTIONS, "textures": display.TEXTURES, "idle": display.IDLE,
             "effects": display.EFFECT, "message": message, "error": error, "linux": linux, "renderers": renderers.items(),
-            "supersampling": SUPERSAMPLE.items() if supersampling else ()})
+            "supersampling": SUPERSAMPLE.items() if supersampling else (),
+            "hdr_levels": HDR_LEVELS, "hdr_colors": HDR_COLORS,
+            "shadow_maps": SHADOW_MAPS.items(), "shadow_levels": SHADOW_LEVELS})
 
     @router.post("/display")
     def save(fps: str = Form(...), resolution: str = Form(...), textures: str = Form("full"),
              idle: str = Form("off"), shadows: str = Form("on"), reflections: str = Form("on"), bloom: str = Form("on"),
              upscale: str = Form("off"), fsr_quality: int | None = Form(None, ge=0, le=4),
              fsr_sharpness: int | None = Form(None, ge=0, le=100),
+             shadow_map: str | None = Form(None), shadow_strength: int | None = Form(None, ge=0, le=150),
+             shadow_detail: int | None = Form(None, ge=0, le=100),
+             hdr: str | None = Form(None), hdr_peak: int | None = Form(None, ge=400, le=4000),
+             hdr_paper: int | None = Form(None, ge=80, le=400), hdr_ui: int | None = Form(None, ge=80, le=400),
+             hdr_color: int | None = Form(None, ge=0, le=200), hdr_hue: int | None = Form(None, ge=-180, le=180),
+             hdr_warmth: int | None = Form(None, ge=-100, le=100),
+             hdr_contrast: int | None = Form(None, ge=50, le=150),
+             hdr_midtones: int | None = Form(None, ge=50, le=150),
              window_mode: str = Form(None), renderer: str = Form(None), supersample: str = Form(None)):
         previous = settings()
+        if shadow_map is None:
+            shadow_map = previous["shadow_map"]
+        if shadow_map not in SHADOW_MAPS:
+            return display.redirect(error="Choose a valid shadow resolution.")
+        if hdr is None:
+            hdr = previous["hdr"]
+        if hdr not in ("on", "off"):
+            return display.redirect(error="Choose a valid HDR mode.")
         if fsr_quality is None:
             fsr_quality = previous["fsr_quality"]
         if fsr_sharpness is None:
@@ -155,6 +189,14 @@ def install(control, token):
                 target.write(f"window_mode={window_mode}\nrenderer={renderer}\n")
                 if supersample != "off":
                     target.write(f"supersample={supersample}\n")
+                target.write(f"shadow_map={shadow_map}\n")
+                for key, level in (("shadow_strength", shadow_strength), ("shadow_detail", shadow_detail)):
+                    target.write(f"{key}={level if level is not None else previous[key]}\n")
+                target.write(f"hdr={hdr}\n")
+                for key, level in (("hdr_peak", hdr_peak), ("hdr_paper", hdr_paper), ("hdr_ui", hdr_ui),
+                                   ("hdr_color", hdr_color), ("hdr_hue", hdr_hue), ("hdr_warmth", hdr_warmth),
+                                   ("hdr_contrast", hdr_contrast), ("hdr_midtones", hdr_midtones)):
+                    target.write(f"{key}={level if level is not None else previous[key]}\n")
             os.replace(stage, path)
         except (ValueError, OSError) as exc:
             return display.redirect(error=str(exc))

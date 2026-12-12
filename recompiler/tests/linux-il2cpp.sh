@@ -26,8 +26,11 @@ flags=(-std=c++17 -O2 -pthread -DADDRESS_SIZE_BITS=64 -Ithird_party/remill-inclu
 "$out/test-mappings"
 "$cxx" "${flags[@]}" -Ihost recompiler/tests/linux-input.cpp -o "$out/test-input"
 "$out/test-input"
-"$cxx" "${flags[@]}" recompiler/tests/linux-field-timing.cpp build/linux_player/display_settings.cpp -o "$out/test-field-timing"
+"$cxx" "${flags[@]}" recompiler/tests/linux-field-timing.cpp build/linux_player/display_settings.cpp \
+    build/native_player/scene-shadows.cpp -o "$out/test-field-timing"
 "$out/test-field-timing"
+"$cxx" "${flags[@]}" build/native_player/tests/scene-shadows.cpp build/native_player/scene-shadows.cpp -o "$out/test-shadows"
+"$out/test-shadows"
 "$cxx" "${flags[@]}" -Ihost recompiler/tests/bunker-ports.cpp -o "$out/test-bunker-ports"
 "$out/test-bunker-ports"
 if [ "$#" -eq 5 ]; then

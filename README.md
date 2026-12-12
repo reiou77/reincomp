@@ -182,6 +182,24 @@ supported quests. The controls below describe the standard battle system.
 
 In reincomp, open **Bunker → Display → Window mode** and choose **Windowed** or **Borderless fullscreen**. Select **Save** to apply it now and use it on your next launch.
 
+### 3D shadows and scene color
+
+Open **Bunker → Display** on Windows or Linux. Save changes during exploration or a battle to see them in SDR or HDR.
+
+- **Enhance shadows** sets shadow resolution to **High (2048)**, cast strength to **120%** and dark detail to **25%**. This sharpens cast shadows while keeping texture visible in dark areas. Try **Ultra (4096)** if edges still look jagged and your GPU has enough memory. Scenes with baked shadows may change very little.
+- **Cast strength** at **100%** follows the game's lighting. **Dark detail** works even with cast shadows off. On Windows, restart to turn shadows back on if they were off at launch. **Reset shadows** restores the original lighting settings.
+- **Scene color** adjusts saturation, hue, warmth, contrast and midtones. Saturation starts at **100%**. Choose **0%** for grayscale. **Reset colors** leaves the shadow and HDR brightness settings alone.
+
+### Experimental HDR on Windows and Linux
+
+Enable HDR for the game display in your operating system or compositor. Choose **GPU** and **HDR (experimental) → Scene HDR** in **Bunker → Display**, save and restart the game. HDR starts off. During play, **F9** switches between HDR and SDR while keeping your scene adjustments and saved settings.
+
+Save brightness changes while HDR is running to try them immediately. Adjust **Paper white** until ordinary surfaces have similar brightness in both modes. Raise it if HDR looks dim. **Peak brightness** controls small lights and **UI brightness** controls menus and overlays.
+
+The player reads floating-point lighting before the game's color grading compresses highlights. The graded image sets the colors. Large bright areas receive less extra brightness than small lights. Where the original lighting is unavailable, the player estimates highlights from the SDR frame. Screen-space movies and menus stay at UI brightness. Elements drawn by the scene camera can brighten with the scene.
+
+Windows can use OpenGL and Direct3D 11 sharing (`WGL_NV_DX_interop2`) or an HDR-capable Vulkan surface. Proton and native Linux require Vulkan with HDR10 or linear scRGB presentation. The native Linux player uses X11 or XWayland. The game keeps SDR when the required output is unavailable. Check `data/hdr.log` on Windows or `.reincomp/hdr.log` on native Linux for the active output or fallback reason.
+
 ## Saves
 
 ```

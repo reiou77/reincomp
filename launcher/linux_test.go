@@ -412,6 +412,7 @@ func zipNames(t *testing.T, archive []byte) (names, info string) {
 }
 
 func TestLinuxDisplay(t *testing.T) {
+	t.Setenv("SDL_OPENGL_LIBRARY", "")
 	root, _ := linuxInstall(t)
 	data := at(root).data
 	listing := "Screen 0: minimum 320 x 200\nDP-1 connected primary 2560x1440+0+0\n   2560x1440    143.97*+ 120.00\n   1920x1080     60.00\n"
@@ -438,7 +439,7 @@ func TestLinuxDisplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	state, _ := os.ReadFile(linuxDisplayFile(data))
-	if want := "width=1920\nheight=1080\nmode=borderless\nfps=143\ntexture_skip=1\neffects_off=5\nidle=1\nsupersample=0\n"; string(state) != want {
+	if want := "width=1920\nheight=1080\nmode=borderless\nfps=143\ntexture_skip=1\neffects_off=5\nidle=1\nsupersample=0\nshadow_map=0\nshadow_strength=0\nshadow_detail=0\nprofile=400,160,140,100,0,0,100,100\n"; string(state) != want {
 		t.Fatalf("display state = %q, want %q", state, want)
 	}
 	cmd := linuxCommand("/player/game", root, data, "view", "home", true, display)
@@ -451,12 +452,25 @@ func TestLinuxDisplay(t *testing.T) {
 	}
 	// The desktop's own resolution, when it cannot be read here, is left to the game.
 	displayMode = func() (int, int, int) { return 0, 0, 0 }
-	write(t, filepath.Join(data, "pods", "display.conf"), "fps=60\nresolution=native\nwindow_mode=exclusive\n", 0644)
+	write(t, filepath.Join(data, "pods", "display.conf"), "fps=60\nresolution=native\nwindow_mode=exclusive\nshadow_map=4096\nshadow_strength=120\nshadow_detail=35\nhdr=on\nhdr_peak=900\nhdr_hue=-27\nhdr_color=112\n", 0644)
 	display, _ = savedDisplay(data, "", "")
 	writeLinuxDisplay(data, display)
 	state, _ = os.ReadFile(linuxDisplayFile(data))
-	if want := "width=0\nheight=0\nmode=exclusive\nfps=60\ntexture_skip=0\neffects_off=0\nidle=0\nsupersample=0\n"; string(state) != want {
+	if want := "width=0\nheight=0\nmode=exclusive\nfps=60\ntexture_skip=0\neffects_off=0\nidle=0\nsupersample=0\nshadow_map=4096\nshadow_strength=120\nshadow_detail=35\nprofile=900,160,140,112,-27,0,100,100\n"; string(state) != want {
 		t.Fatalf("native display state = %q", state)
+	}
+	hdrCommand := linuxCommand("/player/game", root, data, "view", "home", false, display)
+	env := strings.Join(hdrCommand.Env, "\n")
+	if !strings.Contains(env, "REINCOMP_HDR=900,160,140,112,-27,0,100,100") || !strings.Contains(env, "SDL_OPENGL_LIBRARY="+filepath.Join("/player", "GameAssembly.so")) {
+		t.Fatal("Linux HDR settings missing")
+	}
+	if got := strings.Join(hdrCommand.Args[4:], " "); got != "-screen-fullscreen 1" {
+		t.Fatalf("native player arguments = %q", got)
+	}
+	// Unity's own size arguments replace Bunker Display.
+	linuxUnityArgs = []string{"-screen-width", "1280"}
+	if got := strings.Join(linuxCommand("/player/game", root, data, "view", "home", false, display).Args[4:], " "); got != "-screen-fullscreen 1 -screen-width 1280" {
+		t.Fatalf("explicit player arguments = %q", got)
 	}
 	// Supersampling reaches the game through the same file; Software rendering leaves it out.
 	for conf, want := range map[string]string{"supersample=200\n": "supersample=200\n", "supersample=150\n": "supersample=150\n",
@@ -464,19 +478,9 @@ func TestLinuxDisplay(t *testing.T) {
 		write(t, filepath.Join(data, "pods", "display.conf"), "fps=60\nresolution=native\nwindow_mode=exclusive\n"+conf, 0644)
 		display, _ = savedDisplay(data, "", "")
 		writeLinuxDisplay(data, display)
-		if state, _ = os.ReadFile(linuxDisplayFile(data)); !strings.HasSuffix(string(state), "idle=0\n"+want) {
+		if state, _ = os.ReadFile(linuxDisplayFile(data)); !strings.Contains(string(state), "\nidle=0\n"+want) {
 			t.Fatalf("%q: display state = %q", conf, state)
 		}
-	}
-	write(t, filepath.Join(data, "pods", "display.conf"), "fps=60\nresolution=native\nwindow_mode=exclusive\n", 0644)
-	display, _ = savedDisplay(data, "", "")
-	if got := strings.Join(linuxCommand("/player/game", root, data, "view", "home", false, display).Args[4:], " "); got != "-screen-fullscreen 1" {
-		t.Fatalf("native player arguments = %q", got)
-	}
-	// Unity's own size arguments replace Bunker Display.
-	linuxUnityArgs = []string{"-screen-width", "1280"}
-	if got := strings.Join(linuxCommand("/player/game", root, data, "view", "home", false, display).Args[4:], " "); got != "-screen-fullscreen 1 -screen-width 1280" {
-		t.Fatalf("explicit player arguments = %q", got)
 	}
 	// RecompLauncher's window mode setting replaces only the mode.
 	displayMode = func() (int, int, int) { return 2560, 1440, 60 }
