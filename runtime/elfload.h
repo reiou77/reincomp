@@ -31,6 +31,9 @@ int elf_load_bionic(const char *path, uintptr_t base, elf_resolver resolve, stru
 // Commit a range the caller reserved at process startup for this exact image.
 int elf_load_bionic_reserved(const char *path, void *reservation, size_t span, elf_resolver resolve, struct elf_image *image);
 #endif
+// Release only the original file buffer once its section metadata has been
+// consumed. Relocations, dynamic symbols and strings live in the mapped image.
+void elf_release_file(struct elf_image *image);
 // Raw ELF lookup: SHN_ABS returns st_value. Public Android dlsym resolution is
 // a separate ModuleRegistry policy and must not infer it from this helper.
 void *elf_symbol(const struct elf_image *image, const char *name);

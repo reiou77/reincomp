@@ -18,9 +18,9 @@ static bool hasSpace(const ObjectList *list){
     return list->size<(list->capacity & 0x7fffffffffffffffULL);
 }
 static void append(ObjectList *list,addr_t object){
-    auto size=list->size+1;
-    recomp::WriteGuestMemory(reinterpret_cast<addr_t>(&list->size),&size,sizeof(size));
-    recomp::WriteGuestMemory(reinterpret_cast<addr_t>(&list->items[size-1]),&object,sizeof(object));
+    const auto size=list->size+1;
+    __remill_write_memory_64(nullptr,reinterpret_cast<addr_t>(&list->size),size);
+    __remill_write_memory_64(nullptr,reinterpret_cast<addr_t>(&list->items[size-1]),object);
 }
 // Called after the lifted visitor's entry poll. The original owns all growth,
 // flushing and callbacks. Check both lists before modifying either of them.
@@ -44,8 +44,7 @@ extern "C" bool MarkLivenessInPlace(State &s){
             auto *pending=enqueue?read<ObjectList *>(state+0x18):nullptr;
             if(!hasSpace(all) || (enqueue && (pending==all || !hasSpace(pending))))return false;
             append(all,object);
-            const auto marked=klass|1;
-            recomp::WriteGuestMemory(object,&marked,sizeof(marked));
+            __remill_write_memory_64(nullptr,object,klass|1);
             if(enqueue)append(pending,object);
         }
     }

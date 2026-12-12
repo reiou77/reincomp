@@ -20,7 +20,6 @@ WRAPS = (
     '_ZN6bunker7windows14ModuleRegistry4OpenEPKci',
     '_ZN6bunker7windows8Pthreads3RunEySt16initializer_listIyE',
     '_ZN6bunker7windows8Pthreads7InstallEv',
-    '_ZN6recomp7Runtime9AddTracesEPKNS_5TraceEy',
     '_ZN6bunker7windows10SignalHost11BindCurrentEy',
     '_ZN6recomp7Runtime9AddImportEySt8functionIFvR5StateEE',
     '_ZN6recomp21PublishGuestOverridesEv',

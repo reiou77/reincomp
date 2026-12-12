@@ -1,11 +1,9 @@
-#include <windows.h>
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
-#include <initializer_list>
 #include <vector>
 
 using addr_t = uintptr_t;
@@ -20,8 +18,6 @@ static void AddGuestDirectEntry(addr_t address, Entry entry) {
     if (address == 0x8307e034) generate = entry;
 }
 }
-static DWORD owner;
-struct Threads { void Run(addr_t, std::initializer_list<addr_t>) {} } *threads;
 #include "../master-table-queries.h"
 
 using namespace master_table_queries;

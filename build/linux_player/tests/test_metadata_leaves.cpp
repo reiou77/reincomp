@@ -3,6 +3,7 @@
 // reading them returns, the export table, and the subclass check cache.
 //   tests/run.sh BUNKER    (Linux)
 #include "../metadata_leaves.h"
+#include "../../native_player/class-hierarchy.h"
 #include <cstdio>
 #include <map>
 
@@ -62,18 +63,31 @@ int main() {
     for (uint32_t i=0;i<64;++i) CHECK(full.find(0x80000000u+i*1024) && full.find(0x80000000u+i*1024)->index==i);
 
     // The subclass cache: one original call per pair, the cached answer after.
-    metadata_leaves::SubclassCache cache;
+    using class_hierarchy::Query;
+    class_hierarchy::Cache cache;
     int calls=0;
     int a=0,b=0,c=0;
     auto yes=[&]{ ++calls; return true; };
     auto no=[&]{ ++calls; return false; };
-    CHECK(cache.check(&a,&b,false,yes) && calls==1);
-    CHECK(cache.check(&a,&b,false,no) && calls==1);         // cached
-    CHECK(!cache.check(&a,&b,true,no) && calls==2);        // interfaces are a different question
-    CHECK(!cache.check(&a,&c,false,no) && calls==3);
-    CHECK(!cache.check(nullptr,&c,false,no) && calls==4);  // null is never cached
+    CHECK(cache.check(&a,&b,Query::Subclass,yes) && calls==1);
+    CHECK(cache.check(&a,&b,Query::Subclass,no) && calls==1);
+    CHECK(!cache.check(&a,&b,Query::SubclassOrInterface,no) && calls==2);
+    CHECK(!cache.check(&a,&c,Query::Subclass,no) && calls==3);
+    CHECK(!cache.check(nullptr,&c,Query::Subclass,no) && calls==4);
     cache.clear();
-    CHECK(!cache.check(&a,&b,false,no) && calls==5);       // cleared: asked again
+    CHECK(!cache.check(&a,&b,Query::Subclass,no) && calls==5);
+    // A type is its own parent in HasParent, never its own subclass.
+    CHECK(!cache.check(&a,&a,Query::Subclass,no) && calls==6);
+    CHECK(cache.check(&a,&a,Query::HasParent,yes) && calls==7);
+    CHECK(!cache.check(&a,&a,Query::Subclass,yes) && calls==7);
+    CHECK(cache.check(&a,&a,Query::HasParent,no) && calls==7);
+    CHECK(!cache.check(&a,nullptr,Query::HasParent,no) && calls==8);
+    CHECK(cache.check(&a,nullptr,Query::HasParent,yes) && calls==9);
+    // Two distinct classes hashing to the same slot cannot share an answer.
+    alignas(8192) unsigned char types[8192]{};
+    CHECK(cache.check(types,&a,Query::HasParent,yes) && calls==10);
+    CHECK(!cache.check(types+4104,&a,Query::HasParent,no) && calls==11);
+    CHECK(cache.check(types,&a,Query::HasParent,yes) && calls==12);
 
     if (failures) { std::fprintf(stderr,"%d failure(s)\n",failures); return 1; }
     std::puts("PASS metadata leaves: single-load getters are found, read and looked up; subclass checks are cached");

@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "frame-memory.h"
+#include "class-hierarchy.h"
 #include "unity-object.h"
 #include "../../runtime/fast_tls.h"
 #include <map>
@@ -53,7 +54,8 @@ template<class... Args> static uint64_t bound(const char *name,std::atomic<uint6
     return boundService()(name,&entry,words.data(),words.size());
 }
 // Each ordinary export resolves its own symbol once. Exports adapting
-// callbacks, detaching threads, or writing managed fields use invoke directly.
+// callbacks or detaching threads use invoke directly. Field writes have
+// their own scalar entry point.
 #define R0(name,result) extern "C" __declspec(dllexport) result name() {static std::atomic<uint64_t> entry{};return (result)bound(#name,entry);}
 #define R1(name,result,t1) extern "C" __declspec(dllexport) result name(t1 a) {static std::atomic<uint64_t> entry{};return (result)bound(#name,entry,a);}
 #define R2(name,result,t1,t2) extern "C" __declspec(dllexport) result name(t1 a,t2 b) {static std::atomic<uint64_t> entry{};return (result)bound(#name,entry,a,b);}
@@ -61,17 +63,11 @@ template<class... Args> static uint64_t bound(const char *name,std::atomic<uint6
 #define R4(name,result,t1,t2,t3,t4) extern "C" __declspec(dllexport) result name(t1 a,t2 b,t3 c,t4 d) {static std::atomic<uint64_t> entry{};return (result)bound(#name,entry,a,b,c,d);}
 #define R5(name,result,t1,t2,t3,t4,t5) extern "C" __declspec(dllexport) result name(t1 a,t2 b,t3 c,t4 d,t5 e) {static std::atomic<uint64_t> entry{};return (result)bound(#name,entry,a,b,c,d,e);}
 using P=void *;
-// Class hierarchies and implemented interfaces are fixed for the life of the
-// IL2CPP domain. Unity repeatedly asks about the same pairs during UI layout.
-struct SubclassCheck {
-    P type{}, parent{};
-    bool checkInterfaces{}, result{};
-};
 static std::atomic<DWORD> subclassCacheOwner{};
-static thread_local std::array<SubclassCheck,512> subclassChecks{};
+static class_hierarchy::Cache subclassChecks;
 
 static void beginSubclassCache() {
-    subclassChecks.fill({});
+    subclassChecks.clear();
     subclassCacheOwner.store(GetCurrentThreadId());
 }
 
@@ -202,19 +198,15 @@ R2(il2cpp_class_has_attribute,bool,P,P)
 extern "C" __declspec(dllexport) bool il2cpp_class_is_subclass_of(P type,P parent,bool checkInterfaces) {
     static std::atomic<uint64_t> entry{};
     auto original = [&] { return bool(bound("il2cpp_class_is_subclass_of",entry,type,parent,checkInterfaces)); };
-    if (!type || !parent || GetCurrentThreadId() != subclassCacheOwner.load(std::memory_order_relaxed))
-        return original();
-
-    const auto typeKey = reinterpret_cast<uintptr_t>(type) >> 3;
-    const auto parentKey = reinterpret_cast<uintptr_t>(parent) >> 3;
-    const auto hash = typeKey ^ (typeKey >> 9) ^ (parentKey * 31) ^ (parentKey >> 7) ^ checkInterfaces;
-    auto &slot = subclassChecks[hash % subclassChecks.size()];
-    if (slot.type == type && slot.parent == parent && slot.checkInterfaces == checkInterfaces)
-        return slot.result;
-
-    const bool result = original();
-    slot = {type,parent,checkInterfaces,result};
-    return result;
+    if (GetCurrentThreadId() != subclassCacheOwner.load(std::memory_order_relaxed)) return original();
+    using class_hierarchy::Query;
+    return subclassChecks.check(type,parent,checkInterfaces ? Query::SubclassOrInterface : Query::Subclass,original);
+}
+extern "C" __declspec(dllexport) bool il2cpp_class_has_parent(P type,P parent) {
+    static std::atomic<uint64_t> entry{};
+    auto original = [&] { return bool(bound("il2cpp_class_has_parent",entry,type,parent)); };
+    if (GetCurrentThreadId() != subclassCacheOwner.load(std::memory_order_relaxed)) return original();
+    return subclassChecks.check(type,parent,class_hierarchy::Query::HasParent,original);
 }
 R1(il2cpp_method_is_generic,bool,P)
 R1(il2cpp_method_is_inflated,bool,P)
@@ -388,7 +380,12 @@ R1(il2cpp_string_new,P,const char *)
 R2(il2cpp_string_new_utf16,P,const uint16_t *,int)
 R1(il2cpp_string_chars,uint16_t *,P)
 R1(il2cpp_string_length,int,P)
-FORWARD3(il2cpp_gc_wbarrier_set_field,P,P *,P)
+extern "C" __declspec(dllexport) void il2cpp_gc_wbarrier_set_field(P object,P *slot,P value) {
+    using Store=void(*)(P,P *,P);
+    static auto store=reinterpret_cast<Store>(GetProcAddress(LoadLibraryW(L"GuestRuntime.dll"),"StoreManagedReference"));
+    if(store)store(object,slot,value);
+    else invoke("il2cpp_gc_wbarrier_set_field",object,slot,value); // older runtimes
+}
 R1(il2cpp_gc_collect,void,int)
 R0(il2cpp_gc_collect_a_little,int)
 R0(il2cpp_gc_get_heap_size,int64_t)
@@ -472,7 +469,6 @@ R1(il2cpp_class_enum_basetype,P,P)
 R2(il2cpp_class_get_properties,P,P,P *)
 R2(il2cpp_class_get_property_from_name,P,P,const char *)
 R2(il2cpp_class_get_events,P,P,P *)
-R2(il2cpp_class_has_parent,bool,P,P)
 R1(il2cpp_field_get_parent,P,P)
 R1(il2cpp_field_is_literal,bool,P)
 R1(il2cpp_image_get_assembly,P,P)

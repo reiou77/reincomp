@@ -1,4 +1,5 @@
 // Driver for the native player's Windows threads, tied to the verified IL2CPP image.
+#include "guest-scope.h"
 extern "C" Memory *sub_825aad50(State &,addr_t,Memory *);
 extern "C" Memory *sub_825aae3c(State &,addr_t,Memory *);
 extern "C" Memory *sub_825b25d0(State &,addr_t,Memory *);
@@ -14,6 +15,7 @@ struct Thread {
     uintptr_t high{};
     const NT_TIB *tib{};
     unsigned char *snapshot{};
+    size_t committed{};
     std::atomic<unsigned> depth{};
     alignas(16) CONTEXT context{};
     size_t bytes{};
@@ -58,21 +60,14 @@ static Thread &attach(uint64_t token,bool guestOwned=false) {
     if(!DuplicateHandle(GetCurrentProcess(),GetCurrentThread(),GetCurrentProcess(),&t.handle,0,FALSE,DUPLICATE_SAME_ACCESS))fail("could not retain native thread");
     t.tib=reinterpret_cast<const NT_TIB *>(NtCurrentTeb());
     t.high=reinterpret_cast<uintptr_t>(t.tib->StackBase);
-    t.snapshot=static_cast<unsigned char *>(VirtualAlloc(nullptr,capacity,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
+    // Reserve the full range so the snapshot address stays fixed. Most workers
+    // only ever need a small fraction of it, and some are never scanned.
+    t.snapshot=static_cast<unsigned char *>(VirtualAlloc(nullptr,capacity,MEM_RESERVE,PAGE_NOACCESS));
     if(!t.snapshot)fail("native snapshot allocation");
     current=&t;t.token.store(token,std::memory_order_release);
     return t;
 }
 static void detach(){if(current){current->token.store(0,std::memory_order_release);current=nullptr;}}
-struct GuestScope {
-    Thread &slot;
-    unsigned previous;
-    // Only this thread enters or leaves its scopes. The collector reads depth.
-    explicit GuestScope(Thread &thread):slot(thread),previous(thread.depth.load(std::memory_order_relaxed)){
-        slot.depth.store(previous+1,std::memory_order_release);
-    }
-    ~GuestScope(){slot.depth.store(previous,std::memory_order_release);}
-};
 static addr_t findRecord(uint64_t token){
     auto h=uint32_t(token>>8)^uint32_t(token);h^=h>>16;
     addr_t r=load<addr_t>(0x879a6b28+8*(h&255));
@@ -82,10 +77,11 @@ static addr_t findRecord(uint64_t token){
     }
     return 0;
 }
-static void snapshot(Thread &t,bool self){
+static void captureSuspended(Thread &t){
     t.context={};t.context.ContextFlags=CONTEXT_FULL|CONTEXT_FLOATING_POINT;
-    if(self)RtlCaptureContext(&t.context);
-    else if(!GetThreadContext(t.handle,&t.context))fail("could not read stopped native thread");
+    if(!GetThreadContext(t.handle,&t.context))fail("could not read stopped native thread");
+}
+static void copyStack(Thread &t,bool self){
     auto sp=uintptr_t(t.context.Rsp);
     // Under Wine a thread paused inside host code, such as a Direct3D translation layer,
     // reports that code's stack pointer. Its Windows stack still holds every guest root,
@@ -96,9 +92,22 @@ static void snapshot(Thread &t,bool self){
     }
     if(!sp||sp>t.high||t.high-sp>capacity)fail("unexpected native stack bounds");
     t.bytes=t.high-sp;
+    if(t.bytes>t.committed){
+        constexpr size_t chunk=64u<<10;
+        static_assert(capacity%chunk==0);
+        const auto needed=(t.bytes+chunk-1)&~(chunk-1);
+        if(!VirtualAlloc(t.snapshot+t.committed,needed-t.committed,MEM_COMMIT,PAGE_READWRITE))
+            fail("native snapshot commit");
+        t.committed=needed;
+    }
     SIZE_T actual=0;
     if(t.bytes&&(!ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<void *>(sp),t.snapshot,t.bytes,&actual)||actual!=t.bytes))
         fail("could not capture a complete native stack");
+}
+static void snapshotSelf(Thread &t){
+    t.context={};t.context.ContextFlags=CONTEXT_FULL|CONTEXT_FLOATING_POINT;
+    RtlCaptureContext(&t.context);
+    copyStack(t,true);
 }
 static Memory *stop(State &s,addr_t pc,Memory *m){
     if(stopped)fail("nested world stop");
@@ -125,7 +134,8 @@ static Memory *stop(State &s,addr_t pc,Memory *m){
         }
         sender.native.high=reinterpret_cast<uintptr_t>(reinterpret_cast<const NT_TIB *>(NtCurrentTeb())->StackBase);
         sender.native.snapshot=sender.windows;
-        snapshot(sender.native,true);
+        sender.native.committed=sizeof(sender.windows);
+        snapshotSelf(sender.native);
         sender.count=static_cast<unsigned>(frames.size()-1);
     }
     const auto count=std::min(used.load(),limit);
@@ -135,7 +145,7 @@ static Memory *stop(State &s,addr_t pc,Memory *m){
         if(!token)continue;
         const auto r=findRecord(token);if(!r)continue;
         bool self=t.id==GetCurrentThreadId();
-        if(self){snapshot(t,true);continue;}
+        if(self){snapshotSelf(t);continue;}
         if(t.guestOwned)continue;
         if(load<uint8_t>(0x879a62a8)!=1)fail("original collector has not enabled multithreaded locking");
         if(load<addr_t>(r+0x30)||load<addr_t>(r+0x38)||load<addr_t>(r+0x50))fail("unsupported split guest stack");
@@ -145,7 +155,7 @@ static Memory *stop(State &s,addr_t pc,Memory *m){
         const auto scanHigh=(load<uint8_t>(r+0x20)&4)?load<addr_t>(0x879a6ac0):load<addr_t>(r+0x28);
         if(high!=scanHigh)fail("guest scanner high differs from registered stack");
         // The collector uses guest memory, signal dispatch and stderr while
-        // workers are parked. Acquire those locks through the snapshot so a
+        // workers are parked. Acquire those locks through suspension so a
         // suspended Unity thread cannot strand the collector behind one.
         recomp::WithGuestMemoryRead([&]{
             auto signalLock=signals->LockForThreadSuspension();
@@ -155,9 +165,13 @@ static Memory *stop(State &s,addr_t pc,Memory *m){
                 fail("cannot suspend external native thread");
             }
             t.suspended=true;
-            snapshot(t,false);
+            // Read the stopped context before releasing any locks. The
+            // SuspendThread request alone can still be pending.
+            captureSuspended(t);
             _unlock_file(stderr);
         });
+        // The worker stays parked. Grow the snapshot outside the shared locks.
+        copyStack(t,false);
         t.record=r;t.previousBlocked=load<uint8_t>(r+0x21);t.previousSp=load<addr_t>(r+0x18);t.guestHigh=high;
         // While inside game code the guest stack and all translated register spills can hold roots.
         // Outside an invocation it has returned in full. The Windows snapshot is scanned in either case.
@@ -172,7 +186,8 @@ static Memory *stop(State &s,addr_t pc,Memory *m){
         if(!token||!t.guestOwned||t.id==GetCurrentThreadId()||!findRecord(token))continue;
         if(SuspendThread(t.handle)==DWORD(-1))fail("cannot snapshot parked Android worker");
         t.suspended=true;
-        snapshot(t,false);
+        captureSuspended(t);
+        copyStack(t,false);
         if(ResumeThread(t.handle)==DWORD(-1))fail("cannot release Android worker snapshot");
         t.suspended=false;
     }

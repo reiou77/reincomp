@@ -84,7 +84,7 @@ static void allocateQueue() {
     }
 }
 static void scan() {
-    native_gc::GuestScope scope(enterPlayerCallback("Download Data cache check"));
+    native_gc::GuestScope scope(enterPlayerCallback("Download Data cache check").depth);
     if(!workerId.load(std::memory_order_relaxed)) {
         api("il2cpp_thread_attach",{domain});
         workerId.store(GetCurrentThreadId(),std::memory_order_relaxed);
@@ -206,7 +206,7 @@ static Memory *totalBytes(State &s,addr_t pc,Memory *memory) {
 static void poll() {
     if(GetCurrentThreadId()!=owner || !menuHandle || resuming || !ready.load(std::memory_order_acquire))return;
     ready.store(false,std::memory_order_relaxed);
-    native_gc::GuestScope scope(enterPlayerCallback("Download Data completion"));
+    native_gc::GuestScope scope(enterPlayerCallback("Download Data completion").depth);
     replayNames=target(resultHandle.load());
     replayQueue=prepared && replayNames?target(queueHandle):0;
     resuming=true;
@@ -231,7 +231,7 @@ static void shutdown() {
     worker=request=nullptr;
     workerId.store(0,std::memory_order_relaxed);
     ready.store(false,std::memory_order_relaxed);
-    native_gc::GuestScope scope(enterPlayerCallback("Download Data shutdown"));
+    native_gc::GuestScope scope(enterPlayerCallback("Download Data shutdown").depth);
     releaseHandles();
 }
 }

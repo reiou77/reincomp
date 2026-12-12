@@ -62,7 +62,8 @@ if 'adapter-only' not in sys.argv:
     bootstrap=root/'embedded-bootstrap.o'
     dependencies=[repo/'host/game_bootstrap.cpp',repo/'host/game_collector_delivery.h',
                   repo/'host/game_unity_main_collector.h',repo/'host/game_unity_worker_collector.h',repo/'host/avpro_video.h',
-                  repo/'host/movie_audio.h',repo/'host/opensles_audio.h',repo/'runtime/elfload.h',repo/'runtime/fast_tls.h']
+                  repo/'host/video_decoder.h',repo/'host/movie_audio.h',repo/'host/opensles_audio.h',repo/'runtime/elfload.h',
+                  repo/'runtime/fast_tls.h',repo/'runtime/runtime.h']
     if not bootstrap.exists() or any(p.stat().st_mtime>bootstrap.stat().st_mtime for p in dependencies):
         run(compiler,*flags,'-DREINCOMP_EMBEDDED_PLAYER','-c',dependencies[0],'-o',bootstrap)
     old,=[arg for arg in args if arg.endswith('/main-bridge-mutex/bootstrap.o"')]
@@ -81,7 +82,8 @@ if 'adapter-only' not in sys.argv:
     for source in ('host/pthread_host.cpp','host/filesystem.cpp','host/jni_host.cpp'):
         index=sources.index(source)
         replacement=root/('runtime-'+Path(source).stem+'.o')
-        if not replacement.exists() or replacement.stat().st_mtime<(repo/source).stat().st_mtime:
+        if not replacement.exists() or any(p.stat().st_mtime > replacement.stat().st_mtime
+                                           for p in (repo/source, repo/'runtime/runtime.h')):
             run(compiler,*flags,'-c',repo/source,'-o',replacement)
         previous, = [arg for arg in args if arg.endswith(f'/host-{index:03d}.o"')]
         args[args.index(previous)] = f'"{replacement.as_posix()}"'
@@ -90,7 +92,7 @@ if 'adapter-only' not in sys.argv:
     walkers = build_liveness(root, bench/'emu-client/data/native/libil2cpp.so')
     args[-2:] = ['"-shared"', '"-Wl,--exclude-all-symbols,--image-base,0x240000000"',
         '"-Wl,--wrap=sub_836175ec,--wrap=sub_82aadaa0,--wrap=sub_82b7b294"',
-        '"-Wl,--wrap=_ZN6bunker7windows14ModuleRegistry4OpenEPKci,--wrap=_ZN6bunker7windows8Pthreads3RunEySt16initializer_listIyE,--wrap=_ZN6bunker7windows8Pthreads7InstallEv,--wrap=_ZN6recomp7Runtime9AddTracesEPKNS_5TraceEy,--wrap=_ZN6bunker7windows10SignalHost11BindCurrentEy,--wrap=_ZN6recomp7Runtime9AddImportEySt8functionIFvR5StateEE,--wrap=_ZN6recomp21PublishGuestOverridesEv"',
+        '"-Wl,--wrap=_ZN6bunker7windows14ModuleRegistry4OpenEPKci,--wrap=_ZN6bunker7windows8Pthreads3RunEySt16initializer_listIyE,--wrap=_ZN6bunker7windows8Pthreads7InstallEv,--wrap=_ZN6bunker7windows10SignalHost11BindCurrentEy,--wrap=_ZN6recomp7Runtime9AddImportEySt8functionIFvR5StateEE,--wrap=_ZN6recomp21PublishGuestOverridesEv"',
         f'"{obj.as_posix()}"', f'"{path_method.as_posix()}"', f'"{scroll_method.as_posix()}"', f'"{walkers.as_posix()}"', '"-o"', f'"{(test / "GuestRuntime.dll").as_posix()}"']
     rsp = root / 'runtime-link.rsp'
     rsp.write_text('\n'.join(args) + '\n')

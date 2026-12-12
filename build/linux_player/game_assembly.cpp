@@ -19,6 +19,10 @@
 #include "write_barrier.h"
 #include "engine_slot.h"
 #include "metadata_leaves.h"
+#include "../native_player/class-hierarchy.h"
+#include "../native_player/master-table-queries.h"
+#include "../native_player/reflection-lookup.h"
+#include "../native_player/startup-block.h"
 #include "desktop_input.h"
 #include "fastaes_native.h"
 #include "firebase_app.h"
@@ -301,7 +305,7 @@ class Assembly {
                     native("UnityEngine.GameObject::GetComponentsInternal")),
                 reinterpret_cast<P(*)(P,P)>(native("UnityEngine.GameObject::TryGetComponentInternal")),
                 [](component_list::Array *,P *slot,P value) {
-                    recomp::WriteGuestMemory(reinterpret_cast<addr_t>(slot),&value,sizeof(value));
+                    recomp::WriteGuestReference(slot,value);
                 }};
             auto component=reinterpret_cast<P>(s.gpr.x0.qword), type=reinterpret_cast<P>(s.gpr.x1.qword);
             auto list=reinterpret_cast<P>(s.gpr.x2.qword);
@@ -352,6 +356,9 @@ public:
         });
         linux_gc::jumps = &jumps;
         jumps.Install(runtime);
+        master_table_queries::install();
+        recomp::AddGuestDirectEntry(reflection_lookup::findBucket,reflection_lookup::find);
+        recomp::AddGuestDirectEntry(startup_block::entry,startup_block::run);
         recomp::AddGuestDirectEntry(0x825b0544,linux_gc::spill);
         collector.install();
         bunker::windows::server_profile::InstallEntryOverrides();
@@ -478,6 +485,7 @@ public:
         bunker::windows::Module module{};
         module.name = "libil2cpp.so";
         module.address_image = bunker::windows::DescribeModuleElf(image.file,std::filesystem::file_size(file),bias,file.string());
+        elf_release_file(&image);
         module.export_policy = bunker::windows::Module::ExportPolicy::BionicRawSymbols;
         for (const auto &symbol:module.address_image->symbols)
             if (symbol.lookup_eligible && symbol.section && !symbol.name.empty())
@@ -500,11 +508,6 @@ public:
         std::fprintf(stderr,"Linux GameAssembly: %u IL2CPP metadata getters read directly\n",leaves.size());
         std::fprintf(stderr,"Linux GameAssembly: initialized %zu game constructors\n",initCount);
     }
-    struct Invocation {
-        std::atomic<unsigned> &depth;
-        explicit Invocation(std::atomic<unsigned> &value):depth(value){++depth;}
-        ~Invocation(){--depth;}
-    };
     GuestThread &guestThread() {
         auto &local=threads.local();
         if (!local.execution) local.execution=std::make_shared<GuestThread>(signals,collector,local);
@@ -522,7 +525,7 @@ public:
         state.gpr.x30.qword = bunker::windows::GuestThreadReturnAddress();
         state.gpr.x0.qword=args[0]; state.gpr.x1.qword=args[1]; state.gpr.x2.qword=args[2];
         state.gpr.x3.qword=args[3]; state.gpr.x4.qword=args[4]; state.gpr.x5.qword=args[5];
-        Invocation invocation(thread.roots->depth);
+        native_gc::GuestScope invocation(thread.roots->depth);
         runtime.Run(state,pc);
         return state.gpr.x0.qword;
     }
@@ -531,7 +534,7 @@ public:
         threads.retireCurrent();
     }
     metadata_leaves::Table leaves;
-    metadata_leaves::SubclassCache subclassChecks;
+    class_hierarchy::Cache subclassChecks;
     std::atomic<pthread_t> subclassOwner{};
     static inline thread_local uint64_t checkedLeaves = 0;
     uint64_t call(uint32_t pc, Args args) {
@@ -550,9 +553,14 @@ public:
             }
             return value;
         }
-        if (pc == il2cpp_class_is_subclass_of && pthread_equal(pthread_self(),subclassOwner.load(std::memory_order_relaxed)))
-            return subclassChecks.check(reinterpret_cast<const void *>(args[0]),reinterpret_cast<const void *>(args[1]),args[2]&0xff,
+        if ((pc == il2cpp_class_is_subclass_of || pc == il2cpp_class_has_parent) &&
+            pthread_equal(pthread_self(),subclassOwner.load(std::memory_order_relaxed))) {
+            using class_hierarchy::Query;
+            auto query = pc == il2cpp_class_has_parent ? Query::HasParent :
+                         (args[2]&0xff) ? Query::SubclassOrInterface : Query::Subclass;
+            return subclassChecks.check(reinterpret_cast<const void *>(args[0]),reinterpret_cast<const void *>(args[1]),query,
                                         [&]{ return (run(pc,args)&0xff)!=0; });
+        }
         if (pc == il2cpp_thread_detach || pc == il2cpp_shutdown) {
             auto owner=pthread_self();
             if (pthread_equal(owner,subclassOwner.load())) subclassOwner.store(pthread_t{});
@@ -627,8 +635,7 @@ extern "C" uint64_t linux_il2cpp_invoke(uint32_t pc, const uint64_t *registers);
 // once (api.S keeps it as il2cpp_gc_wbarrier_set_field_translated), which
 // registers the thread.
 extern "C" __attribute__((visibility("default"))) void il2cpp_gc_wbarrier_set_field(void *object, void **slot, void *value) {
-    write_barrier::set(object,slot,value,
-        [](void **target,void *reference){ recomp::WriteGuestMemory(reinterpret_cast<addr_t>(target),&reference,sizeof(reference)); },
+    write_barrier::set(object,slot,value,recomp::WriteGuestReference,
         [](void *owner,void **target,void *reference){
             enum : uint32_t {
 #define API(name, address) name = address,

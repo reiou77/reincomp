@@ -79,7 +79,15 @@ int main() {
         if (call("pthread_mutex_trylock",mutex) != EBUSY) std::abort();
     });
     contender.join();
-    if (call("pthread_mutex_unlock",mutex) || call("pthread_mutex_unlock",mutex) || call("pthread_mutex_destroy",mutex)) return 1;
+    if (call("pthread_mutex_unlock",mutex) || call("pthread_mutex_unlock",mutex)) return 1;
+    // A different thread reuses the same address for a nonrecursive mutex.
+    // The previous lookup on this thread must no longer be valid.
+    std::thread replace([&] {
+        if (call("pthread_mutex_destroy",mutex) || call("pthread_mutex_init",mutex)) std::abort();
+    });
+    replace.join();
+    if (call("pthread_mutex_lock",mutex) || call("pthread_mutex_trylock",mutex) != EBUSY ||
+        call("pthread_mutex_unlock",mutex) || call("pthread_mutex_destroy",mutex)) return 1;
     uint32_t conditionWord=0;
     uint32_t plainMutex[10]{};
     auto condition=uintptr_t(&conditionWord), plain=uintptr_t(plainMutex);

@@ -22,6 +22,8 @@ using bunker::windows::Pthreads;
 using bunker::windows::SignalHost;
 #include "webview-jni.h"
 #include "native-gallery.h"
+#include "reflection-lookup.h"
+#include "startup-block.h"
 namespace {
 Pthreads *threads;
 ModuleRegistry *modules;
@@ -353,7 +355,7 @@ extern "C" void __wrap__ZN6recomp21PublishGuestOverridesEv(){
         recomp::AddGuestDirectEntry(0x832da340,resetMemoirFilter);
         recomp::AddGuestDirectEntry(0x830e3fc4,refreshSaleAfterRemoval);
         recomp::AddGuestDirectEntry(0x830df4e8,UpdateSnapPositionBunker);
-        master_table_queries::install();
+        master_table_queries::install([](uint32_t id){threads->Run(0x827bf094,{id,0});});
         recomp::AddGuestDirectEntry(0x82b03d98,setupEventTabContent);
         if(std::getenv("REINCOMP_PROFILE_STORY_WORK"))
             recomp::AddGuestDirectEntry(0x830cfc3c,[](State &s,addr_t pc,Memory *memory){
@@ -478,6 +480,8 @@ extern "C" void __wrap__ZN6recomp21PublishGuestOverridesEv(){
             actorUpdated.store(now);
         });
     }
+    recomp::AddGuestDirectEntry(reflection_lookup::findBucket,reflection_lookup::find);
+    recomp::AddGuestDirectEntry(startup_block::entry,startup_block::run);
     recomp::AddGuestDirectEntry(0x825aad50,native_gc::stop);
     recomp::AddGuestDirectEntry(0x825aae3c,native_gc::start);
     recomp::AddGuestDirectEntry(0x825b25d0,native_gc::scan);
@@ -485,26 +489,17 @@ extern "C" void __wrap__ZN6recomp21PublishGuestOverridesEv(){
     recomp::AddGuestDirectEntry(0x825b04a8,native_gc::section);
     __real__ZN6recomp21PublishGuestOverridesEv();
 }
-extern "C" void __real__ZN6recomp7Runtime9AddTracesEPKNS_5TraceEy(recomp::Runtime *,const recomp::Trace *,size_t);
-extern "C" void __wrap__ZN6recomp7Runtime9AddTracesEPKNS_5TraceEy(recomp::Runtime *runtime,const recomp::Trace *traces,size_t count) {
-    if(count>10000&&!guestRuntime)guestRuntime=runtime;
-    // Unity calls the public liveness APIs through Dispatch. Register those
-    // bodies in the trace table, avoiding a per-call override filter hit for
-    // unrelated gameplay getters sharing the low bits of either address.
-    if(runtime==guestRuntime && count>10000 && !std::getenv("REINCOMP_REFERENCE_LIVENESS")){
-        size_t first=0;
-        for(size_t i=0;i<count;++i){
-            auto walker=liveness_walk::publicWalker(traces[i].address);
-            if(!walker)continue;
-            __real__ZN6recomp7Runtime9AddTracesEPKNS_5TraceEy(runtime,traces+first,i-first);
-            recomp::Trace trace{traces[i].address,walker};
-            __real__ZN6recomp7Runtime9AddTracesEPKNS_5TraceEy(runtime,&trace,1);
-            ++liveness_walk::registeredWalkers;
-            first=i+1;
-        }
-        traces+=first;count-=first;
+extern "C" void PreparePlayerTraces(recomp::Runtime *runtime,recomp::Trace *traces,size_t count) {
+    guestRuntime=runtime;
+    // Install Unity's public liveness walkers in the bootstrap's owned buffer
+    // before registering it, so all traces enter the runtime in one batch.
+    if(std::getenv("REINCOMP_REFERENCE_LIVENESS"))return;
+    for(size_t i=0;i<count;++i){
+        auto walker=liveness_walk::publicWalker(traces[i].address);
+        if(!walker)continue;
+        traces[i].entry=walker;
+        ++liveness_walk::registeredWalkers;
     }
-    __real__ZN6recomp7Runtime9AddTracesEPKNS_5TraceEy(runtime,traces,count);
 }
 extern "C" int main(int, char **);
 extern "C" void __real__ZN6bunker7windows8Pthreads7InstallEv(Pthreads *);
@@ -633,7 +628,7 @@ static void NTAPI onPlayerThreadExit(void *value){
     // il2cpp_thread_detach export. Its managed foreground thread must leave
     // the VM on this same OS thread, while its pthread keys are still valid.
     {
-        native_gc::GuestScope scope(*slot);
+        native_gc::GuestScope scope(slot->depth);
         const auto managed=threads->Run(modules->Symbol(handle,"il2cpp_thread_current"));
         if(managed)threads->Run(modules->Symbol(handle,"il2cpp_thread_detach"),{managed});
     }
@@ -644,10 +639,7 @@ static DWORD playerThreadExitSlot(){
     if(slot==FLS_OUT_OF_INDEXES)boundary("native worker exit registration failed");
     return slot;
 }
-static native_gc::Thread &enterPlayerCallback(const char *name) {
-    // The slot belongs to the attached Windows thread until its explicit
-    // detach. Nested callbacks reuse the registration and still publish depth.
-    if(auto *attached=native_gc::current.get())return *attached;
+static native_gc::Thread &attachPlayerThread(const char *name) {
     if (!runtimeFiber) {
         owner = GetCurrentThreadId();
         if(!DuplicateHandle(GetCurrentProcess(),GetCurrentThread(),GetCurrentProcess(),&ownerHandle,0,FALSE,DUPLICATE_SAME_ACCESS))std::abort();
@@ -671,10 +663,15 @@ static native_gc::Thread &enterPlayerCallback(const char *name) {
     if(external && !guestOwnedWorker && !FlsSetValue(playerThreadExitSlot(),&slot))boundary("native worker exit handler missing");
     return slot;
 }
+static inline native_gc::Thread &enterPlayerCallback(const char *name) {
+    // Nested callbacks reuse the registration until this thread detaches.
+    if(auto *attached=native_gc::current.get())return *attached;
+    return attachPlayerThread(name);
+}
 extern "C" __declspec(dllexport) unsigned MenuOpenRequests(){return menuOpenRequests;}
 extern "C" __declspec(dllexport) bool AdvanceMenuGuide(){
     if(!guideTextHandle || GetCurrentThreadId()!=owner)return false;
-    native_gc::GuestScope guestScope(enterPlayerCallback("menu guide tap"));
+    native_gc::GuestScope guestScope(enterPlayerCallback("menu guide tap").depth);
     auto player=threads->Run(modules->Symbol(handle,"il2cpp_gchandle_get_target"),{guideTextHandle});
     if(!player){releaseGuideText();return false;}
     threads->Run(0x8288cb58,{player,0});
@@ -682,7 +679,7 @@ extern "C" __declspec(dllexport) bool AdvanceMenuGuide(){
 }
 extern "C" __declspec(dllexport) uint64_t InvokeManaged(const uint64_t *arguments) {
     constexpr auto name="il2cpp_runtime_invoke";
-    native_gc::GuestScope guestScope(enterPlayerCallback(name));
+    native_gc::GuestScope guestScope(enterPlayerCallback(name).depth);
     static const addr_t entry=modules->Symbol(handle,name);
     if(!entry)boundary(name);
     CurrentCall current(name);
@@ -699,13 +696,7 @@ extern "C" __declspec(dllexport) uint64_t InvokeOriginal(const char *name, const
     }
     if(!std::strcmp(name,"il2cpp_shutdown"))download_menu::shutdown();
     auto &thread=enterPlayerCallback(name);
-    native_gc::GuestScope guestScope(thread);
-    // The pinned Android export is STR X2,[X1]; RET. Keep guest memory
-    // reservation invalidation while avoiding a full translated invocation.
-    if(!compareOriginalStore && count==3 && !std::strcmp(name,"il2cpp_gc_wbarrier_set_field")){
-        recomp::WriteGuestMemory(arguments[1],arguments+2,sizeof(addr_t));
-        return 0;
-    }
+    native_gc::GuestScope guestScope(thread.depth);
     struct Entry {addr_t address;uint64_t calls;};
     using Entries=std::unordered_map<std::string_view,Entry>;
     struct EntriesTag; static constexpr recomp::ThreadLocalRef<Entries *,EntriesTag> cached{};
@@ -759,7 +750,7 @@ extern "C" __declspec(dllexport) uint64_t InvokeOriginal(const char *name, const
 extern "C" __declspec(dllexport) uint64_t InvokeBound(const char *name,std::atomic<uint64_t> *entry,const uint64_t *args,size_t count){
     if(traceCalls)return InvokeOriginal(name,args,count);
     if(count>8)std::abort();
-    native_gc::GuestScope guestScope(enterPlayerCallback(name));
+    native_gc::GuestScope guestScope(enterPlayerCallback(name).depth);
     auto pc=entry->load(std::memory_order_relaxed);
     if(!pc){
         pc=modules->Symbol(handle,name);
@@ -770,6 +761,18 @@ extern "C" __declspec(dllexport) uint64_t InvokeBound(const char *name,std::atom
     return threads->Run(pc,args,count);
 }
 extern "C" __declspec(dllexport) void CompareOriginalStore(bool enabled){compareOriginalStore=enabled;}
+// Unity writes references even for temporary arguments to engine calls.
+// Avoid packing and decoding an InvokeOriginal call for each such store.
+extern "C" __declspec(dllexport) void StoreManagedReference(void *object,void **slot,void *value){
+    constexpr auto name="il2cpp_gc_wbarrier_set_field";
+    if(compareOriginalStore){
+        const uint64_t args[]={uintptr_t(object),uintptr_t(slot),uintptr_t(value)};
+        InvokeOriginal(name,args,3);
+        return;
+    }
+    native_gc::GuestScope scope(enterPlayerCallback(name).depth);
+    recomp::WriteGuestReference(slot,value);
+}
 extern "C" __declspec(dllexport) uintptr_t NativeBunkerTapAddress(){return bunkerTapMarker;}
 extern "C" __declspec(dllexport) uintptr_t NativeArenaTapAddress(unsigned row){return row<2?bunkerTapMarker+8*(1+row):0;}
 extern "C" __declspec(dllexport) unsigned NativeActorConditions(){

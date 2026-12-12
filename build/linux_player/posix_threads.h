@@ -1,6 +1,7 @@
 #pragma once
 #include "bridge.h"
 #include "pthread_host.h"
+#include <atomic>
 #include <cerrno>
 #include "posix_thread_context.h"
 #include "signal_host.h"
@@ -17,6 +18,7 @@ class PosixThreads : public PosixThreadContext {
     StackQuery stackQuery;
     std::mutex lock;
 
+    std::atomic<uint64_t> mutexGeneration{};
     std::map<addr_t,pthread_mutex_t> mutexes;
     std::map<addr_t,pthread_cond_t> conditions;
     std::map<addr_t,pthread_rwlock_t> rwlocks;
@@ -74,6 +76,12 @@ class PosixThreads : public PosixThreadContext {
         return error;
     }
     pthread_mutex_t *mutexFor(addr_t addr) {
+        // Map nodes stay put until destroy. A guest that reinitializes a
+        // mutex at the same address must also miss on every other thread.
+        auto &recent = local().recentMutexes;
+        auto &slot = recent[((addr >> 3) ^ (addr >> 6) ^ (addr >> 12)) % recent.size()];
+        if (slot.address == addr && slot.generation == mutexGeneration.load(std::memory_order_acquire) && slot.mutex)
+            return slot.mutex;
         std::lock_guard guard(lock);
         auto [it, fresh] = mutexes.try_emplace(addr);
         if (fresh) {
@@ -81,7 +89,8 @@ class PosixThreads : public PosixThreadContext {
             std::memcpy(&bits,reinterpret_cast<void *>(addr),sizeof(bits));
             if (initMutex(it->second,bits >> 14)) { mutexes.erase(it); return nullptr; }
         }
-        return &it->second;
+        slot = {addr, &it->second, mutexGeneration.load(std::memory_order_relaxed)};
+        return slot.mutex;
     }
     int mutexOp(addr_t addr, int (*fn)(pthread_mutex_t *)) {
         auto mutex = mutexFor(addr);
@@ -205,7 +214,10 @@ public:
             auto it=mutexes.find(addr);
             if (it==mutexes.end()) return 0;
             int error=pthread_mutex_destroy(&it->second);
-            if (!error) mutexes.erase(it);
+            if (!error) {
+                mutexGeneration.fetch_add(1, std::memory_order_release);
+                mutexes.erase(it);
+            }
             return error;
         });
         if (name == "pthread_mutex_lock") return MakeBridge<int(addr_t)>([this](auto addr){return mutexOp(addr,pthread_mutex_lock);});

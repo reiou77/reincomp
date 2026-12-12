@@ -1,5 +1,11 @@
+#pragma once
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <thread>
 #include <unordered_map>
+#include <vector>
 // These TableBase<T>.All consumers filter on an integer master-data key.
 // Restrict their enumerator bounds before running the original LINQ predicates.
 namespace master_table_queries {
@@ -14,7 +20,9 @@ constexpr addr_t eventQuestSchedule=0x8273de30;
 // by QuestId (row+0x14) for the EntityMQuest captured by its delegate in x22.
 constexpr addr_t scenesForQuest=0x8307e2a0;
 static thread_local bool compareOriginal=false;
-static const bool checking=std::getenv("REINCOMP_VERIFY_WEAPON_QUERY")!=nullptr;
+using VerifyQuery = void (*)(uint32_t);
+static VerifyQuery verifyQuery=nullptr;
+static std::thread::id verificationThread;
 static thread_local uint64_t originalRows=0,candidateRows=0;
 static thread_local bool sweepStarted=false;
 static thread_local std::vector<int32_t> verifyIds;
@@ -90,7 +98,7 @@ static Memory *all(State &s,addr_t pc,Memory *memory){
     const auto key=read<int32_t>(keyObject+0x10);
     int32_t left=-1,right=-1;
     const size_t count=size_t(view.last)+1;
-    if(checking && first && !sweepStarted && verifyIds.empty() && GetCurrentThreadId()==owner){
+    if(verifyQuery && first && !sweepStarted && verifyIds.empty() && std::this_thread::get_id()==verificationThread){
         for(size_t i=0;i<count;++i){
             auto row=read<addr_t>(view.array+0x20+sizeof(addr_t)*i);
             if(row)verifyIds.push_back(read<int32_t>(row+0x18));
@@ -109,7 +117,7 @@ static Memory *all(State &s,addr_t pc,Memory *memory){
         }
     }
     view.hasValue=left>=0;
-    if(checking && weaponQuery){
+    if(verifyQuery && weaponQuery){
         originalRows+=uint64_t(view.last)+1;
         if(view.hasValue)candidateRows+=uint64_t(right-left)+1;
     }
@@ -146,14 +154,18 @@ static Memory *verify(State &s,addr_t pc,Memory *memory){
     if(!equal)std::abort();
     if(!sweepStarted && !verifyIds.empty()){
         sweepStarted=true;
-        for(auto id:verifyIds)threads->Run(0x827bf094,{uint32_t(id),0});
+        for(auto id:verifyIds)verifyQuery(uint32_t(id));
         verifyIds.clear();
     }
     return result;
 }
-static void install(){
+static void install(VerifyQuery run=nullptr){
     recomp::AddGuestDirectEntry(0x8307e034,generateScenes);
     recomp::AddGuestDirectEntry(0x847c006c,all);
-    if(checking)recomp::AddGuestDirectEntry(0x827bf094,verify);
+    if(run && std::getenv("REINCOMP_VERIFY_WEAPON_QUERY")){
+        verifyQuery=run;
+        verificationThread=std::this_thread::get_id();
+        recomp::AddGuestDirectEntry(0x827bf094,verify);
+    }
 }
 }

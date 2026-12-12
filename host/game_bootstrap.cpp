@@ -102,6 +102,7 @@
 #include <bcrypt.h>
 #ifdef REINCOMP_EMBEDDED_PLAYER
 extern "C" void RegisterPlayerJni(bunker::jni::Host *);
+extern "C" void PreparePlayerTraces(recomp::Runtime *,recomp::Trace *,size_t);
 #endif
 #if defined(BUNKER_GAME_COLLECTOR_DELIVERY) && BUNKER_GAME_COLLECTOR_DELIVERY
 #if !defined(BUNKER_GAME_COOPERATIVE_POLLS) || !BUNKER_GAME_COOPERATIVE_POLLS
@@ -584,7 +585,11 @@ int main(int argc,char **argv){
       trace.entry=GameExceptionDiagnostic::Raise;original_raise_present=true;
     }
     Require(!first_frame||GameQuietTrace()||original_raise_present,"original Raise observation entry is absent from union");
-    recomp::Runtime runtime;runtime.AddTraces(selected.data(),selected.size());
+    recomp::Runtime runtime;
+#ifdef REINCOMP_EMBEDDED_PLAYER
+    PreparePlayerTraces(&runtime,selected.data(),selected.size());
+#endif
+    runtime.AddTraces(std::move(selected));
     if(first_frame)runtime.AddImport(0,[](State &s){
       GameExceptionDiagnostic::ReportNull(s);
       std::fprintf(stderr,"recomp: unresolved indirect context target=0 StatePC=%#llx LR=%#llx SP=%#llx\n",(unsigned long long)s.gpr.pc.qword,(unsigned long long)s.gpr.x30.qword,(unsigned long long)s.gpr.sp.qword);
@@ -1569,6 +1574,7 @@ int main(int argc,char **argv){
     const auto unity_file_bytes=fs::file_size(library),il2cpp_file_bytes=fs::file_size(il2cpp_library);
     Require(unity_file_bytes<=SIZE_MAX&&il2cpp_file_bytes<=SIZE_MAX,"verified ELF byte length exceeds native size_t");
     unity.address_image=DescribeModuleElf(image.file,static_cast<size_t>(unity_file_bytes),kUnityBase,unity.aliases.front());
+    elf_release_file(&image);
     unity.export_policy=Module::ExportPolicy::BionicRawSymbols;
     // Keep the raw ELF integrity check separate from public Bionic dlsym.
     for(auto &symbol:kUnityExports){auto actual=reinterpret_cast<addr_t>(elf_symbol(&image,symbol.name));if(actual!=symbol.address)throw std::runtime_error(std::string("loaded export differs from translation: ")+symbol.name);unity.exports.emplace(symbol.name,actual);}
@@ -1577,6 +1583,7 @@ int main(int argc,char **argv){
     modules.Add(std::move(unity));
     Module il2cpp;il2cpp.name="libil2cpp.so";il2cpp.aliases={"/data/app/bunker/lib/arm64/libil2cpp.so"};
     il2cpp.address_image=DescribeModuleElf(il2cpp_image_data.file,static_cast<size_t>(il2cpp_file_bytes),il2cpp_image::kIl2cppBase,il2cpp.aliases.front());
+    elf_release_file(&il2cpp_image_data);
     il2cpp.export_policy=Module::ExportPolicy::BionicRawSymbols;
     for(auto &symbol:il2cpp_image::kExports){auto actual=reinterpret_cast<addr_t>(elf_symbol(&il2cpp_image_data,symbol.name));Require(actual==symbol.address,"IL2CPP export differs from verified ELF");il2cpp.exports.emplace(symbol.name,actual);}
     il2cpp.initializers=il2cpp_ledger.constructors;il2cpp.finalizers=il2cpp_ledger.finalizers;modules.Add(std::move(il2cpp));

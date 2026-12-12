@@ -144,7 +144,7 @@ struct Pthreads::Impl {
     uint32_t depth=0;
     unsigned waiters=0;
     int type=0;
-    bool dead=false;
+    std::atomic<bool> dead{false};
     std::vector<std::shared_ptr<Waiter>> channels;
     void WaitUntilAvailable(){while(owner&&!dead)lock.wait(condition);}
     void WakeOne(){if(waiters)WakeConditionVariable(&condition);}
@@ -167,6 +167,11 @@ struct Pthreads::Impl {
     addr_t stack_base=0; uint64_t stack_size=0,guard_size=0;
     std::array<Value,kKeyCount> values{};  // Only accessed by this thread.
     std::vector<std::pair<int32_t*,OnceState*>> active_once;
+    // A guest often takes the same few locks for every type lookup. Pin the
+    // object while cached. A successful destroy marks it dead before the
+    // guest address can be reused for another mutex.
+    struct RecentMutex { void *address=nullptr; std::shared_ptr<Mutex> value; };
+    std::array<RecentMutex,4> recentMutexes{};
     recomp::ThreadExitDomain terminal_exit;
     ~Thread(){if(stack_allocation){recomp::InvalidateGuestMemory(stack_base,stack_size);VirtualFree(stack_allocation,0,MEM_RELEASE);}recomp::InvalidateGuestMemory(reinterpret_cast<addr_t>(tls),sizeof(tls));if(handle)CloseHandle(handle);}
   };
@@ -259,11 +264,18 @@ struct Pthreads::Impl {
   bool IsAlive(const Thread &t)const{return !t.complete&&t.handle&&WaitForSingleObject(t.handle,0)==WAIT_TIMEOUT;}
   uint64_t Run(Thread &t,addr_t entry,const addr_t *args,size_t count,bool destructor=false,bool terminal_frame=false,const uint32_t *s0_in=nullptr,uint32_t *s0_out=nullptr) {
     if(!entry||!(destructor?tls_callable(entry):translated(entry))) throw std::invalid_argument("pthread callback is not a registered callable for its role");
-    State s{};
-    if(t.active) s=*t.active;
-    else {{std::lock_guard lock(registry);if(!t.stack_base) AllocateStack(t,kStackSize);}s.gpr.sp.qword=t.stack_base+t.stack_size;s.sr.tpidr_el0.qword=reinterpret_cast<addr_t>(t.tls);}
+    auto *previous=t.active;
+    State s=previous?State(*previous):State{};
+    if(!previous){
+      // Only this thread can install/replace its stack while it is running.
+      // Publish the first allocation under the registry lock for GetAttr.
+      // Join and detached reaping only release a worker after it exits.
+      if(!t.stack_base){std::lock_guard lock(registry);AllocateStack(t,kStackSize);}
+      s.gpr.sp.qword=t.stack_base+t.stack_size;
+      s.sr.tpidr_el0.qword=reinterpret_cast<addr_t>(t.tls);
+    }
     auto saved_sp=s.gpr.sp.qword;
-    Reg GPR::*regs[]={&GPR::x0,&GPR::x1,&GPR::x2,&GPR::x3,&GPR::x4,&GPR::x5,&GPR::x6,&GPR::x7};
+    static constexpr Reg GPR::*regs[]={&GPR::x0,&GPR::x1,&GPR::x2,&GPR::x3,&GPR::x4,&GPR::x5,&GPR::x6,&GPR::x7};
     if(count>8) throw std::invalid_argument("too many pthread callback arguments");
     for(size_t i=0;i<count;++i)(s.gpr.*regs[i]).qword=args[i];
     if(s0_in)std::memcpy(&s.simd.v[0],s0_in,4);
@@ -276,7 +288,7 @@ struct Pthreads::Impl {
     const addr_t host_return=GuestThreadReturnAddress();
 #endif
     s.gpr.pc.qword=entry;s.gpr.x30.qword=host_return;
-    auto *previous=t.active;t.active=&s;
+    t.active=&s;
     try {if(terminal_frame)runtime.RunWithThreadExit(s,entry,t.terminal_exit);else runtime.Run(s,entry);} catch(...) {t.active=previous;throw;}
     t.active=previous;
     // A terminal outcome has no guest return PC/SP. The worker shell consumes
@@ -313,6 +325,7 @@ struct Pthreads::Impl {
     }
     t.values.fill({});
     if(t.hooks)Retire(t,WorkerRetirement::normal);
+    t.recentMutexes.fill({});
     {std::lock_guard guard(registry);t.result=result;t.complete=true;t.active=nullptr;}
   }
   static unsigned __stdcall Worker(void *arg) {
@@ -323,6 +336,17 @@ struct Pthreads::Impl {
   }
   std::shared_ptr<Mutex> GetMutex(void *p) {
     if(!p)return {};
+    // Unattached callers still use the registry without creating a thread.
+    if(current_instance!=instance)return LookupMutex(p);
+    auto &recent=static_cast<Thread *>(current_thread.get())->recentMutexes;
+    const auto a=reinterpret_cast<uintptr_t>(p);
+    auto &slot=recent[((a>>3)^(a>>6)^(a>>12))%recent.size()];
+    if(slot.address==p&&!slot.value->dead.load(std::memory_order_acquire))return slot.value;
+    auto m=LookupMutex(p);
+    if(m)slot={p,m};
+    return m;
+  }
+  std::shared_ptr<Mutex> LookupMutex(void *p) {
     {SharedObjects shared(objects);auto found=mutexes.find(p);if(found!=mutexes.end())return found->second;}
     std::lock_guard guard(objects);auto found=mutexes.find(p);if(found!=mutexes.end())return found->second;
     auto w=Word(p);if(w&~0xc000U||((w>>14)&3)==3)return {};

@@ -8,7 +8,7 @@
 // A thread the collector already knows stores directly, inside the same
 // invocation depth the translated call would hold; any other thread takes the
 // translated path once, which registers it.
-#include <atomic>
+#include "../native_player/guest-scope.h"
 
 namespace write_barrier {
 // The calling thread's invocation depth, set when it is registered with the
@@ -18,9 +18,8 @@ inline thread_local std::atomic<unsigned> *depth = nullptr;
 template <class Store, class Translated>
 inline void set(void *object, void **slot, void *value, Store &&store, Translated &&translated) {
     if (auto *d = depth) {
-        d->fetch_add(1, std::memory_order_relaxed);
+        native_gc::GuestScope scope(*d);
         store(slot, value);
-        d->fetch_sub(1, std::memory_order_release);
         return;
     }
     translated(object, slot, value);

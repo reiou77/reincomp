@@ -1,5 +1,6 @@
 #pragma once
 #include "runtime.h"
+#include <array>
 #include <cerrno>
 #include <climits>
 #include <memory>
@@ -21,6 +22,12 @@ public:
         size_t guardSize = 4096;
         std::optional<uint64_t> inheritedMask;
         bool guestCreated = false;
+        struct MutexLookup {
+            addr_t address{};
+            pthread_mutex_t *mutex{};
+            uint64_t generation{};
+        };
+        std::array<MutexLookup,4> recentMutexes{};
     };
     explicit PosixThreadContext(Runner runner) : run(std::move(runner)) {
         if (auto error=pthread_key_create(&key,retire)) throw std::system_error(error,std::generic_category());

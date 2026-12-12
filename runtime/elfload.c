@@ -62,6 +62,7 @@ static int elf_load_impl(const char *path, uintptr_t base, elf_resolver resolve,
     const Elf64_Ehdr *eh = (const Elf64_Ehdr *)file;
     if (memcmp(eh->e_ident, ELFMAG, SELFMAG) || eh->e_machine != EM_AARCH64) {
         fprintf(stderr, "elfload: %s is not an AArch64 ELF\n", path);
+        free((void *)file);
         return -1;
     }
     const Elf64_Phdr *ph = (const Elf64_Phdr *)(file + eh->e_phoff);
@@ -81,6 +82,7 @@ static int elf_load_impl(const char *path, uintptr_t base, elf_resolver resolve,
     if (map != (void *)base) {
         fprintf(stderr, "elfload: VirtualAlloc at %#llx failed (%lu)\n", (unsigned long long)base, GetLastError());
         if (map) VirtualFree(map, 0, MEM_RELEASE);
+        free((void *)file);
         return -1;
     }
 #else
@@ -147,6 +149,11 @@ int elf_load_bionic_reserved(const char *path, void *reservation, size_t span, e
     return elf_load_impl(path, (uintptr_t)reservation, resolve, image, 1, span);
 }
 #endif
+
+void elf_release_file(struct elf_image *image) {
+    free((void *)image->file);
+    image->file = NULL;
+}
 
 void *elf_symbol(const struct elf_image *image, const char *name) {
     const Elf64_Sym *syms = image->dynsym;

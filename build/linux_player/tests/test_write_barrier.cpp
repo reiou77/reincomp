@@ -38,6 +38,16 @@ int main() {
     write_barrier::set(&object,&field,&b,store,slow);
     CHECK(stored==1 && translated==1 && field==&b);
     CHECK(depthDuringStore==3 && depth.load()==2);
+    // A nested callback and an exception both restore the enclosing level.
+    try {
+        write_barrier::set(&object,&field,&b,[&](void **slot,void *value) {
+            CHECK(depth.load()==3);
+            write_barrier::set(&object,slot,value,store,slow);
+            CHECK(depthDuringStore==4 && depth.load()==3);
+            throw 42;
+        },slow);
+        CHECK(false);
+    } catch (int error) { CHECK(error==42 && depth.load()==2); }
     watched=nullptr;
 
     // Registration is per thread: another thread starts unregistered, and

@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -204,18 +205,18 @@ void clear_reservation_unlocked(Reservation &reservation) {
   if (reservation.held) page_reservations(reservation.address).fetch_sub(1, std::memory_order_seq_cst);
   reservation = Reservation{};
 }
-void clear_current_reservation() {
-  auto *current = execution.get();
+void clear_reservation(ExecutionContext *current) {
   if (!current || !current->reservation.held) return;
   std::lock_guard<TrackingLock> lock(memory_tracking().lock);
   clear_reservation_unlocked(current->reservation);
 }
 ExecutionContext &exclusive_context(State &state, addr_t address, uint64_t size, bool pair = false) {
-  if (!execution || execution->state != &state) fail("exclusive access outside active execution", address);
+  auto *current = execution.get();
+  if (!current || current->state != &state) fail("exclusive access outside active execution", address);
   if (pair ? (size != 8 && size != 16) : (size != 1 && size != 2 && size != 4 && size != 8))
     fail("unsupported exclusive access width", address);
   if (address % size) fail("unaligned exclusive access", address);
-  return *execution;
+  return *current;
 }
 
 template <typename T> uint64_t exclusive_load_unlocked(addr_t address) {
@@ -372,15 +373,8 @@ void recomp::InvalidateGuestMemory(addr_t address, size_t size) {
   invalidate_unlocked(address, size);
 }
 
-void recomp::Runtime::AddTraces(const Trace *traces, size_t count) {
-  for (size_t i = 0; i < count; ++i) {
-    if (!traces[i].entry || imports_.count(traces[i].address) ||
-        !traces_.emplace(traces[i].address, traces[i].entry).second)
-      throw std::invalid_argument("duplicate or invalid guest trace");
-  }
-}
 void recomp::Runtime::AddImport(addr_t address, std::function<void(State &)> bridge) {
-  if (!bridge || traces_.count(address) || !imports_.emplace(address, std::move(bridge)).second)
+  if (!bridge || HasGuestTrace(address) || !imports_.emplace(address, std::move(bridge)).second)
     throw std::invalid_argument("duplicate or invalid guest import");
 }
 std::vector<State *> recomp::CurrentExecutionFrames(State &top) {
@@ -429,10 +423,11 @@ uint64_t recomp::Runtime::ConsumeThreadExit(ThreadExitDomain &domain) {
   const auto value=domain.value_;domain.value_=0;domain.memory_=nullptr;domain.requested_=false;return value;
 }
 Memory *recomp::Runtime::RunInDomain(State &state,addr_t address,Memory *memory,ThreadExitDomain *terminal) {
-  for (ExecutionContext *frame=execution;frame;frame=frame->previous)
+  auto *previous = execution.get();
+  for (ExecutionContext *frame=previous;frame;frame=frame->previous)
     if (frame->terminal && frame->terminal->Pending())
       throw std::logic_error("new Runtime Run entered during terminal thread exit propagation");
-  clear_current_reservation();
+  clear_reservation(previous);
   if (terminal) {
     if (terminal->requested_ || (terminal->owner_!=std::thread::id{} && terminal->owner_!=std::this_thread::get_id()) ||
         (terminal->runtime_ && terminal->runtime_!=this) ||
@@ -444,30 +439,30 @@ Memory *recomp::Runtime::RunInDomain(State &state,addr_t address,Memory *memory,
   ExecutionContext context{};
   context.state=&state;
   context.runtime=this;
-  context.previous=execution;
+  context.previous=previous;
   context.terminal=terminal;
   context.poll_view=current_poll_view;
   if (terminal) context.terminal_pending=&terminal->requested_;
   GuestCallFrame root_call{nullptr,state.gpr.x30.qword,state.gpr.sp.qword,true};
   context.calls=&root_call;
   struct Scope {
-    ExecutionContext *previous_execution;
+    ExecutionContext &current;
     int denormal;
     recomp::fpenv::Saved environment;
     ThreadExitDomain *terminal;
     State &state;
     uint64_t previous_context;  // State::_1: a nested Run can share the State
-    explicit Scope(ThreadExitDomain *t, State &s) : previous_execution(execution), denormal(explicit_denormal), environment(recomp::fpenv::Save()), terminal(t),
+    Scope(ExecutionContext &ctx, ThreadExitDomain *t, State &s) : current(ctx), denormal(explicit_denormal), environment(recomp::fpenv::Save()), terminal(t),
         state(s), previous_context(s._1) {}
     ~Scope() {
-      clear_current_reservation();
+      clear_reservation(&current);
       state._1 = previous_context;
-      execution = previous_execution;
+      execution = current.previous;
       explicit_denormal = denormal;
       recomp::fpenv::Restore(environment);
       if (terminal) --terminal->active_frames_;
     }
-  } scope(terminal, state);
+  } scope(context, terminal, state);
   execution = &context;
   state._1 = reinterpret_cast<uintptr_t>(&context);
   recomp::fpenv::Clear(FE_ALL_EXCEPT);
@@ -478,95 +473,115 @@ Memory *recomp::Runtime::RunInDomain(State &state,addr_t address,Memory *memory,
     result=finish_guest_call(context,root_call,state,result);
   return result;
 }
+const recomp::Trace *recomp::Runtime::FindTrace(addr_t address) const noexcept {
+  auto found = std::lower_bound(traces_.begin(), traces_.end(), address,
+      [](const Trace &t, addr_t pc) { return t.address < pc; });
+  return found != traces_.end() && found->address == address ? &*found : nullptr;
+}
 bool recomp::Runtime::HasGuestTrace(addr_t address) const noexcept {
-  return traces_.find(address)!=traces_.end();
+  return FindTrace(address) != nullptr;
 }
 namespace {
-// Direct-mapped, lock-free caches in front of the trace and import maps, one
-// per dispatching Runtime (the main trace set and the bridge Runtimes all
-// dispatch; with one shared cache only the first claimant hit it, and the
-// ~600k-node trace map was walked on most indirect calls).
+// Direct-mapped, lock-free caches in front of the trace table and import map,
+// one per dispatching Runtime (both the main and bridge Runtimes dispatch).
 // Common traces fit their guest PC and native entry in one atomic slot.
-// Other traces and imports use pointers to stable map nodes. Each form
+// Other traces and imports use pointers into their owning tables. Each form
 // validates the full guest address, so a racing overwrite only misses.
-// Slot arrays are sized by the trace count and are reused, never freed.
-using TraceNode = const std::pair<const addr_t, recomp::Entry>;
 using ImportNode = const std::pair<const addr_t, std::function<void(State &)>>;
-struct DispatchCache {
-  std::atomic<const recomp::Runtime *> owner{nullptr};
-  std::atomic<std::atomic<uintptr_t> *> slots{nullptr};
-  unsigned bits = 0;  // written before slots is published
-};
-constexpr size_t kDispatchCaches = 16;
-DispatchCache dispatch_caches[kDispatchCaches];
+// Only hook publication needs to visit other caches. The hot path reads
+// its own slots directly without searching a process-wide owner table.
+recomp::Runtime *cached_runtimes = nullptr;
 std::mutex dispatch_cache_claims;
-static_assert(alignof(TraceNode) >= 4 && alignof(ImportNode) >= 4);
+static_assert(alignof(recomp::Trace) >= 4 && alignof(ImportNode) >= 4);
 constexpr uintptr_t kCompactTrace = 2;
 uintptr_t trace_entry_base() {
-  return reinterpret_cast<uintptr_t>(dispatch_caches) - UINT32_C(0x80000000);
+  return reinterpret_cast<uintptr_t>(&cached_runtimes) - UINT32_C(0x80000000);
 }
-uintptr_t trace_cache_value(TraceNode &trace) {
+uintptr_t trace_cache_value(const recomp::Trace &trace) {
   if constexpr (sizeof(uintptr_t) == 8) {
     // AArch64 instructions are four-byte aligned. The two unused PC bits
     // distinguish this encoding from the aligned node pointer and import tag.
-    const uintptr_t offset = reinterpret_cast<uintptr_t>(trace.second) - trace_entry_base();
-    if (trace.first <= UINT32_MAX && !(trace.first & 3) && offset <= UINT32_MAX)
-      return (uint64_t(offset) << 32) | trace.first | kCompactTrace;
+    const uintptr_t offset = reinterpret_cast<uintptr_t>(trace.entry) - trace_entry_base();
+    if (trace.address <= UINT32_MAX && !(trace.address & 3) && offset <= UINT32_MAX)
+      return (uint64_t(offset) << 32) | trace.address | kCompactTrace;
   }
   return reinterpret_cast<uintptr_t>(&trace);
 }
 inline size_t dispatch_slot(addr_t address, unsigned bits) {
   return size_t((address >> 2) * UINT64_C(0x9E3779B97F4A7C15) >> (64 - bits));
 }
-// The calling Runtime's cache, claimed on first use; null when all are taken.
-DispatchCache *dispatch_cache_for(const recomp::Runtime *runtime, size_t traces) {
-  for (auto &cache : dispatch_caches)
-    if (cache.owner.load(std::memory_order_acquire) == runtime) return &cache;
-  std::lock_guard lock(dispatch_cache_claims);
-  for (auto &cache : dispatch_caches)
-    if (cache.owner.load(std::memory_order_relaxed) == runtime) return &cache;
-  for (auto &cache : dispatch_caches) {
-    if (cache.owner.load(std::memory_order_relaxed)) continue;
-    // 2^20 slots (8 MB) for the main trace set: a 3D frame dispatches to tens
-    // of thousands of distinct targets. Small bridge sets get 2^12.
-    const unsigned bits = traces >= 65536 ? 20 : 12;
-    if (!cache.slots.load(std::memory_order_relaxed) || cache.bits < bits) {
-      auto *slots = new std::atomic<uintptr_t>[size_t(1) << bits];
-      for (size_t i = 0; i < (size_t(1) << bits); ++i) slots[i].store(0, std::memory_order_relaxed);
-      cache.bits = bits;  // an older, smaller array is leaked, never freed
-      cache.slots.store(slots, std::memory_order_release);
-    }
-    cache.owner.store(runtime, std::memory_order_release);
-    return &cache;
-  }
-  return nullptr;
-}
 }  // namespace
-void release_dispatch_cache(const recomp::Runtime *runtime) noexcept {
+recomp::Runtime::Slot *recomp::Runtime::AllocateCache() {
   std::lock_guard lock(dispatch_cache_claims);
-  for (auto &cache : dispatch_caches) {
-    if (cache.owner.load(std::memory_order_relaxed) != runtime) continue;
-    auto *slots = cache.slots.load(std::memory_order_relaxed);
-    for (size_t i = 0; slots && i < (size_t(1) << cache.bits); ++i) slots[i].store(0, std::memory_order_relaxed);
-    cache.owner.store(nullptr, std::memory_order_release);
+  if (auto *existing = slots_.load(std::memory_order_relaxed)) return existing;
+  // A 3D frame dispatches to tens of thousands of distinct targets.
+  // Use 8 MiB for the main trace set and 32 KiB for small bridge sets.
+  slot_bits_ = traces_.size() >= 65536 ? 20 : 12;
+  const size_t count = size_t(1) << slot_bits_;
+  auto *slots = new Slot[count];
+  for (size_t i = 0; i < count; ++i) slots[i].store(0, std::memory_order_relaxed);
+  next_cached_ = cached_runtimes;
+  cached_runtimes = this;
+  slots_.store(slots, std::memory_order_release);
+  return slots;
+}
+void recomp::Runtime::ReleaseCache() noexcept {
+  auto *slots = slots_.load(std::memory_order_relaxed);
+  if (!slots) return;
+  {
+    std::lock_guard lock(dispatch_cache_claims);
+    auto **link = &cached_runtimes;
+    while (*link != this) link = &(*link)->next_cached_;
+    *link = next_cached_;
+    next_cached_ = nullptr;
+    slots_.store(nullptr, std::memory_order_relaxed);
   }
+  delete[] slots;
+}
+void recomp::Runtime::AddTraces(const Trace *traces, size_t count) {
+  if (!count) return;
+  if (!traces) throw std::invalid_argument("missing guest traces");
+  AddTraces(std::vector<Trace>(traces, traces + count));
+}
+void recomp::Runtime::AddTraces(std::vector<Trace> traces) {
+  if (traces.empty()) return;
+  // The player installs ~600k generated entries at once, normally in PC order.
+  // Take ownership of that buffer instead of allocating one tree node per PC.
+  auto before = [](const Trace &a, const Trace &b) { return a.address < b.address; };
+  if (!std::is_sorted(traces.begin(), traces.end(), before))
+    std::sort(traces.begin(), traces.end(), before);
+  if (!traces_.empty()) {
+    std::vector<Trace> combined;
+    combined.reserve(traces_.size() + traces.size());
+    std::merge(traces_.begin(), traces_.end(), traces.begin(), traces.end(),
+               std::back_inserter(combined), before);
+    traces.swap(combined);
+  }
+  for (size_t i = 0; i < traces.size(); ++i) {
+    const auto &t = traces[i];
+    if (!t.entry || (i && traces[i-1].address == t.address) || imports_.count(t.address))
+      throw std::invalid_argument("duplicate or invalid guest trace");
+  }
+  // Registration is single-threaded. Clear any pointers warmed between batches.
+  ReleaseCache();
+  traces_.swap(traces);
 }
 recomp::Runtime::Runtime(const Runtime &other) : traces_(other.traces_), imports_(other.imports_) {}
 recomp::Runtime::Runtime(Runtime &&other) noexcept : traces_(std::move(other.traces_)), imports_(std::move(other.imports_)) {
-  release_dispatch_cache(&other);
+  other.ReleaseCache();
 }
 recomp::Runtime &recomp::Runtime::operator=(const Runtime &other) {
-  if (this != &other) { release_dispatch_cache(this); traces_ = other.traces_; imports_ = other.imports_; }
+  if (this != &other) { ReleaseCache(); traces_ = other.traces_; imports_ = other.imports_; }
   return *this;
 }
 recomp::Runtime &recomp::Runtime::operator=(Runtime &&other) noexcept {
   if (this != &other) {
-    release_dispatch_cache(this); release_dispatch_cache(&other);
+    ReleaseCache(); other.ReleaseCache();
     traces_ = std::move(other.traces_); imports_ = std::move(other.imports_);
   }
   return *this;
 }
-recomp::Runtime::~Runtime() { release_dispatch_cache(this); }
+recomp::Runtime::~Runtime() { ReleaseCache(); }
 namespace {
 // Host replacements for guest function entries (see recomp::AddGuestOverride).
 // Registered before guest execution starts and never removed, so lookups need
@@ -613,9 +628,11 @@ inline const GuestHook *find_guest_override(addr_t address) {
 }
 struct ImportTailCall { addr_t target, argument; };
 addr_t run_host_import(State &state, const std::function<void(State &)> &bridge) {
-  clear_current_reservation();
+  // A nested Run restores this context before returning or unwinding.
   struct ImportReservationScope {
-    ~ImportReservationScope() { clear_current_reservation(); }
+    ExecutionContext *current = execution.get();
+    ImportReservationScope() { clear_reservation(current); }
+    ~ImportReservationScope() { clear_reservation(current); }
   } import_reservation_scope;
   // Guest instructions have already accumulated their flags in State. A
   // guest MSR FPSR may have cleared those flags since the last host FP op.
@@ -681,9 +698,39 @@ void recomp::AddGuestDirectEntry(addr_t address, Entry entry) {
 }
 void recomp::PublishGuestOverrides() {
   std::lock_guard lock(guest_override_registration);
-  if (!guest_overrides().empty()) guest_overrides_active.store(true, std::memory_order_release);
+  if (guest_overrides().empty() || guest_overrides_active.load(std::memory_order_relaxed)) return;
+  // Hooks are published once, before guest execution. Discard any entries
+  // warmed during setup so a hit can never bypass a published hook.
+  std::lock_guard caches(dispatch_cache_claims);
+  for (auto *runtime = cached_runtimes; runtime; runtime = runtime->next_cached_) {
+    auto *slots = runtime->slots_.load(std::memory_order_relaxed);
+    for (const auto &hook : guest_overrides())
+      slots[dispatch_slot(hook.first, runtime->slot_bits_)].store(0, std::memory_order_relaxed);
+  }
+  guest_overrides_active.store(true, std::memory_order_release);
 }
 Memory *recomp::Runtime::Dispatch(State &state, addr_t address, Memory *memory) {
+  if (auto *slots = slots_.load(std::memory_order_acquire)) {
+    if (const uintptr_t hit = slots[dispatch_slot(address, slot_bits_)].load(std::memory_order_acquire)) {
+      if (hit & kCompactTrace) {
+        if ((uint32_t(hit) & ~uint32_t(3)) == address) {
+          const auto entry = reinterpret_cast<Entry>(trace_entry_base() + (uint64_t(hit) >> 32));
+          return entry(state, address, memory);
+        }
+      } else if (hit & 1) {
+        auto *node = reinterpret_cast<ImportNode *>(hit & ~uintptr_t(1));
+        if (node->first == address) return invoke_host_bridge(*this, state, node->second, memory);
+      } else if (auto *node = reinterpret_cast<const Trace *>(hit); node->address == address) {
+        return node->entry(state, address, memory);
+      }
+    }
+  }
+  return DispatchMiss(state, address, memory);
+}
+Memory *recomp::Runtime::DispatchMiss(State &state, addr_t address, Memory *memory) {
+  // Cache only unhooked targets. In particular a probe must observe every
+  // invocation, including when its original target is a host import.
+  std::atomic<uintptr_t> *slot = nullptr;
   if (auto *hook = find_guest_override(address)) {
     if (hook->direct) return hook->direct(state, address, memory);
     if (hook->redirect) {
@@ -694,30 +741,14 @@ Memory *recomp::Runtime::Dispatch(State &state, addr_t address, Memory *memory) 
     }
     if (!hook->probe) return invoke_host_bridge(*this, state, hook->bridge, memory);
     hook->bridge(state);
-    if (auto found = traces_.find(address); found != traces_.end()) return found->second(state, address, memory);
+  } else {
+    auto *slots = slots_.load(std::memory_order_acquire);
+    if (!slots) slots = AllocateCache();
+    slot = &slots[dispatch_slot(address, slot_bits_)];
   }
-  auto *cache = dispatch_cache_for(this, traces_.size());
-  std::atomic<uintptr_t> *slot = nullptr;
-  if (cache) {
-    auto *slots = cache->slots.load(std::memory_order_acquire);
-    slot = &slots[dispatch_slot(address, cache->bits)];
-    if (const uintptr_t hit = slot->load(std::memory_order_acquire)) {
-      if (hit & kCompactTrace) {
-        if ((uint32_t(hit) & ~uint32_t(3)) == address) {
-          const auto entry = reinterpret_cast<Entry>(trace_entry_base() + (uint64_t(hit) >> 32));
-          return entry(state, address, memory);
-        }
-      } else if (hit & 1) {
-        auto *node = reinterpret_cast<ImportNode *>(hit & ~uintptr_t(1));
-        if (node->first == address) return invoke_host_bridge(*this, state, node->second, memory);
-      } else if (auto *node = reinterpret_cast<TraceNode *>(hit); node->first == address) {
-        return node->second(state, address, memory);
-      }
-    }
-  }
-  if (auto found = traces_.find(address); found != traces_.end()) {
+  if (auto *found = FindTrace(address)) {
     if (slot) slot->store(trace_cache_value(*found), std::memory_order_release);
-    return found->second(state, address, memory);
+    return found->entry(state, address, memory);
   }
   if (auto found = imports_.find(address); found != imports_.end()) {
     if (slot) slot->store(reinterpret_cast<uintptr_t>(&*found) | 1, std::memory_order_release);
@@ -835,8 +866,9 @@ uint32_t __remill_aarch64_store_exclusive(State &state, addr_t address, uint64_t
   return success ? 0 : 1;
 }
 void __remill_aarch64_clear_exclusive(State &state) {
-  if (!execution || execution->state != &state) fail("clear exclusive outside active execution", state.gpr.pc.qword);
-  clear_current_reservation();
+  auto *current = execution.get();
+  if (!current || current->state != &state) fail("clear exclusive outside active execution", state.gpr.pc.qword);
+  clear_reservation(current);
 }
 void __remill_aarch64_load_exclusive_pair(State &state, addr_t address, uint64_t element_size, uint64_t,
                                          uint64_t *first, uint64_t *second) {

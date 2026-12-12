@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstddef>
 #include <functional>
 #include <map>
@@ -16,6 +17,12 @@ struct Trace { addr_t address; Entry entry; };
 // APIs to participate in exclusive reservations and shared-memory ordering.
 void ReadGuestMemory(void *destination, addr_t address, size_t size);
 void WriteGuestMemory(addr_t address, const void *source, size_t size);
+// The pinned IL2CPP reference write barrier is a single 64-bit guest store.
+// Use the same scalar store and reservation tracking as translated STR Xn.
+inline void WriteGuestReference(void **slot, void *value) {
+  static_assert(sizeof(void *) == sizeof(uint64_t));
+  __remill_write_memory_64(nullptr, reinterpret_cast<addr_t>(slot), reinterpret_cast<uintptr_t>(value));
+}
 // Short fault-safe native read under the shared-memory lock. No epoch changes.
 // Callback may only read native memory into owned host storage; no guest/runtime
 // calls, waits, guest writes or allocation. It must not reenter this protocol.
@@ -84,14 +91,14 @@ class ThreadExitDomain {
 class Runtime {
  public:
   Runtime() = default;
-  // Out of line: each releases the process-global dispatch cache when this
-  // object owns it and its trace map nodes may change (layout unchanged).
+  // Cached entries can point into this Runtime's trace table or imports.
   Runtime(const Runtime &);
   Runtime(Runtime &&) noexcept;
   Runtime &operator=(const Runtime &);
   Runtime &operator=(Runtime &&) noexcept;
   ~Runtime();
   void AddTraces(const Trace *traces, size_t count);
+  void AddTraces(std::vector<Trace> traces);
   void AddImport(addr_t address, std::function<void(State &)> bridge);
   Memory *Run(State &state, addr_t address, Memory *memory = nullptr);
   Memory *RunWithThreadExit(State &, addr_t, ThreadExitDomain &, Memory * = nullptr);
@@ -101,8 +108,20 @@ class Runtime {
   bool HasGuestTrace(addr_t address) const noexcept;
  private:
   Memory *RunInDomain(State &, addr_t, Memory *, ThreadExitDomain *);
-  std::map<addr_t, Entry> traces_;
+  Memory *DispatchMiss(State &, addr_t, Memory *);
+  const Trace *FindTrace(addr_t address) const noexcept;
+  std::vector<Trace> traces_;
   std::map<addr_t, std::function<void(State &)>> imports_;
+
+  // Trace registration and destruction require a quiescent Runtime. Dispatch
+  // can run concurrently on many threads, including on the very first call.
+  friend void PublishGuestOverrides();
+  using Slot = std::atomic<uintptr_t>;
+  Slot *AllocateCache();
+  void ReleaseCache() noexcept;
+  std::atomic<Slot *> slots_{nullptr};
+  unsigned slot_bits_ = 0;
+  Runtime *next_cached_ = nullptr;
 };
 }  // namespace recomp
 

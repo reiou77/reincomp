@@ -78,25 +78,4 @@ private:
     std::array<Leaf, 256> slots{};
     unsigned count = 0;
 };
-
-// A subclass check result cache, used only on the thread that initialised the
-// IL2CPP domain: class hierarchies and implemented interfaces are fixed while
-// it lives, and Unity asks the same pairs over and over during UI layout.
-// The Windows player keeps the same cache (runtime-adapter.cpp).
-struct SubclassCheck { const void *type = nullptr, *parent = nullptr; bool interfaces = false, result = false; };
-class SubclassCache {
-public:
-    template <class Original> bool check(const void *type, const void *parent, bool interfaces, Original &&original) {
-        if (!type || !parent) return original();
-        const auto t = reinterpret_cast<uintptr_t>(type) >> 3, p = reinterpret_cast<uintptr_t>(parent) >> 3;
-        auto &slot = checks[(t ^ (t >> 9) ^ (p * 31) ^ (p >> 7) ^ uintptr_t(interfaces)) % checks.size()];
-        if (slot.type == type && slot.parent == parent && slot.interfaces == interfaces) return slot.result;
-        const bool result = original();
-        slot = {type, parent, interfaces, result};
-        return result;
-    }
-    void clear() { checks.fill({}); }
-private:
-    std::array<SubclassCheck, 512> checks{};
-};
 }
