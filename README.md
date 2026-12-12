@@ -137,12 +137,16 @@ account port 6865. Saved changes apply the next time Lunar Tear starts.
   flag will connect to the running server. Bunker's `docs/REMOTE.md` covers
   the phones and tablets.
 
-## Startup
+## Startup and interface
 
 In **Bunker → Pod Programs → Mods → Startup**, turn on **Skip splash screens and startup videos** and select **Save**.
 The next launch skips the opening notice, logos, sound reminder and automatic login movies.
 You still get **Tap to Start**, and you can watch story movies and title-screen replays as usual.
 The option is off by default. Uncheck it and save to restore the intro.
+
+The same section has a separate **Skip Mama’s daily news** switch. You still see login bonuses and introductions to new features.
+Under **Mods → Interface**, you can hide the mission and gift counts or Mama’s roulette button.
+Rewards still need to be claimed in Missions and Gift Box, and gifts can expire. Save and restart to apply these changes.
 
 ## Controls
 

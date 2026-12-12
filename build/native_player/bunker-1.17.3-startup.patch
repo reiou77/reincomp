@@ -1,6 +1,6 @@
 --- a/android_mods.py
 +++ b/android_mods.py
-@@ -126,20 +126,22 @@
+@@ -126,25 +126,40 @@
      return config.GAME_DB_PATH.parent / "free_cam.conf"
  
  
@@ -9,40 +9,63 @@
 -    try:
 -        lines = (path or free_camera_path()).read_text().splitlines()
 -    except OSError:
+-        return False
 +def startup_path():
 +    return config.GAME_DB_PATH.parent / "skip_startup.conf"
 +
 +
-+def read_switch(path):
-+    """Startup and camera options are independent of the gameplay presets."""
++# Device settings read on launch, independent of gameplay presets and bonuses.
++# Keep the original splash setting's "enabled" key for existing installs.
++STARTUP_SWITCHES = {"skipStartup": "enabled", "skipMamaNews": "skip_news",
++                    "hideRewardCounts": "hide_reward_counts", "hideRoulette": "hide_roulette"}
++
++
++def read_switches(path):
 +    try:
 +        lines = path.read_text().splitlines()
 +    except (OSError, UnicodeError):
-         return False
++        return set()
      values = dict((part.strip() for part in line.split("=", 1)) for line in lines if "=" in line)
-     return values.get("enabled") == "on"
- 
- 
+-    return values.get("enabled") == "on"
+-
+-
 -def write_free_camera(allowed, path=None):
 -    """Saves the choice; the game takes it within a second, with no restart. Off removes the file."""
 -    path = path or free_camera_path()
 -    if not allowed:
-+def write_switch(path, enabled):
-+    if not enabled:
++    return {key for key, value in values.items() if value == "on"}
++
++
++def write_switches(path, keys):
++    if not keys:
          path.unlink(missing_ok=True)
          return
      pending = path.with_name(path.name + ".tmp")
-@@ -250,7 +252,8 @@
+-    pending.write_text("enabled=on\n")
++    pending.write_text("".join(f"{key}=on\n" for key in sorted(keys)))
+     os.replace(pending, path)
++
++
++def read_switch(path):
++    return "enabled" in read_switches(path)
++
++
++def write_switch(path, enabled):
++    write_switches(path, {"enabled"} if enabled else set())
+ 
+ 
+ def free_camera_offered(request):
+@@ -250,7 +265,8 @@
      return templates.TemplateResponse(request, "mods.html", {**bonus_view(settings, android_patcher.new_day_today()),
          **story_view(settings),
          "active": "mods", "settings": settings, "groups": GROUPS,
 -        "free_camera_offered": free_camera_offered(request), "free_camera": read_free_camera(),
 +        "free_camera_offered": free_camera_offered(request), "free_camera": read_switch(free_camera_path()),
-+        "skip_startup": read_switch(startup_path()),
++        "startup": read_switches(startup_path()),
          "presets": PRESETS, "current": preset_of(settings), "max_multiplier": MAX_MULTIPLIER, "hard_enemies": HARD_ENEMIES, "source": COMFORT_MOD,
          "message": message, "error": error})
  
-@@ -309,12 +312,19 @@
+@@ -309,12 +325,19 @@
      had_story = bool(read_settings()["storyCharacters"])
      try:
          if free_camera_offered(request):
@@ -50,10 +73,10 @@
 +            write_switch(free_camera_path(), form.get("freeCamera") == "on")
          # Off the event loop: a challenge change rewrites the game data for seconds.
          reapplied = await run_in_threadpool(save_settings, {k: form_value(k, form.get(k), form) for k in KEYS})
-+        skip = form.get("skipStartup") == "on"
-+        changed = skip != read_switch(startup_path())
++        startup = {key for name, key in STARTUP_SWITCHES.items() if form.get(name) == "on"}
++        changed = startup != read_switches(startup_path())
 +        if changed:
-+            write_switch(startup_path(), skip)
++            write_switches(startup_path(), startup)
      except Exception as exc:
          return redirect(error=str(exc))
 -    return redirect(message=saved_message(bunker_text.t("pods.mods.saved"), reapplied, read_settings(), had_story))
@@ -66,80 +89,113 @@
  @router.post("/mods/preset")
 --- a/web/templates/mods.html
 +++ b/web/templates/mods.html
-@@ -131,6 +131,12 @@
+@@ -76,7 +76,7 @@
+ <form action="/mods" method="post" id="mods-form">
+   {% for group, mods in groups %}
+   {% set group_title = "pods.mods.group." ~ group %}
+-  <details class="mods-group" data-group="{{ group }}" open>
++  <details class="mods-group" data-group="{{ group }}" open{% if group in ("quests", "items", "summons") %} data-comfort{% endif %}>
+   <summary class="bracket-header" data-toc="{{ t(group_title) }}"{% if group == "challenges" %} id="challenges-head"{% endif %}>{{ t(group_title) }}<span class="fold" aria-hidden="true"></span></summary>
+   <div class="panel">
+     {% if group == "challenges" %}
+@@ -131,6 +131,20 @@
    </div>
    </details>
    {% endfor %}
 +  <details class="mods-group" data-group="startup" open>
 +  <summary class="bracket-header" data-toc="{{ t("pods.mods.group.startup") }}">{{ t("pods.mods.group.startup") }}<span class="fold" aria-hidden="true"></span></summary>
 +  <div class="panel">
-+    <label class="choice"><input type="checkbox" name="skipStartup"{% if skip_startup %} checked{% endif %}><span><strong>{{ t("pods.mods.mod.skip_startup") }}</strong>{{ info(t("pods.mods.mod.skip_startup_info")) }}</span></label>
++    <label class="choice"><input type="checkbox" name="skipStartup"{% if "enabled" in startup %} checked{% endif %}><span><strong>{{ t("pods.mods.mod.skip_startup") }}</strong>{{ info(t("pods.mods.mod.skip_startup_info")) }}</span></label>
++    <label class="choice"><input type="checkbox" name="skipMamaNews"{% if "skip_news" in startup %} checked{% endif %}><span><strong>{{ t("pods.mods.mod.skip_news") }}</strong>{{ info(t("pods.mods.mod.skip_news_info")) }}</span></label>
++  </div>
++  </details>
++  <details class="mods-group" data-group="interface" open>
++  <summary class="bracket-header" data-toc="{{ t("pods.mods.group.interface") }}">{{ t("pods.mods.group.interface") }}<span class="fold" aria-hidden="true"></span></summary>
++  <div class="panel">
++    <label class="choice"><input type="checkbox" name="hideRewardCounts"{% if "hide_reward_counts" in startup %} checked{% endif %}><span><strong>{{ t("pods.mods.mod.hide_reward_counts") }}</strong>{{ info(t("pods.mods.mod.hide_reward_counts_info")) }}</span></label>
++    <label class="choice"><input type="checkbox" name="hideRoulette"{% if "hide_roulette" in startup %} checked{% endif %}><span><strong>{{ t("pods.mods.mod.hide_roulette") }}</strong>{{ info(t("pods.mods.mod.hide_roulette_info")) }}</span></label>
 +  </div>
 +  </details>
    {% if free_camera_offered %}
    <details class="mods-group" data-group="camera" open>
    <summary class="bracket-header" data-toc="{{ t("pods.mods.group.camera") }}">{{ t("pods.mods.group.camera") }}<span class="fold" aria-hidden="true"></span></summary>
-@@ -273,7 +279,7 @@
+@@ -273,7 +287,6 @@
    const form = document.getElementById("mods-form");
    const BONUS_OFF = {{ t("pods.mods.bonus_off")|tojson }}, BONUS_PAUSED_COMFORT = {{ t("pods.mods.bonus_paused_comfort")|tojson }},
          BONUS_PAUSED_NEW_DAY = {{ t("pods.mods.bonus_paused_new_day")|tojson }}, BONUS_EARNED = {{ t("pods.mods.bonus_earned")|tojson }};
 -  const CHALLENGES = ["hardEnemies", "weaknessOnly", "slowSkills"], WORLD = ["storyFriends"];
-+  const CHALLENGES = ["hardEnemies", "weaknessOnly", "slowSkills"], OTHER = ["storyFriends", "freeCamera", "skipStartup"];
    function update() {
      const f = new FormData(form);
      let x = HARD[f.get("hardEnemies")] || 1;
-@@ -282,7 +288,7 @@
+@@ -281,8 +294,7 @@
+     if (f.get("slowSkills")) x *= 2;
      x = Math.min(x, 10);
      let comfort = false;
-     form.querySelectorAll("input[type=checkbox], select").forEach(el => {
+-    form.querySelectorAll("input[type=checkbox], select").forEach(el => {
 -      if (CHALLENGES.includes(el.name) || WORLD.includes(el.name) || el.name.startsWith("storyCharacter")) return;
-+      if (CHALLENGES.includes(el.name) || OTHER.includes(el.name) || el.name.startsWith("storyCharacter")) return;
++    form.querySelectorAll("[data-comfort] input[type=checkbox], [data-comfort] select").forEach(el => {
        if (el.type === "checkbox" ? el.checked : Number(el.value) > 1) comfort = true;
      });
      document.getElementById("bonus-x").textContent = "×" + x;
 --- a/bunker_en.json
 +++ b/bunker_en.json
-@@ -1706,6 +1706,7 @@
+@@ -1704,8 +1704,10 @@
+   "pods.mods.error_unknown_mod": "Unknown mod",
+   "pods.mods.group.camera": "Camera",
    "pods.mods.group.challenges": "Challenges",
++  "pods.mods.group.interface": "Interface",
    "pods.mods.group.items": "Items & shops",
    "pods.mods.group.quests": "Quests",
 +  "pods.mods.group.startup": "Startup",
    "pods.mods.group.summons": "Summons",
    "pods.mods.group.world": "World",
    "pods.mods.hard_option": "Enemies ×{n} — rewards ×{bonus}",
-@@ -1727,6 +1728,8 @@
+@@ -1717,6 +1719,10 @@
+   "pods.mods.mod.free_skips_info": "Skipping a quest uses no skip tickets.",
+   "pods.mods.mod.hard_enemies": "Hard enemies",
+   "pods.mods.mod.hard_enemies_info": "Multiplies enemy HP, attack and defense in quests and events. Subjugation bosses and main-story fights with a fixed party keep their original stats.",
++  "pods.mods.mod.hide_reward_counts": "Hide mission and gift counts",
++  "pods.mods.mod.hide_reward_counts_info": "Hide the numbers on Missions and Gift Box. Open either one to claim rewards as usual. Gifts can still expire.",
++  "pods.mods.mod.hide_roulette": "Hide Mama’s roulette button",
++  "pods.mods.mod.hide_roulette_info": "Hide the daily Special Gift Roulette button and its countdown. Turn this off and restart to bring it back.",
+   "pods.mods.mod.lost_item_gems": "Lost Items give gems",
+   "pods.mods.mod.lost_item_gems_info": "Picking up a Lost Item gives a random amount of free gems.",
+   "pods.mods.mod.no_duplicate_four_star": "No duplicate ★4",
+@@ -1727,6 +1733,10 @@
    "pods.mods.mod.reward_multiplier_info": "Multiplies a quest's drops, gold and gems. Dark Memory quests, memoirs, costumes and weapons stay as they are.",
    "pods.mods.mod.shop_unlimited": "Unlimited shop stock",
    "pods.mods.mod.shop_unlimited_info": "Shop items that restock daily, weekly or monthly never run out. Items with a lifetime limit keep it.",
++  "pods.mods.mod.skip_news": "Skip Mama’s daily news",
++  "pods.mods.mod.skip_news_info": "Skip Mama’s announcements when a new day starts. Login bonuses, introductions to new features and the Notices page stay available.",
 +  "pods.mods.mod.skip_startup": "Skip splash screens and startup videos",
 +  "pods.mods.mod.skip_startup_info": "Skip the opening notice, logos, sound reminder and automatic login movies on the next launch. You can still watch movies from the title screen and during the story.",
    "pods.mods.mod.slow_skills": "Slow skills",
    "pods.mods.mod.slow_skills_info": "Your skills take 50% longer to come back. Rewards ×2.",
    "pods.mods.mod.stamina_free": "Free stamina",
-@@ -1751,14 +1754,15 @@
+@@ -1751,14 +1761,15 @@
    "pods.mods.preset.comfort": "Comfort",
    "pods.mods.preset.comfort_info": "The Comfort Mod's set: its eight mods on, rewards ×10.",
    "pods.mods.preset.everything": "Everything",
 -  "pods.mods.preset.everything_info": "Every mod on, rewards and EXP ×10. Challenges stay off.",
-+  "pods.mods.preset.everything_info": "Gameplay mods on, rewards and EXP ×10. Challenges stay off. Startup and camera choices stay as they are.",
++  "pods.mods.preset.everything_info": "Gameplay mods on, rewards and EXP ×10. Challenges stay off. Startup, interface and camera choices stay as they are.",
    "pods.mods.preset.original": "Original",
 -  "pods.mods.preset.original_info": "Every mod off: the game as it was.",
-+  "pods.mods.preset.original_info": "Gameplay mods off. Startup and camera choices stay as they are.",
++  "pods.mods.preset.original_info": "Gameplay mods off. Startup, interface and camera choices stay as they are.",
    "pods.mods.preset_saved": "{preset} preset saved.",
    "pods.mods.saved": "Saved.",
    "pods.mods.saved_challenges_off": "{saved} Challenges are off. {next}",
    "pods.mods.saved_challenges_on": "{saved} Challenges are on. {next}",
    "pods.mods.saved_next_action": "{saved} The mods apply from the game's next action.",
-+  "pods.mods.saved_startup": "{saved} Startup changes apply on the next launch.",
++  "pods.mods.saved_startup": "{saved} Startup and interface changes apply on the next launch.",
    "pods.mods.saved_story_characters_off": "{saved} The story is back to its own characters. {next}",
    "pods.mods.saved_story_characters_on": "{saved} The story now uses the characters you picked. {next}",
    "pods.mods.story_characters_no_names": "Start the game once first, so the costume list can load.",
-@@ -1777,7 +1781,7 @@
+@@ -1777,7 +1788,7 @@
    "pods.mods.story_side.mama": "Mama",
    "pods.mods.story_side.papa": "Papa",
    "pods.mods.title": "Mods",
 -  "pods.mods.title_info": "For every player on this device. Mods never change your save and apply without a restart.",
-+  "pods.mods.title_info": "For every player on this device. Startup changes apply on the next launch. Other mods apply without a restart.",
++  "pods.mods.title_info": "For every player on this device. Startup and interface changes apply on the next launch. Other mods apply without a restart.",
    "pods.mods.use_preset": "Use preset",
    "pods.patcher.advanced": "Advanced configuration",
    "pods.patcher.after_apply": "After Apply",
@@ -154,48 +210,82 @@
  #include <string.h>
  #include <time.h>
  #ifdef __ANDROID__
-@@ -383,6 +385,86 @@
+@@ -383,6 +385,125 @@
      else k->bare = obj;
  }
  static void *kept(const Kept *k) { return k->handle ? handles.target(k->handle) : k->bare; }
 +
-+// Mods > Startup uses the controller's IL2CPP helpers on the Unity thread.
++// Startup and interface mods use the controller's IL2CPP helpers on the Unity thread.
 +// Never send a general Skip, which could reach a story scene.
 +static struct {
-+    int splash, movies;
-+    uint64_t next_lookup;
-+    Kept screen;
++    int splash, movies, news, hide_counts, hide_roulette;
++    uint64_t next_lookup, next_roulette;
++    Kept screen, roulette;
 +} startup;
 +
 +void bunker_startup_load(const char *path) {
 +    drop(&startup.screen);
++    drop(&startup.roulette);
 +    memset(&startup, 0, sizeof startup);
 +    FILE *file = path ? fopen(path, "r") : NULL;
 +    char line[32];
 +    if (!file) return;
-+    if (fgets(line, sizeof line, file)) {
++    while (fgets(line, sizeof line, file)) {
 +        line[strcspn(line, "\r\n")] = 0;
-+        startup.splash = startup.movies = !strcmp(line, "enabled=on");
++        if (!strcmp(line, "enabled=on")) startup.splash = startup.movies = 1;
++        else if (!strcmp(line, "skip_news=on")) startup.news = 1;
++        else if (!strcmp(line, "hide_reward_counts=on")) startup.hide_counts = 1;
++        else if (!strcmp(line, "hide_roulette=on")) startup.hide_roulette = 1;
 +    }
 +    fclose(file);
 +}
 +
-+// CalculatorMovie.TryGetPlayTitleFlowMovieId only selects rows whose start
-+// is before now and end is after now. Give those rows an empty interval in
-+// memory. Do not edit the shared date objects, the master file, or the list
-+// of viewed movies. Story movies and the title's movie button use other paths.
-+static int skip_login_movies(void) {
-+    void *master = NULL;
-+    if (!invoke(klass("Dark", "DatabaseDefine"), NULL, "get_Master", 0, NULL, &master) || !master) return 0;
-+    void *table = get(master, "get_EntityMTitleFlowMovieTable", 0, NULL);
++// Give only the selected announcements or title-flow movies an empty display
++// interval in memory. Leave shared dates, the master file and view history alone.
++static int skip_scheduled(void *master, const char *getter, int news) {
++    void *table = get(master, getter, 0, NULL);
 +    void *rows = field(table, "data");
 +    if (!rows) return 0;  // Master data still loading.
 +    uintptr_t count = api.array_length(rows);
 +    for (uintptr_t i = 0; i < count; i++) {
-+        void *row = item(rows, i), *start = get(row, "get_StartDatetime", 0, NULL);
++        void *row = item(rows, i);
++        // DokanType.APPEAL (1) is Mama's News. Keep the one-time feature introductions.
++        if (news && number(row, "<DokanType>k__BackingField") != 1) continue;
++        void *start = get(row, "get_StartDatetime", 0, NULL);
 +        if (start) invoke(api.object_get_class(row), row, "set_EndDatetime", 1, (void *[]){start}, NULL);
 +    }
 +    return 1;
++}
++
++// Return false if a scene change destroyed a previously remembered button.
++static int hide_component(void *component) {
++    void *object = get(component, "get_gameObject", 0, NULL);
++    if (!object) return 0;
++    uint8_t off = 0;
++    if (enabled(object, "get_activeSelf"))
++        invoke(api.object_get_class(object), object, "SetActive", 1, (void *[]){&off}, NULL);
++    return 1;
++}
++
++// HeaderButtons can turn badges back on after a transition. Hide just the
++// count objects, leaving the buttons, other badges and reward data untouched.
++void bunker_startup_header(void *header) {
++    if (!prepared) return;
++    if (startup.hide_counts) {
++        hide_component(field(header, "_giftBadge"));
++        hide_component(field(header, "_missionBadge"));
++    }
++    // The roulette is a sibling of the header. Its button owns the remaining
++    // spins and countdown. Leave the action itself running for menu transitions.
++    if (!startup.hide_roulette || hide_component(kept(&startup.roulette))) return;
++    uint64_t time = milliseconds();
++    if (time < startup.next_roulette) return;
++    startup.next_roulette = time + 1000;
++    void *found = instances("Dark.View.HeadUpDisplay.Menu", "RouletteRewardButtonAction");
++    if (!found || !api.array_length(found)) return;
++    void *button = field(item(found, 0), "_rouletteRewardButton");
++    if (hide_component(button) && handles.weak && handles.target && handles.release)
++        keep(&startup.roulette, button);
 +}
 +
 +static void skip_splash(void) {
@@ -228,20 +318,25 @@
 +}
 +
 +int bunker_startup_frame(void) {
-+    if (!prepared || (!startup.splash && !startup.movies)) return 0;
++    if (!prepared || (!startup.splash && !startup.movies && !startup.news)) return 0;
 +    uint64_t time = milliseconds();
 +    if (startup.splash && (startup.screen.handle || time >= startup.next_lookup)) skip_splash();
 +    if (time >= startup.next_lookup) {
-+        if (startup.movies && skip_login_movies()) startup.movies = 0;
++        void *master = NULL;
++        if ((startup.movies || startup.news) &&
++            invoke(klass("Dark", "DatabaseDefine"), NULL, "get_Master", 0, NULL, &master) && master) {
++            if (startup.movies && skip_scheduled(master, "get_EntityMTitleFlowMovieTable", 0)) startup.movies = 0;
++            if (startup.news && skip_scheduled(master, "get_EntityMDokanTable", 1)) startup.news = 0;
++        }
 +        startup.next_lookup = time + (startup.splash ? 32 : 100);
 +    }
-+    return startup.splash || startup.movies;
++    return startup.splash || startup.movies || startup.news;
 +}
 +
  // A character's own-skill presenter (its button marks the selected character), or NULL.
  static void *own_skill(int actor) {
      void *found = instances(HUD, "BattleAllyCostumeSkillPresenter");
-@@ -848,6 +930,9 @@
+@@ -848,6 +969,9 @@
      return 0;
  }
  static void frame(void *self, int covered) {
@@ -251,7 +346,7 @@
      event_system = self;
      uint64_t time = milliseconds();
      int direct = (atomic_load(&setting_bits) & 1) != 0, walk_on = (atomic_load(&setting_bits) & 2) != 0;
-@@ -942,6 +1027,20 @@
+@@ -942,6 +1066,20 @@
      *(void **)&handles.weak = resolve("il2cpp_gchandle_new_weakref");
      *(void **)&handles.target = resolve("il2cpp_gchandle_get_target");
      *(void **)&handles.release = resolve("il2cpp_gchandle_free");

@@ -19,6 +19,8 @@ def adapted_source(mobile, name, changes, prefix='', suffix=''):
 
 
 def header_source(mobile):
+    # Bunker 1.17.3 needs the matching call into the backported controller_actions.c.
+    backport = 'bunker_startup_header(' not in (mobile/'controller_actions.h').read_text(encoding='utf-8')
     return adapted_source(mobile, 'bunker_button', {
         # The desktop players handle controller input on the frame.
         '    bunker_pad_prepare(resolve);\n': '',
@@ -27,7 +29,7 @@ def header_source(mobile):
         'FIELD(action, f_method_ptr, void *) = (void *)tap;':
             'FIELD(action, f_method_ptr, void *) = desktop_bunker_tap_address();',
         'start_original(self, method);': '(void)method;',
-        'update_original(self, method);': '(void)method;',
+        'update_original(self, method);': '(void)method;' + ('\n    bunker_startup_header(self);' if backport else ''),
         'title_now_tick();': '/* polled by the desktop frame callback */',
         'corners(seen->row, row)': 'desktop_header_corners(seen->row, row)',
         'if (!seen->layout || seen->frames++ % 30) return;':
@@ -46,7 +48,8 @@ def header_source(mobile):
             '        desktop_refresh_header_layout(seen->row);',
         'pthread_t thread;\n    if (pthread_create(&thread, NULL, install, NULL)) return -1;\n    pthread_detach(thread);\n    return 0;':
             'return look_up();',
-    },'extern void il2cpp_free(void *);\nextern void *desktop_bunker_tap_address(void);\n'
+    },('extern void bunker_startup_header(void *);\n' if backport else '') +
+       'extern void il2cpp_free(void *);\nextern void *desktop_bunker_tap_address(void);\n'
        'extern void desktop_refresh_header_layout(void *row);\n'
        'extern int desktop_header_corners(void *transform, float out[4]);\n'
        'extern int desktop_header_row_visible(void *row);\n'
