@@ -593,6 +593,19 @@ python build/native_player/prepare-screen-art.py build-output/reincomp --verify-
 
 ## Checking a change without the game
 
+`python recompiler/tests/runtime.py` builds and runs the shared runtime tests
+with C++17 and libatomic. Use `python3` on Linux. On Windows, pass the path to
+MinGW's `g++.exe` if it isn't on PATH. The tests cover cached calls and hooks,
+ELF loading, managed reference writes, class lookups, nested callbacks, asset
+bundle reads, movie frame conversion and playback controls. Windows also
+checks guest stack reuse and worker teardown. Linux
+needs the OpenSSL development headers (`libssl-dev` on Ubuntu) to test
+cache hits and fallback to Unity when conversion fails.
+
+With the converter dependencies from `build/linux_player/converter-requirements.txt`
+installed, run `python -m unittest discover -s build/native_player/tests -p "test_bundle_*.py"`
+to check the Windows and Linux worker loops, compression and type trees.
+
 `python build/build.py --compile-only --out <folder>` compiles the whole host
 layer and stops. It needs no pack; CI runs it on every push.
 

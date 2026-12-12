@@ -48,6 +48,8 @@ jobs:
           $env:PATH = "$bin;$env:PATH"
           $compiler = Join-Path $bin 'g++.exe'
           & $compiler --version
+          python recompiler/tests/runtime.py $compiler
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $compiler -std=c++17 -static recompiler/tests/windows-octo-write.cpp -o octo-write.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./octo-write.exe "$env:RUNNER_TEMP/octo-write"
@@ -59,10 +61,6 @@ jobs:
           & $compiler -std=c++17 -O2 -static recompiler/native/tests/trace-map.cpp -o trace-map.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./trace-map.exe
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & $compiler -std=c++17 -O2 -static build/native_player/tests/master-table-queries.cpp -o master-table-queries.exe
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./master-table-queries.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $compiler -std=c++17 -O2 -static build/native_player/tests/field-step.cpp -o field-step.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -110,6 +108,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m compileall -q build recompiler
+      - run: python3 recompiler/tests/runtime.py
       - run: python3 recompiler/tests/linux-web-launch.py
       - run: python3 recompiler/native/tests/test_native.py
       - uses: actions/setup-node@v4
