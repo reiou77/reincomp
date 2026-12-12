@@ -21,13 +21,16 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 NATIVE = HERE.parent / "native_player"
 sys.path.insert(0, str(HERE.parent))
-from native_release import add_desktop_pages, patched_go_file, prepare_story_challenges
+from native_release import add_desktop_pages, cage_exit_overlay, patched_go_file, prepare_story_challenges
 
 SKIP = shutil.ignore_patterns("__pycache__", "*.py[co]")
 
 
-def build_linux_server(go, server, target, version, env):
-    subprocess.run([go, "build", "-trimpath", "-buildvcs=false",
+def build_linux_server(go, server, target, version, env, work):
+    exits = cage_exit_overlay(server, work)
+    overlay = work / "linux-server-overlay.json"
+    overlay.write_text(json.dumps({"Replace": {str(src): str(dst) for src, dst in exits.items()}}), encoding="utf-8")
+    subprocess.run([go, "build", "-trimpath", "-buildvcs=false", "-overlay=" + str(overlay),
                     "-ldflags=-s -w -X lunar-tear/server/internal/bunkerversion.Version=" + version,
                     "-o", target.resolve(), "./cmd/bunker-server"], cwd=server, env=env, check=True)
     target.chmod(0o755)
@@ -58,7 +61,7 @@ def add_bunker(runtime, bunker, work, wheels=None, go=None, window=None, game_pl
     # The helper is the Windows one: the Archive's converters and the checked imports.
     work = work.resolve()
     work.mkdir(parents=True, exist_ok=True)
-    build_linux_server(go, server, runtime / "bunker-server", version, env)
+    build_linux_server(go, server, runtime / "bunker-server", version, env, work)
     archive = (server / "mobile/archive.go").resolve()
     checked = patched_go_file(archive, NATIVE / "windows-resource-import.patch", work / "import-overlay")
     overlay = work / "linux-archive-overlay.json"
