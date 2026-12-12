@@ -148,6 +148,19 @@ The same section has a separate **Skip Mama’s daily news** switch. You still s
 Under **Mods → Interface**, you can hide the mission and gift counts or Mama’s roulette button.
 Rewards still need to be claimed in Missions and Gift Box, and gifts can expire. Save and restart to apply these changes.
 
+## Real-time battles
+
+On Windows and Linux, open **Bunker → Pod Programs → Mods → Battle**.
+Check **Real-time battles** and save. Uncheck it and save to restore turn-based
+combat. The switch is off by default. A change takes effect at the next wave.
+
+Move with **WASD**, tap or hold **J** to attack, and press **K** to dodge.
+Use **T** to cycle targets and **Q/E** to switch characters. The solid diamond
+marks your character and the open diamond marks the enemy you are targeting.
+
+See [Real-time battles](docs/real-time-combat.md) for controller bindings and
+supported quests. The controls below describe the standard battle system.
+
 ## Controls
 
 - Mouse or touch: tap and drag.

@@ -12,6 +12,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <ctime>
+#include "../../host/real_time_controls.h"
+#include "../../host/real_time_scene.h"
 extern "C" {
 #include "controller_actions.h"
 #include "free_cam.h"
@@ -21,7 +24,7 @@ extern "C" {
     X(class_get_method_from_name) X(class_get_field_from_name) X(field_get_value) X(class_get_type) X(type_get_object) \
     X(object_get_class) X(object_new) X(object_unbox) X(runtime_invoke) X(array_length) X(array_object_header_size) \
     X(runtime_class_init) X(field_static_get_value) X(field_static_set_value) X(gchandle_new) X(gchandle_new_weakref) \
-    X(gchandle_get_target) X(gchandle_free) X(class_get_parent) X(class_get_methods) X(method_get_name) \
+    X(gc_wbarrier_set_field) X(gchandle_get_target) X(gchandle_free) X(class_get_parent) X(class_get_methods) X(method_get_name) \
     X(method_get_param_count) X(field_get_offset) X(array_new) X(method_get_object) X(method_get_from_reflection) \
     X(string_chars) X(string_length) X(thread_attach) X(get_corlib) X(string_new) X(method_get_param) \
     X(type_get_name) X(free) X(class_from_system_type) X(object_get_virtual_method)
@@ -115,8 +118,32 @@ void freeCamFrame() {
     say(ready ? "Bunker free camera: ready" : "Bunker free camera: could not resolve the camera's driver");
 }
 }
+namespace {
+bunker::battle::Scene battleScene;
+bunker::battle::Controls battleControls;
+uint64_t combatMs() {
+    timespec now{};
+    clock_gettime(CLOCK_MONOTONIC,&now);
+    return uint64_t(now.tv_sec)*1000+uint64_t(now.tv_nsec)/1000000;
+}
+}
+bunker::battle::Controls *linuxBattleControls() { return &battleControls; }
+void RealTimeBattleFrame(const bunker::battle::Display *state,bunker::battle::Input *out) {
+    battleControls.frame(state,out,combatMs());
+}
+void RealTimeBattleHud(const bunker::battle::Display *state) {
+    battleScene.update(state,combatMs());
+}
 void *linuxFreeCamLateUpdate() { return freeCamLateUpdate.load(std::memory_order_acquire); }
-void linuxFreeCamLate(void *brain) { free_cam_late(brain); }
+void linuxFreeCamLate(void *brain) {
+    free_cam_late(brain);
+#ifdef FREE_CAM_HAS_FOLLOW
+    const bool customCamera=free_cam_mode()!=FREE_CAM_OFF;
+#else
+    const bool customCamera=free_cam_active()!=0;
+#endif
+    battleScene.late(resolve,say,brain,combatMs(),customCamera);
+}
 void linuxFreeCamToggle() { free_cam_toggle(); }
 void linuxFreeCamFollow(int fixed) {
 #ifdef FREE_CAM_HAS_FOLLOW
@@ -143,4 +170,5 @@ void linuxPadFrame(bool covered) {
     voiceFrame();
     linuxTitleFrame(resolve,say);
     freeCamFrame();
+    battleScene.render(resolve,say,combatMs());
 }

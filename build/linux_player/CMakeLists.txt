@@ -15,7 +15,8 @@ set(startup_builder "${root}/build/native_player/startup_backport.py")
 set(controller_source "${CMAKE_CURRENT_BINARY_DIR}/controller_actions.c")
 add_custom_command(OUTPUT "${controller_source}"
     COMMAND "${Python3_EXECUTABLE}" "${startup_builder}" "${bunker_core}" "${CMAKE_CURRENT_BINARY_DIR}"
-    DEPENDS "${startup_builder}" "${root}/build/native_player/bunker-1.17.3-startup.patch" "${bunker_core}/controller_actions.c" VERBATIM)
+    DEPENDS "${startup_builder}" "${root}/build/native_player/bunker-1.17.3-startup.patch"
+            "${root}/build/native_player/real-time-battle.patch" "${bunker_core}/controller_actions.c" VERBATIM)
 add_custom_command(OUTPUT "${header_source}"
     COMMAND "${Python3_EXECUTABLE}" "${header_builder}" "${bunker_core}" "${header_source}"
     DEPENDS "${header_builder}" "${bunker_core}/bunker_button.c" "${bunker_core}/controller_actions.h" VERBATIM)

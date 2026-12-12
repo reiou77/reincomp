@@ -10,6 +10,9 @@
 #include <cstring>
 #include <ctime>
 #include <iterator>
+#include <fstream>
+#include <string>
+#include "../../host/real_time_controls.h"
 #include <unistd.h>
 #include <vector>
 
@@ -17,6 +20,10 @@ extern "C" {
 #include "roulette_ads.h"
 }
 void *linuxBunkerResolve(const char *name); // play_core.cpp: the IL2CPP API for Bunker's modules
+
+extern "C" void DesktopBattleSelection(int);
+void RealTimeBattleFrame(const bunker::battle::Display *,bunker::battle::Input *);
+void RealTimeBattleHud(const bunker::battle::Display *);
 
 namespace linux_events {
 namespace {
@@ -48,19 +55,22 @@ bool showBunkerRoulette(void *object,void *method) {
 
 #include "../native_player/field-metadata.h"
 #include "../native_player/bunker-events.h"
+#include "../native_player/real-time-battle.h"
 }
 
 void install(LinuxGameCall run,LinuxGameSymbol find,const std::atomic<uint64_t> &unityThread) {
     call=std::move(run); symbol=std::move(find); mainThread=&unityThread;
     bunker_events::install();
-    for (const auto &a:bunker_events::adaptations)
+    real_time_battle::install();
+    for (const auto &a:adaptations())
         std::fprintf(stderr,"Linux GameAssembly: Bunker adaptation %s at %#llx (%s)\n",a.name,
-                     (unsigned long long)a.address,a.entry?"entry":"probe");
+                     (unsigned long long)a.address,a.probe?"probe":"entry");
 }
 
 std::vector<Installed> adaptations() {
     std::vector<Installed> list;
     for (const auto &a:bunker_events::adaptations) list.push_back({a.address,a.name,a.probe!=nullptr});
+    for (const auto &a:real_time_battle::adaptations) list.push_back({a.address,a.name,a.probe!=nullptr});
     return list;
 }
 }

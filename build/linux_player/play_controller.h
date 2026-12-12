@@ -9,6 +9,7 @@
 #include "../native_player/desktop-pad.h"
 #include "../native_player/desktop-touch.h"
 #include "linux_pad.h"
+#include "../../host/real_time_controls.h"
 extern "C" {
 #include "controller_rules.h"
 }
@@ -46,7 +47,7 @@ struct Frame {
     int frame=0;             // Unity's frame count
     float dt=0;              // Unity's unscaled frame time
     int w=1, h=1;            // Unity's screen
-    bool focused=false;      // the game's window has the keyboard
+    bool focused=false, flying=false;      // the game's window has the keyboard
     bool covered=false;      // the Bunker pane or one of the game's pages lies over the game
     Point mouse;             // Unity's mouse position, from the bottom left
     bool mouseUsed=false;    // the mouse moved, pressed or scrolled
@@ -177,7 +178,9 @@ struct Cursor {
 class Controller {
     Cursor cursor;
     desktop_pad::Tuning tuning;
-    Shortcut skip, autoRun, walkToggle, enterKey, pageUp, pageDown;
+    Shortcut skip, autoRun, walkToggle, enterKey, pageUp, pageDown, leftSkill;
+    unsigned consumedKeys=0, consumedPad=0;
+    bool padHints=false;
     EscapeKey escapeKey;
     struct Direct { int key; int button; int pad; int trigger; Shortcut keyPress{}, padPress{}; int armed=0; };
     Direct direct[10]={
@@ -216,6 +219,7 @@ class Controller {
     off_t settingsSize=0;
 public:
     Core core;
+    bunker::battle::Controls *combat=nullptr;
     std::string settingsPath;  // <player data>/pods/controller.conf, which Pod Programs' Controller page writes
 
     const desktop_pad::Tuning &settings() const { return tuning; }
@@ -225,7 +229,7 @@ public:
     Output frame(const Frame &f,const linux_pad::State &pad) {
         using namespace linux_pad;
         Output out;
-        const auto key=[&](int code){ return f.key && f.key(code); };
+        auto read=[&](int code){ return f.key && f.key(code); };
         // The controller is the game's while its window has the keyboard; play is the game's when nothing covers it.
         const bool connected=pad.connected && f.focused;
         const bool game=f.focused && !f.covered;
@@ -234,6 +238,36 @@ public:
         bool held[Count];
         for (int i=0; i<Count; ++i) held[i]=connected && pad.held[i];
         bool up=connected && game && pad.up, down=connected && game && pad.down, left=connected && game && pad.left, right=connected && game && pad.right;
+        bool playing=false;
+        using Actions=bunker::battle::Controls;
+        if (combat) {
+            const auto now=uint64_t(f.now*1000);
+            unsigned keys=0,buttons=0;
+            const struct { int key,button; unsigned bit; } bindings[]={
+                {'j',X,Actions::Attack},{'k',B,Actions::Dodge},{'q',LB,Actions::Previous},
+                {'e',RB,Actions::Next},{'t',R3,Actions::Target}};
+            for (auto b:bindings) {
+                if (read(b.key)) keys|=b.bit;
+                if (held[b.button]) buttons|=b.bit;
+            }
+            playing=combat->sample(now,game && !f.flying,keys,connected,buttons);
+            if (!connected || keys) padHints=false;
+            else if (!combat->active(now) || buttons || std::abs(int(pad.lx))>7849 ||
+                     std::abs(int(pad.ly))>7849) padHints=true;
+            combat->pending.pad=padHints;
+            if (leftSkill.sample(playing,connected,false,left)) request(desktop_pad::X|desktop_pad::Key);
+            if (playing) left=false;
+            // Require release before a held dodge can become Back, or a
+            // held attack can turn on Auto Run when the wave ends.
+            consumedKeys=playing ? keys : consumedKeys&keys;
+            consumedPad=playing ? buttons : consumedPad&buttons;
+            for (auto b:bindings) if (consumedPad&b.bit) held[b.button]=false;
+        }
+        const auto key=[&](int code){
+            if ((code=='q' && (consumedKeys&Actions::Previous)) || (code=='e' && (consumedKeys&Actions::Next)) ||
+                (code=='t' && (consumedKeys&Actions::Target))) return false;
+            return read(code);
+        };
         out.bunker=held[Bunker];
 
         // Which screen the game shows decides what the D-pad and the sticks do; a battle rests the ring on the selected character.
@@ -335,6 +369,7 @@ public:
         // In a battle the D-pad switches Auto and double speed; it does not also move.
         if (screen==desktop_pad::Battle) up=down=left=right=false;
         out.stick=left_stick;
+        if (playing && combat->state.dashLeft && !out.stick.x && !out.stick.y) out.stick.y=-1;
         out.up=up; out.down=down; out.left=left; out.right=right;
         out.walking=game && state.walking;
         return out;

@@ -180,6 +180,7 @@ class LinuxDesktopInput {
         const bool flying=fly(!inactive,pad,at,held(1)!=0,wheel,dt);
 
         play_controller::Frame f;
+        f.flying=flying;
         f.now=now; f.frame=current; f.dt=dt; f.w=w; f.h=h; f.focused=focused;
         // A page of the game's own (a notice) also lies over it: the controller is not for the game under it.
         f.covered=covered || (pageCovers && pageCovers(w,h));

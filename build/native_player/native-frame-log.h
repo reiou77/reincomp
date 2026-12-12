@@ -86,6 +86,24 @@ static void *bunkerApi(const char *name){
     return reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"GameAssembly.dll"),name));
 }
 static void bunkerLog(const char *message){std::fprintf(stderr,"%s\n",message);}
+#include "../../host/real_time_scene.h"
+namespace battle_hud {
+static bunker::battle::Scene scene;
+extern "C" __declspec(dllexport) void RealTimeBattleHud(const bunker::battle::Display *d) {
+    scene.update(d,GetTickCount64());
+}
+static void render() {
+    scene.render(bunkerApi,bunkerLog,GetTickCount64());
+}
+static void late(P brain) {
+#ifdef FREE_CAM_HAS_FOLLOW
+    const bool customCamera=free_cam_mode()!=FREE_CAM_OFF;
+#else
+    const bool customCamera=free_cam_active()!=0;
+#endif
+    scene.late(bunkerApi,bunkerLog,brain,GetTickCount64(),customCamera);
+}
+} // namespace battle_hud
 // The controller's direct buttons: Bunker's own code (controller_actions.c), fed by EngineCalls.dll
 // (desktop-input.h) and run from the frame callback in place of the hook the phones use.
 static_assert(int(desktop_pad::B)==PAD_BTN_B && int(desktop_pad::L3)==PAD_BTN_L3 && int(desktop_pad::X)==PAD_BTN_X && int(desktop_pad::Y)==PAD_BTN_Y && int(desktop_pad::LB)==PAD_BTN_LB &&
@@ -459,6 +477,7 @@ static void observePlayerFrame(){
     if(autoRun)desktop_skip::press(desktop_skip::Action::AutoRun,width(),height());
 #ifdef REINCOMP_BUNKER_MODULES
     desktopPadFrame();
+    battle_hud::render();
     desktopVoiceFrame();
 #endif
     if(frame_cpu::enabled)frame_cpu::begin(id);

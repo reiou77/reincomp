@@ -211,6 +211,7 @@ extern "C" int __wrap__ZN6bunker7windows10SignalHost11BindCurrentEy(SignalHost *
 #include "liveness-walk.h"
 #include "battle-cleanup.h"
 #include "bunker-events.h"
+#include "real-time-battle.h"
 #include "unity-object.h"
 #include "download-menu.h"
 #include "ui-vertex.h"
@@ -313,6 +314,7 @@ extern "C" void __real__ZN6recomp21PublishGuestOverridesEv();
 extern "C" void __wrap__ZN6recomp21PublishGuestOverridesEv(){
     liveness_walk::installTestVisitors();
     battle_cleanup::install();
+    real_time_battle::install();
     recomp::AddGuestDirectEntry(0x84d7fd7c,summonCameraEulerAngles);
     if(std::getenv("REINCOMP_TRACE_GAME_PAGES")){
         struct Entry{addr_t address;const char *name;};

@@ -270,6 +270,58 @@ void covered() {
     CHECK(requests==std::vector<int>{desktop_pad::RB});
 }
 
+void realTime() {
+    using namespace linux_pad;
+    using namespace bunker::battle;
+    keys.clear();
+    shown={};
+    shown.screen=desktop_pad::Battle;
+    Rig r;
+    Controls controls;
+    r.c.combat=&controls;
+    Display d;
+    d.wave=1; d.player=17; d.slot=1;
+    Input input;
+    auto tick=[&] {
+        controls.frame(&d,&input,uint64_t(r.f.now*1000));
+        return r.step();
+    };
+    tick(); tick();
+    requests.clear();
+    keys={'j','k','e','t'};
+    tick(); tick();
+    CHECK(input.attack && input.held && input.dodge && input.cycle && input.change==1 && !input.pad);
+    CHECK(requests.empty());
+    tick();
+    CHECK(input.held && !input.attack && !input.dodge && !input.cycle && !input.change);
+    keys.clear();
+    tick(); tick();
+    r.pad.held[X]=r.pad.held[B]=r.pad.held[LB]=r.pad.held[R3]=true;
+    auto out=tick(); tick();
+    CHECK(input.attack && input.held && input.dodge && input.change==-1 && input.cycle && input.pad);
+    CHECK(requests.empty() && !out.back);
+    d.dashLeft=5;
+    CHECK(tick().stick.y<-.9f);
+    r.pad.lx=32767;
+    CHECK(tick().stick.x>.9f);
+    r.pad.lx=0;
+    r.f.covered=true;
+    tick(); tick();
+    CHECK(input.cancel && !input.held);
+    r.f.covered=false;
+    tick(); tick();
+    CHECK(!input.attack && !input.dodge && !input.held);
+    controls.frame(nullptr,nullptr,uint64_t(r.f.now*1000));
+    out=r.step();
+    CHECK(!out.back && requests.empty());
+    r.pad.held[X]=r.pad.held[B]=r.pad.held[LB]=r.pad.held[R3]=false;
+    r.step();
+    r.pad.held[X]=true;
+    r.step();
+    CHECK(asked(desktop_pad::X));
+    requests.clear();
+}
+
 void screens() {
     using namespace linux_pad;
     Rig r;
@@ -366,6 +418,7 @@ int main() {
     fadeOff();
     covered();
     screens();
+    realTime();
     if (failures) { std::fprintf(stderr,"%d checks failed\n",failures); return 1; }
     std::puts("play controller: all checks passed");
 }

@@ -1,0 +1,199 @@
+--- a/android_mods.py
++++ b/android_mods.py
+@@ -127,4 +127,17 @@
+ 
+ 
++def real_time_path():
++    return config.GAME_DB_PATH.parent / "real_time_battles.conf"
++
++
++def real_time_controls(request):
++    """Only offer controls supported by the native player running these pages."""
++    state = getattr(getattr(request, "app", None), "state", None)
++    controls = getattr(state, "real_time_battles", None)
++    if getattr(state, "desktop_pods", False):
++        return controls if controls == "desktop" else None
++    return controls if controls == "touch" else None
++
++
+ def startup_path():
+     return config.GAME_DB_PATH.parent / "skip_startup.conf"
+@@ -268,4 +281,5 @@
+         "free_camera_offered": free_camera_offered(request), "free_camera": read_switch(free_camera_path()),
+         "startup": read_switches(startup_path()),
++        "real_time_controls": real_time_controls(request), "real_time": read_switch(real_time_path()),
+         "presets": PRESETS, "current": preset_of(settings), "max_multiplier": MAX_MULTIPLIER, "hard_enemies": HARD_ENEMIES, "source": COMFORT_MOD,
+         "message": message, "error": error})
+@@ -333,4 +347,10 @@
+         if changed:
+             write_switches(startup_path(), startup)
++        battle_changed = False
++        if real_time_controls(request):
++            enabled = form.get("realTimeBattles") == "on"
++            battle_changed = enabled != read_switch(real_time_path())
++            if battle_changed:
++                write_switch(real_time_path(), enabled)
+     except Exception as exc:
+         return redirect(error=str(exc))
+@@ -338,4 +358,6 @@
+     if changed:
+         message = bunker_text.t("pods.mods.saved_startup", saved=message if reapplied else bunker_text.t("pods.mods.saved"))
++    if battle_changed:
++        message = bunker_text.t("pods.mods.saved_battle", saved=message if reapplied or changed else bunker_text.t("pods.mods.saved"))
+     return redirect(message=message)
+ 
+--- a/web/templates/mods.html
++++ b/web/templates/mods.html
+@@ -132,4 +132,13 @@
+   </details>
+   {% endfor %}
++  {% if real_time_controls %}
++  <details class="mods-group" data-group="battle" open>
++  <summary class="bracket-header" data-toc="{{ t("pods.mods.group.battle") }}">{{ t("pods.mods.group.battle") }}<span class="fold" aria-hidden="true"></span></summary>
++  <div class="panel">
++    <label class="choice"><input type="checkbox" name="realTimeBattles"{% if real_time %} checked{% endif %}><span><strong>{{ t("pods.mods.mod.real_time") }}</strong>{{ info(t("pods.mods.mod.real_time_info")) }}</span></label>
++    <p class="note">{{ t("pods.mods.mod.real_time_touch") if real_time_controls == "touch" else t("pods.mods.mod.real_time_desktop") }}</p>
++  </div>
++  </details>
++  {% endif %}
+   <details class="mods-group" data-group="startup" open>
+   <summary class="bracket-header" data-toc="{{ t("pods.mods.group.startup") }}">{{ t("pods.mods.group.startup") }}<span class="fold" aria-hidden="true"></span></summary>
+--- a/web/templates/base.html
++++ b/web/templates/base.html
+@@ -63,5 +63,9 @@
+   </nav>
+   <main>
+-    <div id="bunker-live" class="banner" hidden><span class="live-long">&gt; {{ t("pods.menu.live") }}</span><span class="live-short"><b>●</b> {{ t("pods.menu.live_short") }}</span>{{ info(t("pods.menu.live_info")) }}</div>
++    <div id="bunker-live" class="banner" hidden>
++      <span class="live-long">&gt; {{ t("pods.mods.live") if active == "mods" else t("pods.menu.live") }}</span>
++      <span class="live-short"><b>●</b> {{ t("pods.menu.live_short") }}</span>
++      {{ info(t("pods.mods.live_info") if active == "mods" else t("pods.menu.live_info")) }}
++    </div>
+     {% if message %}<div class="banner success">&gt; {{ message }}</div>{% endif %}
+     {% if error %}<div class="banner error">&gt; {{ t("pods.menu.error", error=error) }}</div>{% endif %}
+--- a/bunker_en.json
++++ b/bunker_en.json
+@@ -1703,4 +1703,5 @@
+   "pods.mods.error_story_characters": "Pick someone from the list for each story character",
+   "pods.mods.error_unknown_mod": "Unknown mod",
++  "pods.mods.group.battle": "Battle",
+   "pods.mods.group.camera": "Camera",
+   "pods.mods.group.challenges": "Challenges",
+@@ -1712,4 +1713,6 @@
+   "pods.mods.group.world": "World",
+   "pods.mods.hard_option": "Enemies ×{n} — rewards ×{bonus}",
++  "pods.mods.live": "Only changes to challenges or story characters return you to the title screen.",
++  "pods.mods.live_info": "You can save other mods while playing. The battle mode changes at the next wave. Startup and interface settings apply on the next launch.",
+   "pods.mods.mod.exp_multiplier": "EXP multiplier",
+   "pods.mods.mod.exp_multiplier_info": "Multiplies the EXP a quest gives you, your characters and their costumes.",
+@@ -1730,4 +1733,9 @@
+   "pods.mods.mod.pity_rewards": "Medals become gems",
+   "pods.mods.mod.pity_rewards_info": "Every 100 summon medals become 1,000 paid gems and 100 Mama Points, sent to the gift box.",
++  "pods.mods.mod.real_time": "Real-time battles (experimental)",
++  "pods.mods.mod.real_time_desktop": "Save to switch modes at the next wave. Move with WASD, tap or hold J to attack, dodge with K, switch with Q/E and change target with T. The solid diamond marks you and the open diamond marks your target.",
++  "pods.mods.mod.real_time_guide": "In real-time battles use the left stick to move, X (Square) to attack, B (Circle) to dodge, LB/RB (L1/R1) to switch and R3 to change target. Use D-pad left for the first weapon skill. The guide below shows the standard controls.",
++  "pods.mods.mod.real_time_info": "Take control of one character in regular quests. Allies and enemies act independently. Arena, Big Hunt, tutorials and auto-repeat use the original battle rules. Save to switch modes at the next wave.",
++  "pods.mods.mod.real_time_touch": "Save to switch modes at the next wave. Drag on the left to move. Tap or hold Attack on the right. Tap Dodge while steering to dash or let go to step back. Target cycles enemies. Switch changes characters. The solid diamond marks you and the open diamond marks your target.",
+   "pods.mods.mod.reward_multiplier": "Reward multiplier",
+   "pods.mods.mod.reward_multiplier_info": "Multiplies a quest's drops, gold and gems. Dark Memory quests, memoirs, costumes and weapons stay as they are.",
+@@ -1767,4 +1775,5 @@
+   "pods.mods.preset_saved": "{preset} preset saved.",
+   "pods.mods.saved": "Saved.",
++  "pods.mods.saved_battle": "{saved} The battle mode changes at the next wave.",
+   "pods.mods.saved_challenges_off": "{saved} Challenges are off. {next}",
+   "pods.mods.saved_challenges_on": "{saved} Challenges are on. {next}",
+@@ -1789,5 +1798,5 @@
+   "pods.mods.story_side.papa": "Papa",
+   "pods.mods.title": "Mods",
+-  "pods.mods.title_info": "For every player on this device. Startup and interface changes apply on the next launch. Other mods apply without a restart.",
++  "pods.mods.title_info": "For every player on this device. Startup, interface and real-time battle changes apply on the next launch. Other mods apply without a restart.",
+   "pods.mods.use_preset": "Use preset",
+   "pods.patcher.advanced": "Advanced configuration",
+--- a/android_controller.py
++++ b/android_controller.py
+@@ -204,5 +204,8 @@
+ @router.get("/controller")
+ def view(request: Request, pad: str = "xbox", message: str = "", error: str = ""):
+-    return templates.TemplateResponse(request, "controller.html", {**page(pad, read_settings(), *desktop(request)), "message": message, "error": error})
++    from android_mods import read_switch, real_time_controls, real_time_path
++    real_time = bool(real_time_controls(request)) and read_switch(real_time_path())
++    return templates.TemplateResponse(request, "controller.html", {
++        **page(pad, read_settings(), *desktop(request)), "message": message, "error": error, "real_time": real_time})
+ 
+ 
+--- a/web/templates/controller.html
++++ b/web/templates/controller.html
+@@ -155,4 +155,10 @@
+ <h2 class="bracket-header" data-toc>{{ t("pods.controller.guide_heading") }}</h2>
+ <div class="guide">
++  {% if real_time %}
++  <section class="guide-topic">
++    <h3>{{ t("pods.mods.mod.real_time") }}</h3>
++    <p class="words">{{ t("pods.mods.mod.real_time_guide") }}</p>
++  </section>
++  {% endif %}
+   {% for section in guide %}
+   <details class="fold">
+--- a/controller_actions.c
++++ b/controller_actions.c
+@@ -1,3 +1,6 @@
+ #include "controller_actions.h"
++#ifdef BUNKER_REAL_TIME
++#include "real_time.h"
++#endif
+ #include <stdatomic.h>
+ #include <stdint.h>
+@@ -115,4 +118,10 @@
+     jfloat values[] = {(jfloat)s.screen, (jfloat)s.park, s.park_x, s.park_y, (jfloat)s.walking, (jfloat)s.confirm, (jfloat)s.popover};
+     (*env)->SetFloatArrayRegion(env, out, 0, 7, values);
++#ifdef BUNKER_REAL_TIME
++    if ((*env)->GetArrayLength(env, out) >= 8) {
++        jfloat battle = (jfloat)real_time_active();
++        (*env)->SetFloatArrayRegion(env, out, 7, 1, &battle);
++    }
++#endif
+ }
+ JNIEXPORT void JNICALL Java_org_veritr1x_bunker_PadInput_gameScroll(JNIEnv *env, jclass cls, jfloat x, jfloat y, jfloat right, jfloat down) {
+@@ -613,6 +622,20 @@
+     return count;
+ }
++// The real-time battle driver and controller both run on the Unity thread.
++// A zero index hands selection back to the standard controller.
++static int battle_presenter;
++#ifdef _WIN32
++__declspec(dllexport)
++#endif
++void DesktopBattleSelection(int presenter) {
++    battle_presenter = presenter;
++    if (presenter) now.selected = presenter;
++}
+ // Moves the selection one living character left or right; step 0 keeps it, or takes the next when it has died.
+ static void choose(int step) {
++    if (battle_presenter) {
++        now.selected = battle_presenter;
++        return;
++    }
+     int actors[MAX_ALLIES], at = -1;
+     unsigned char alive[MAX_ALLIES];
+@@ -1035,5 +1058,12 @@
+         PadSettings direct_on = settings;
+         direct_on.direct_buttons = 1;
+-        int action = pad_action(now.screen, (int)(entry & 0x3F), key ? &direct_on : &settings);
++        int button = (int)(entry & 0x3F);
++#ifdef BUNKER_REAL_TIME
++        if (direct && now.screen == PAD_SCREEN_BATTLE) {
++            button = real_time_pad(button);
++            if (button == PAD_BTN_NONE) continue;
++        }
++#endif
++        int action = pad_action(now.screen, button, key ? &direct_on : &settings);
+         // A key has its own meaning in the field, and Skip has a key of its own.
+         if (key && action != PAD_ACT_CONFIRM && action != PAD_ACT_MENU && (now.screen == PAD_SCREEN_FIELD || action == PAD_ACT_SKIP)) continue;
+@@ -1046,4 +1076,7 @@
+ static void update(void *self, Method *method) {
+     original_update(self, method);
++#ifdef BUNKER_REAL_TIME
++    real_time_frame();
++#endif
+     frame(self, 0);
+ }

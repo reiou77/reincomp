@@ -39,6 +39,7 @@ static void sampleFingers(void (*read)(int,Touch *)){
     for (auto &finger : fingers) finger.id = fingerId(static_cast<uint32_t>(finger.id));
 }
 static bool padBack, lastBack;
+static bunker::battle::Controls combat;
 // The game side of the controller's direct buttons (GameAssembly.dll): Bunker's controller code.
 struct PadLink {
     void (*request)(int)=nullptr;
@@ -601,6 +602,13 @@ static void advance(){
     bool touchpadClick=false;
     if(!focused)desktop_gamepad::touchpad.lastPoll=0;
     const bool padConnected=focused && controller(window,pad,swipe,touchpadClick);
+    const auto combatNow=GetTickCount64();
+    const bool inBattle=combat.active(combatNow);
+    // A held attack or dodge must not become Auto Run, a skill or Back
+    // when a menu opens or the wave ends. Wait for a physical release.
+    static WORD battleButtons=0;
+    battleButtons &= pad.wButtons;
+    if (!inBattle) pad.wButtons &= ~battleButtons;
     padLink.resolve();
     loadTuning();
     if(!tuning.touchpad){swipe={};touchpadClick=false;}
@@ -718,6 +726,35 @@ static void advance(){
     // Poll shortcuts on one clock. Unity can report a delayed key-down after
     // the Win32 release of the same press.
     const auto heldKey=[&](int vk){return fieldInput && !flying && GetAsyncKeyState(vk)<0;};
+    using Buttons = bunker::battle::Controls;
+    unsigned combatKeys=0,padButtons=0;
+    if (inBattle) {
+        if (heldKey('J')) combatKeys |= Buttons::Attack;
+        if (heldKey('K')) combatKeys |= Buttons::Dodge;
+        if (heldKey('Q')) combatKeys |= Buttons::Previous;
+        if (heldKey('E')) combatKeys |= Buttons::Next;
+        if (heldKey('T')) combatKeys |= Buttons::Target;
+        if (pad.wButtons & XINPUT_GAMEPAD_X) padButtons |= Buttons::Attack;
+        if (pad.wButtons & XINPUT_GAMEPAD_B) padButtons |= Buttons::Dodge;
+        if (pad.wButtons & XINPUT_GAMEPAD_LEFT_SHOULDER) padButtons |= Buttons::Previous;
+        if (pad.wButtons & XINPUT_GAMEPAD_RIGHT_SHOULDER) padButtons |= Buttons::Next;
+        if (pad.wButtons & XINPUT_GAMEPAD_RIGHT_THUMB) padButtons |= Buttons::Target;
+    }
+    const bool playing=combat.sample(combatNow,fieldInput && !flying,combatKeys,padConnected,padButtons);
+    static bool padHints=false;
+    if (!padConnected || combatKeys) padHints=false;
+    else if (!inBattle || padButtons || std::abs(int(pad.sThumbLX))>XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE ||
+             std::abs(int(pad.sThumbLY))>XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE) padHints=true;
+    combat.pending.pad=padHints;
+    static Shortcut leftSkill;
+    if (leftSkill.sample(playing,padConnected,false,(pad.wButtons & XINPUT_GAMEPAD_DPAD_LEFT)!=0) && padLink.request)
+        padLink.request(desktop_pad::X|desktop_pad::Key);
+    if (playing) {
+        // X attacks, B dodges. Keep both equipped skill shortcuts available.
+        padBack=false;
+        battleButtons = pad.wButtons & (XINPUT_GAMEPAD_B|XINPUT_GAMEPAD_X|XINPUT_GAMEPAD_DPAD_LEFT);
+        pad.wButtons &= ~battleButtons;
+    }
     const bool space=heldKey(VK_SPACE);
     if(skip.sample(fieldInput,padConnected,space,pad.wButtons&XINPUT_GAMEPAD_Y)){
         // In a battle Y is the game side's: skip when there is something to skip, else the second weapon skill.
@@ -750,7 +787,7 @@ static void advance(){
         const bool held=d.mask?(pad.wButtons&d.mask)!=0:d.trigger && triggerPulled(d.pulled,d.trigger==1?pad.bLeftTrigger:pad.bRightTrigger);
         const bool key=d.keyPress.sample(fieldInput,false,heldKey(d.key),false);
         const bool button=d.padPress.sample(fieldInput,padConnected,false,held);
-        if(!padLink.request)continue;
+        if(!padLink.request || (playing && (d.key=='Q' || d.key=='E' || d.key=='T')))continue;
         if(key)padLink.request(d.button|desktop_pad::Key);
         if(button)padLink.request(d.button);
         if(tracePointer && (key || button))if(auto log=std::fopen("desktop-input.log","a")){
@@ -825,6 +862,9 @@ static void advance(){
     }
     auto stick=keys.Target(w,h);
     auto analog=thumb(pad.sThumbLX,pad.sThumbLY,int(XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE*tuning.dead));
+    // A neutral dodge steps back. Directional dodges keep the normal camera
+    // axes and collision checks of the game's free-run mover.
+    if(playing && combat.state.dashLeft && !stick.active && !analog.x && !analog.y)analog.y=-1;
     Point origin{stick.origin_x,h-stick.origin_y};
     const float radius=std::fmin(w,h)*.15f;
     Point target=stick.active?Point{stick.x,h-stick.y}:Point{origin.x+analog.x*radius,origin.y+analog.y*radius};

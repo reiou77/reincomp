@@ -62,6 +62,7 @@ void deliverLinuxGamePages();
 bool linuxGamePageCovers(int w,int h);
 play_controller::Core linuxPadCore();
 void linuxPadFrame(bool covered);
+bunker::battle::Controls *linuxBattleControls();
 // The free camera (play_core.cpp): CinemachineBrain.LateUpdate's MethodInfo once it is ready, the step after
 // that call, and what the input side asks of it.
 void *linuxFreeCamLateUpdate();
@@ -327,6 +328,7 @@ public:
         // The controller's buttons and keys on battles, menus and dialogs: Bunker's controller code (play_core.cpp).
         input.play.core=linuxPadCore();
         input.onPadFrame=linuxPadFrame;
+        input.play.combat=linuxBattleControls();
         input.freeCam={linuxFreeCamToggle,linuxFreeCamActive,linuxFreeCamInput,linuxFreeCamFollow};
         input.pageCovers=linuxGamePageCovers;
         liveness.install([this](Callback callback){ return bind(std::move(callback)); });

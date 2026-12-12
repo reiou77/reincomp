@@ -28,6 +28,7 @@
 #include "desktop-touch.h"
 #include "desktop-gamepad.h"
 #include "controller-cursor.h"
+#include "../../host/real_time_controls.h"
 #include "unity-object.h"
 #include "../../host/keyboard_touch.h"
 #include "../../host/bunker_ports.h"
@@ -208,6 +209,10 @@ static auto privateClient(){
 #include "native-pacing.h"
 #include "free-cam-controls.h"
 #include "desktop-input.h"
+extern "C" __declspec(dllexport) void RealTimeBattleFrame(
+        const bunker::battle::Display *display,bunker::battle::Input *input) {
+    desktop_input::combat.frame(display,input,GetTickCount64());
+}
 #include "fsr31-engine.h"
 static void picturebookMousePosition(State &s,void *original){
     // In Global 3.7.1, Input.get_mousePosition passes its own stack buffer to

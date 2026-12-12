@@ -52,6 +52,16 @@ grep -q 'restart_scene\.cpp' "$here/../CMakeLists.txt" && grep -q -- '--wrap=sub
 if [ -n "${REINCOMP_TEST_IL2CPP:-}" ]; then
     REINCOMP_TEST_BUNKER=$1 python3 "$here/test_bunker_library_patches.py"
 fi
+# Newer Bunker checkouts include the same scheduler and UI. The copy in
+# host keeps desktop builds working with the older pinned release.
+if [ -f "$core/real_time_battle.h" ]; then
+    for header in "$here"/../../../host/real_time_*.h; do
+        cmp "$header" "$core/${header##*/}"
+    done
+fi
+# Battle scheduler and device handoffs are shared by Windows and Linux.
+g++ -std=c++17 -O2 -Wall -Wextra "$here/../../native_player/tests/real-time-battle.cpp" -o "$out/real_time"
+"$out/real_time"
 # The free camera: the controls both desktop players share, and Bunker's camera code is built in and called.
 g++ -std=c++17 -Wall -Wextra "$here/../../native_player/tests/free-cam-controls.cpp" -o "$out/free_cam_controls"
 "$out/free_cam_controls"

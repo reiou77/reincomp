@@ -13,6 +13,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include "../../../host/real_time_controls.h"
 #include "../desktop-touch.h"
 #include "../desktop-gamepad.h"
 #include "../../../host/keyboard_touch.h"
@@ -631,6 +632,40 @@ int main(){
     windowsKey='E';next();assert(requests.size()==fired+1 && requests.back()==(desktop_pad::RB|desktop_pad::Key));
     windowsKey=0;next();
     pad.wButtons=XINPUT_GAMEPAD_X;next();assert(autoRunRequested && requests.size()==fired+1);autoRunRequested=false;
+    // With a direct-control battle, consume each shortcut only once. Skills
+    // stay accessible and holding X/B through the result cannot press Back.
+    pad={};shown=desktop_pad::Battle;next();
+    bunker::battle::Display hud{1,1};
+    bunker::battle::Input input;
+    auto frame=[&] {combat.frame(&hud,&input,clockMs);};
+    frame();next();frame();
+    fired=requests.size();
+    windowsKey='Q';next();frame();assert(input.change==-1);
+    next();frame();assert(!input.change);
+    windowsKey='E';next();frame();assert(input.change==1);
+    windowsKey='T';next();frame();assert(input.cycle);
+    next();frame();assert(!input.cycle);
+    windowsKey='J';next();frame();assert(input.attack && input.held);
+    next();frame();assert(!input.attack && input.held);
+    windowsKey='K';next();frame();assert(input.dodge && !input.held);
+    next();frame();assert(!input.dodge);
+    windowsKey=0;next();frame();
+    pad.wButtons=XINPUT_GAMEPAD_RIGHT_THUMB;next();frame();assert(input.cycle && input.pad);
+    pad.wButtons=XINPUT_GAMEPAD_RIGHT_SHOULDER;next();frame();assert(input.change==1);
+    pad.wButtons=XINPUT_GAMEPAD_LEFT_SHOULDER;next();frame();assert(input.change==-1);
+    assert(requests.size()==fired);
+    pad.wButtons=XINPUT_GAMEPAD_DPAD_LEFT;next();frame();
+    assert(requests.size()==fired+1 && requests.back()==(desktop_pad::X|desktop_pad::Key));
+    pad.wButtons=XINPUT_GAMEPAD_X|XINPUT_GAMEPAD_B;next();frame();
+    assert(input.attack && input.held && input.dodge && !padBack);
+    next();frame();assert(!input.attack && input.held && !input.dodge && !padBack);
+    hud.dashLeft=3;frame();assert(next()==1 && movement.visible);frame();
+    assert(next()==1 && movement.touch.delta.y<0);
+    combat.frame(nullptr,nullptr,clockMs);
+    shown=desktop_pad::Field;next();next();
+    assert(!padBack && !autoRunRequested && requests.size()==fired+1);
+    pad={};next();next();
+    pad.wButtons=XINPUT_GAMEPAD_X;next();assert(autoRunRequested);autoRunRequested=false;
     pad={};connected=false;next();next();
     padLink={};padLink.resolved=true;
     connected=true;pad={};pad.wButtons=XINPUT_GAMEPAD_DPAD_RIGHT;clockMs+=1100;

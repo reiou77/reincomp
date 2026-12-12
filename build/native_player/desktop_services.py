@@ -104,6 +104,7 @@ def main():
         app.state.desktop_controller = 'windows'
         # This player flies the camera (Bunker's free_cam.c, desktop-input.h): Pod Programs > Mods offers the switch.
         app.state.free_camera = True
+        app.state.real_time_battles = "desktop"
         @app.get('/bunker/archive')
         @app.get('/bunker/archive/{path:path}')
         async def open_archive(request: Request, path: str = ''):
