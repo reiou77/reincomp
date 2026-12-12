@@ -161,6 +161,11 @@ static void showBunkerFromHeader(){
 // (desktop-input.h) and the camera is placed after each CinemachineBrain.LateUpdate.
 static std::atomic<P> brainLateUpdate{};
 extern "C" __declspec(dllexport) void DesktopFreeCamToggle(){free_cam_toggle();}
+#ifdef FREE_CAM_HAS_FOLLOW
+extern "C" __declspec(dllexport) void DesktopFreeCamFollow(int fixed){
+    free_cam_request_follow(fixed ? FREE_CAM_FIXED : FREE_CAM_RELATIVE);
+}
+#endif
 extern "C" __declspec(dllexport) int DesktopFreeCamActive(){return free_cam_active();}
 // right, up, forward, look right, look down (degrees), speed steps, zoom (degrees), fast.
 extern "C" __declspec(dllexport) void DesktopFreeCamInput(const float *values){
@@ -390,6 +395,9 @@ static void applyFieldAffinity(unsigned state,FILE *log){
     }
 }
 static void observePlayerFrame(){
+#ifdef FREE_CAM_HAS_FOLLOW
+    free_cam_begin_frame();
+#endif
     using Clock=std::chrono::steady_clock;
     static const auto frame=reinterpret_cast<int(*)()>(registry.at("UnityEngine.Time::get_frameCount"));
     static const auto width=reinterpret_cast<int(*)()>(registry.at("UnityEngine.Screen::get_width"));

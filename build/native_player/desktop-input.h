@@ -161,6 +161,7 @@ struct Shortcut {
 // (free-cam-controls.h says which). The left mouse button still presses the game's buttons.
 struct FreeCam {
     void (*toggle)()=nullptr;
+    void (*follow)(int)=nullptr;
     int (*active)()=nullptr;
     void (*input)(const float *)=nullptr;
     bool resolved=false;
@@ -170,6 +171,7 @@ struct FreeCam {
         resolved=true;
         const auto dll=GetModuleHandleW(L"GameAssembly.dll");
         toggle=reinterpret_cast<void(*)()>(GetProcAddress(dll,"DesktopFreeCamToggle"));
+        follow=reinterpret_cast<void(*)(int)>(GetProcAddress(dll,"DesktopFreeCamFollow"));
         active=reinterpret_cast<int(*)()>(GetProcAddress(dll,"DesktopFreeCamActive"));
         input=reinterpret_cast<void(*)(const float *)>(GetProcAddress(dll,"DesktopFreeCamInput"));
     }
@@ -180,6 +182,7 @@ struct FreeCam {
         const auto held=[&](int vk){return game && GetAsyncKeyState(vk)<0;};
         free_cam_controls::Keys keys;
         keys.toggle=held(VK_F6);
+        keys.relative=held(VK_F7); keys.fixed=held(VK_F8);
         keys.left=held('A'); keys.right=held('D'); keys.forward=held('W'); keys.back=held('S');
         keys.up=held('E') || held(VK_SPACE); keys.down=held('Q') || held(VK_CONTROL);
         keys.fast=held(VK_SHIFT); keys.zoom=held(VK_MENU);
@@ -191,11 +194,18 @@ struct FreeCam {
             stick.connected=true;
             stick.sticks=(pad.wButtons&sticks)==sticks;
             stick.fast=(pad.wButtons&XINPUT_GAMEPAD_A)!=0;
+            stick.x=(pad.wButtons&XINPUT_GAMEPAD_X)!=0; stick.y=(pad.wButtons&XINPUT_GAMEPAD_Y)!=0;
             stick.lx=move.x; stick.ly=move.y; stick.rx=aim.x; stick.ry=aim.y;
             stick.lt=pad.bLeftTrigger/255.f; stick.rt=pad.bRightTrigger/255.f;
         }
-        if(controls.toggled(game,keys,stick))toggle();
-        if(!active()){controls.rest();return false;}
+        const bool switched=controls.toggled(game,keys,stick);
+        if(switched)toggle();
+        const bool flying=active()!=0;
+        const auto choice=controls.follow(game,flying,keys,stick);
+        if(!switched && follow && choice!=free_cam_controls::Follow::None)follow(choice==free_cam_controls::Follow::Fixed);
+        if(controls.consumeX())pad.wButtons&=~XINPUT_GAMEPAD_X;
+        if(controls.consumeY())pad.wButtons&=~XINPUT_GAMEPAD_Y;
+        if(!flying){controls.rest();return false;}
         float values[free_cam_controls::Values];
         controls.read(game,keys,stick,{mouse.x,mouse.y,look,wheel[1]},dt,values);
         if(connected){

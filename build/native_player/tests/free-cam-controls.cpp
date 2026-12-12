@@ -26,6 +26,22 @@ int main() {
     Pad one=pad; one.sticks=false;
     expect(!c.toggled(true,none,one),"one stick does not switch");
 
+    Keys f7,f8; f7.relative=true; f8.fixed=true;
+    Pad x=pad,y=pad; x.x=true; y.y=true;
+    expect(c.follow(true,true,f7,x)==Follow::None,"a button held on connect cannot attach");
+    c.follow(true,true,none,pad);
+    expect(c.follow(true,true,f7,pad)==Follow::Relative && c.follow(true,false,f7,pad)==Follow::None,
+           "F7 attaches once");
+    expect(c.follow(true,false,f8,pad)==Follow::Fixed,"F8 can switch a running shot to fixed");
+    c.follow(false,true,none,pad);
+    expect(c.follow(true,true,f7,pad)==Follow::None,"a key held across focus changes does not attach");
+    expect(c.follow(true,true,none,x)==Follow::Relative && c.consumeX() && !c.consumeY(),"X while flying");
+    expect(c.follow(true,false,none,x)==Follow::None && c.consumeX(),"the attach press cannot also trigger gameplay");
+    c.follow(true,false,none,pad);
+    expect(c.follow(true,false,none,x)==Follow::None && !c.consumeX(),"X belongs to the character again after release");
+    expect(c.follow(true,true,none,y)==Follow::Fixed && c.consumeY(),"Y while flying");
+    expect(c.follow(true,false,none,off)==Follow::None && !c.consumeY(),"disconnect clears a consumed button");
+
     float v[Values];
     Keys keys; keys.right=keys.up=keys.forward=keys.fast=true;
     c.read(true,keys,off,{100,100,false,1},.016f,v);

@@ -118,6 +118,7 @@ class LinuxDesktopInput {
         const auto pressed=[&](int code){ return game && key(code); };  // Unity's KeyCode
         free_cam_controls::Keys keys;
         keys.toggle=pressed(287);  // F6
+        keys.relative=pressed(288); keys.fixed=pressed(289);  // F7, F8
         keys.left=pressed('a'); keys.right=pressed('d'); keys.forward=pressed('w'); keys.back=pressed('s');
         keys.up=pressed('e') || pressed(' '); keys.down=pressed('q') || pressed(306) || pressed(305);
         keys.fast=pressed(304) || pressed(303); keys.zoom=pressed(308) || pressed(307);
@@ -130,11 +131,19 @@ class LinuxDesktopInput {
             stick.connected=true;
             stick.sticks=pad.held[linux_pad::L3] && pad.held[linux_pad::R3];
             stick.fast=pad.held[linux_pad::A];
+            stick.x=pad.held[linux_pad::X]; stick.y=pad.held[linux_pad::Y];
             stick.lx=move.x; stick.ly=move.y; stick.rx=aim.x; stick.ry=aim.y;
             stick.lt=pad.lt; stick.rt=pad.rt;
         }
-        if (camera.toggled(game,keys,stick)) freeCam.toggle();
-        if (!freeCam.active()) { camera.rest(); return false; }
+        const bool switched=camera.toggled(game,keys,stick);
+        if (switched) freeCam.toggle();
+        const bool flying=freeCam.active()!=0;
+        const auto choice=camera.follow(game,flying,keys,stick);
+        if (!switched && freeCam.follow && choice!=free_cam_controls::Follow::None)
+            freeCam.follow(choice==free_cam_controls::Follow::Fixed);
+        if (camera.consumeX()) pad.held[linux_pad::X]=false;
+        if (camera.consumeY()) pad.held[linux_pad::Y]=false;
+        if (!flying) { camera.rest(); return false; }
         float values[free_cam_controls::Values];
         camera.read(game,keys,stick,{mouse.x,mouse.y,look,wheel[1]},dt,values);
         // The Bunker's button was read before this.
@@ -248,7 +257,12 @@ public:
     // Once a frame after the input: the core's frame (controller_actions.c), told whether play is covered.
     std::function<void(bool)> onPadFrame;
     // The free camera's switch, whether it is flown, and this frame's input for it (play_core.cpp).
-    struct FreeCam { void (*toggle)()=nullptr; int (*active)()=nullptr; void (*input)(const float *)=nullptr; } freeCam;
+    struct FreeCam {
+        void (*toggle)()=nullptr;
+        int (*active)()=nullptr;
+        void (*input)(const float *)=nullptr;
+        void (*follow)(int)=nullptr;
+    } freeCam;
     // Whether one of the game's own pages lies over the middle of a W x H screen.
     std::function<bool(int,int)> pageCovers;
     linux_pad::Joystick joystick;

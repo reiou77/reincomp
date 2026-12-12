@@ -67,6 +67,7 @@ void linuxPadFrame(bool covered);
 void *linuxFreeCamLateUpdate();
 void linuxFreeCamLate(void *brain);
 void linuxFreeCamToggle();
+void linuxFreeCamFollow(int fixed);
 int linuxFreeCamActive();
 void linuxFreeCamInput(const float *values);
 void applyLinuxDisplay();
@@ -326,7 +327,7 @@ public:
         // The controller's buttons and keys on battles, menus and dialogs: Bunker's controller code (play_core.cpp).
         input.play.core=linuxPadCore();
         input.onPadFrame=linuxPadFrame;
-        input.freeCam={linuxFreeCamToggle,linuxFreeCamActive,linuxFreeCamInput};
+        input.freeCam={linuxFreeCamToggle,linuxFreeCamActive,linuxFreeCamInput,linuxFreeCamFollow};
         input.pageCovers=linuxGamePageCovers;
         liveness.install([this](Callback callback){ return bind(std::move(callback)); });
         static const char *const names[] = {

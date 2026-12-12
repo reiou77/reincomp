@@ -5,7 +5,8 @@
 // F6, or both sticks pressed together, switches the camera. While it is on: W A S D move, E or Space rise,
 // Q or Ctrl sink, Shift is fast, the mouse looks while its right button is held, the wheel changes the speed
 // and Alt with the wheel the field of view. On a controller the left stick moves, the right stick looks, the
-// triggers sink and rise and A is fast.
+// triggers sink and rise and A is fast. F7 follows the character's turns and F8 follows at a fixed world angle.
+// X and Y do the same while flying. Both sticks detach to fly again.
 #pragma once
 #include <algorithm>
 
@@ -15,6 +16,7 @@ struct Keys {
     bool left=false,right=false,up=false,down=false,forward=false,back=false;
     bool fast=false;                                     // Shift
     bool zoom=false;                                     // Alt: the wheel changes the field of view
+    bool relative=false,fixed=false;                     // F7, F8
 };
 // Sticks from -1 to 1 past their dead zone, up and right positive; triggers 0 to 1.
 struct Pad {
@@ -22,15 +24,19 @@ struct Pad {
     bool sticks=false;                                   // both sticks pressed
     bool fast=false;                                     // A
     float lx=0,ly=0,rx=0,ry=0,lt=0,rt=0;
+    bool x=false,y=false;
 };
 // Unity's mouse position (counts upward), its right button and the wheel's steps this frame.
 struct Mouse { float x=0,y=0; bool look=false; float wheel=0; };
 
 // free_cam.h's FreeCamInput in order: move x y z, look yaw pitch, speed steps, zoom, fast.
 enum { MoveX, MoveY, MoveZ, Yaw, Pitch, Speed, Zoom, Fast, Values };
+enum class Follow { None, Relative, Fixed };
 
 class Controls {
     bool keyReady=false,padReady=false,looking=false;
+    bool turnReady=false,fixedReady=false,xReady=false,yReady=false;
+    bool usedX=false,usedY=false;
     float lastX=0,lastY=0;
 public:
     // True on the frame the switch is pressed: each press counts once, and one held while the game gets the
@@ -41,6 +47,21 @@ public:
         padReady=game && pad.connected && !pad.sticks;
         return pressed;
     }
+    // Keyboard shortcuts can also switch modes or detach. The face buttons
+    // belong to the game again after attachment, once physically released.
+    Follow follow(bool game,bool flying,const Keys &keys,const Pad &pad) {
+        const bool turn=game && ((keys.relative && turnReady) || (flying && pad.connected && pad.x && xReady));
+        const bool fixed=game && ((keys.fixed && fixedReady) || (flying && pad.connected && pad.y && yReady));
+        turnReady=game && !keys.relative;
+        fixedReady=game && !keys.fixed;
+        xReady=game && pad.connected && !pad.x;
+        yReady=game && pad.connected && !pad.y;
+        usedX=pad.connected && pad.x && (flying || usedX);
+        usedY=pad.connected && pad.y && (flying || usedY);
+        return turn ? Follow::Relative : fixed ? Follow::Fixed : Follow::None;
+    }
+    bool consumeX() const { return usedX; }
+    bool consumeY() const { return usedY; }
     // The camera is not flown: the next look starts from where the mouse is then.
     void rest() { looking=false; }
     // This frame's input for free_cam_input, while the camera is flown.

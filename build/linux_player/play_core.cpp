@@ -20,7 +20,7 @@ extern "C" {
 #define IL2CPP_NAMES(X) X(domain_get) X(domain_get_assemblies) X(assembly_get_image) X(class_from_name) \
     X(class_get_method_from_name) X(class_get_field_from_name) X(field_get_value) X(class_get_type) X(type_get_object) \
     X(object_get_class) X(object_new) X(object_unbox) X(runtime_invoke) X(array_length) X(array_object_header_size) \
-    X(runtime_class_init) X(field_static_get_value) X(field_static_set_value) X(gchandle_new_weakref) \
+    X(runtime_class_init) X(field_static_get_value) X(field_static_set_value) X(gchandle_new) X(gchandle_new_weakref) \
     X(gchandle_get_target) X(gchandle_free) X(class_get_parent) X(class_get_methods) X(method_get_name) \
     X(method_get_param_count) X(field_get_offset) X(array_new) X(method_get_object) X(method_get_from_reflection) \
     X(string_chars) X(string_length) X(thread_attach) X(get_corlib) X(string_new) X(method_get_param) \
@@ -118,6 +118,13 @@ void freeCamFrame() {
 void *linuxFreeCamLateUpdate() { return freeCamLateUpdate.load(std::memory_order_acquire); }
 void linuxFreeCamLate(void *brain) { free_cam_late(brain); }
 void linuxFreeCamToggle() { free_cam_toggle(); }
+void linuxFreeCamFollow(int fixed) {
+#ifdef FREE_CAM_HAS_FOLLOW
+    free_cam_request_follow(fixed ? FREE_CAM_FIXED : FREE_CAM_RELATIVE);
+#else
+    (void)fixed;  // Bunker 1.17.3 and earlier
+#endif
+}
 int linuxFreeCamActive() { return free_cam_active(); }
 // free-cam-controls.h's values, in FreeCamInput's order.
 void linuxFreeCamInput(const float *values) {
@@ -127,6 +134,9 @@ void linuxFreeCamInput(const float *values) {
 
 // Unity's main thread, once a frame after the input was read.
 void linuxPadFrame(bool covered) {
+#ifdef FREE_CAM_HAS_FOLLOW
+    free_cam_begin_frame();
+#endif
     static const bool prepared=(bunker_pad_prepare(resolve),true);
     (void)prepared;
     bunker_pad_frame(nullptr,covered);

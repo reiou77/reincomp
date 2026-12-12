@@ -5,6 +5,7 @@ above the dated sections it holds.
 
 ## Unreleased
 
+- **Free camera.** After framing a shot, choose **TURN** (F7 or X) to turn with the character or **FIXED** (F8 or Y) to follow at a fixed angle. Press F6 or both sticks to detach in place. Camera buttons hide after three seconds and reappear on a click.
 - **Startup.** On Windows and Linux, enable **Skip splash screens and startup videos** in **Pod Programs → Mods → Startup** to skip the opening screens and automatic login movies. The change takes effect on the next launch.
 - **Mods.** Skip Mama’s daily news under **Startup**. Under **Interface**, hide the mission and gift counts or Mama’s roulette button. Rewards remain available to claim manually.
 
