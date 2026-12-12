@@ -11,8 +11,11 @@ func openDesktopAssetFile(name string) (*os.File, error) {
 	// Windows can open a file in an installed revision even when enumerating
 	// an ancestor to normalize its name fails.
 	f, err := os.OpenInRoot(filepath.Dir(name), filepath.Base(name))
-	if err == nil {
-		return f, nil
+	// Shared asset dumps have no platform catalog. A missing path cannot
+	// benefit from walking every ancestor again, especially under Proton.
+	// Don't cache the miss: an import can supply it on the next request.
+	if err == nil || os.IsNotExist(err) {
+		return f, err
 	}
 	// A catalog or notice archive may itself link outside its parent.
 	resolved, resolveErr := filepath.EvalSymlinks(name)

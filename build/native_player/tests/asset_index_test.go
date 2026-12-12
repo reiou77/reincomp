@@ -10,6 +10,53 @@ import (
 	"testing"
 )
 
+func TestDesktopOptionalCatalogAppears(t *testing.T) {
+	ResetOctoCaches()
+	t.Cleanup(ResetOctoCaches)
+	root := t.TempDir()
+	dir := filepath.Join(root, "assets", "revisions", "0", "android")
+	path := filepath.Join(dir, "list.bin")
+	for _, stage := range []string{"missing directory", "missing file"} {
+		if f, err := openDesktopAssetFile(path); !os.IsNotExist(err) || f != nil {
+			t.Fatalf("%s: file %v, error %v", stage, f, err)
+		}
+		if _, ok := loadListBinIndex(root, "0", "android"); ok {
+			t.Fatalf("loaded an absent catalog with %s", stage)
+		}
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(path, listBinItem("asset1", "ui)added", 1024, "a"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	idx, ok := loadListBinIndex(root, "0", "android")
+	if !ok {
+		t.Fatal("an earlier miss hid the newly imported catalog")
+	}
+	checkIndex(t, idx, map[string]listBinEntry{"asset1": {Path: "ui)added", Size: 1024, MD5: "a"}})
+}
+
+func TestDesktopAssetFileOutsideLink(t *testing.T) {
+	root := t.TempDir()
+	name := filepath.Join(root, "list.bin")
+	target := filepath.Join(t.TempDir(), "imported.bin")
+	if err := os.WriteFile(target, []byte("asset"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, name); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	f, err := openDesktopAssetFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil || info.Size() != 5 {
+		t.Fatalf("linked asset: %v, %v", info, err)
+	}
+}
+
 func TestDesktopResourceIndexReplacement(t *testing.T) {
 	const id = "asset1"
 	root := writeListBin(t, listBinItem(id, "ui)original", 1024, "a"))
