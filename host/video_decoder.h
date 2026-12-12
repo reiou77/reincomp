@@ -9,6 +9,7 @@
 // no-decoder behaviour (the movie reports its duration and finishes at once).
 #include <atomic>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <deque>
@@ -16,7 +17,11 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <vector>
+#ifdef __SSE2__
+#include <emmintrin.h>
+#endif
 
 #ifdef _WIN32
 #include <windows.h>
@@ -27,6 +32,30 @@
 #endif
 
 namespace bunker::windows::video {
+
+// Media Foundation's RGB32 is B,G,R,X. Keep the visible crop, ignore row
+// padding and force opaque alpha. Lock2D can return a negative row pitch.
+inline void CopyRgb32(const uint8_t *top, ptrdiff_t pitch, uint8_t *out, int width, int height) {
+  for (int y = 0; y < height; ++y) {
+    const auto *src = top + ptrdiff_t(y) * pitch;
+    auto *dst = out + size_t(height - 1 - y) * width * 4;
+    int remaining = width;
+#ifdef __SSE2__
+    for (; remaining >= 4; remaining -= 4, src += 16, dst += 16) {
+      const auto bgrx = _mm_loadu_si128(reinterpret_cast<const __m128i *>(src));
+      const auto red = _mm_srli_epi32(_mm_and_si128(bgrx, _mm_set1_epi32(0xff0000)), 16);
+      const auto green = _mm_and_si128(bgrx, _mm_set1_epi32(0xff00));
+      const auto blue = _mm_slli_epi32(bgrx, 16);
+      const auto alpha = _mm_set1_epi32(static_cast<int>(0xff000000u));
+      const auto rgba = _mm_or_si128(_mm_or_si128(red, green), _mm_or_si128(blue, alpha));
+      _mm_storeu_si128(reinterpret_cast<__m128i *>(dst), rgba);
+    }
+#endif
+    for (; remaining > 0; --remaining, src += 4, dst += 4) {
+      dst[0] = src[2]; dst[1] = src[1]; dst[2] = src[0]; dst[3] = 255;
+    }
+  }
+}
 
 struct Frame {
   int64_t pts_ms = 0;
@@ -49,8 +78,14 @@ class Decoder {
       queue_.pop_front();
       got = true;
     }
-    if (got) space_.notify_all();
+    if (got) space_.notify_one();
     return got;
+  }
+  // Only after GL has consumed the pixels. Keep at most one spare, which the
+  // single decoder thread picks up when it has room to produce another frame.
+  void Recycle(Frame &frame) {
+    std::lock_guard lock(mutex_);
+    if (spare_.empty()) spare_.swap(frame.rgba);
   }
   bool Ended() {
     std::lock_guard lock(mutex_);
@@ -70,15 +105,22 @@ class Decoder {
   std::mutex mutex_;
   std::condition_variable space_;
   std::deque<Frame> queue_;
+  std::vector<uint8_t> spare_;
   bool ended_ = false, stop_ = false;
   int64_t seek_ms_ = -1;
-  // Producer side: blocks while the queue is full; false when stopping or a seek is pending.
-  bool Push(Frame frame) {
+  // Wait before allocating a frame or asking the codec for another sample.
+  bool Begin(Frame &frame, int64_t &seek) {
     std::unique_lock lock(mutex_);
     space_.wait(lock, [&] { return stop_ || seek_ms_ >= 0 || queue_.size() < kQueue; });
-    if (stop_ || seek_ms_ >= 0) return false;
-    queue_.push_back(std::move(frame));
+    if (stop_) return false;
+    seek = std::exchange(seek_ms_, -1);
+    if (seek >= 0) ended_ = false;
+    frame.rgba.swap(spare_);
     return true;
+  }
+  void Push(Frame frame) {
+    std::lock_guard lock(mutex_);
+    if (!stop_ && seek_ms_ < 0) queue_.push_back(std::move(frame));
   }
 };
 
@@ -156,17 +198,15 @@ class MediaFoundationDecoder final : public Decoder {
   void Run() {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     for (;;) {
-      {
-        std::lock_guard lock(mutex_);
-        if (stop_) break;
-        if (seek_ms_ >= 0) {
-          PROPVARIANT var;
-          PropVariantInit(&var);
-          var.vt = VT_I8;
-          var.hVal.QuadPart = seek_ms_ * 10000;
-          reader_->SetCurrentPosition(GUID_NULL, var);
-          seek_ms_ = -1;
-        }
+      Frame frame;
+      int64_t seek;
+      if (!Begin(frame, seek)) break;
+      if (seek >= 0) {
+        PROPVARIANT var;
+        PropVariantInit(&var);
+        var.vt = VT_I8;
+        var.hVal.QuadPart = seek * 10000;
+        reader_->SetCurrentPosition(GUID_NULL, var);
       }
       DWORD flags = 0;
       LONGLONG ts = 0;
@@ -180,7 +220,6 @@ class MediaFoundationDecoder final : public Decoder {
         continue;
       }
       if (!sample) continue;
-      Frame frame;
       frame.pts_ms = int64_t(ts / 10000);
       if (Convert(sample, frame.rgba)) Push(std::move(frame));
       sample->Release();
@@ -203,14 +242,7 @@ class MediaFoundationDecoder final : public Decoder {
       if (pitch < 0) data += size_t(-pitch) * (frame_h_ - 1);  // bottom-up: Lock returns the last row first in memory
     }
     out.resize(size_t(width) * height * 4);
-    for (int y = 0; y < height; ++y) {
-      const BYTE *src = data + ptrdiff_t(y) * pitch;
-      uint8_t *dst = out.data() + size_t(height - 1 - y) * width * 4;  // bottom row first
-      for (int x = 0; x < width; ++x) {
-        dst[0] = src[2]; dst[1] = src[1]; dst[2] = src[0]; dst[3] = 255;
-        src += 4; dst += 4;
-      }
-    }
+    CopyRgb32(data, pitch, out.data(), width, height);
     if (locked2d) { two_d->Unlock2D(); } else buffer->Unlock();
     if (two_d) two_d->Release();
     buffer->Release();

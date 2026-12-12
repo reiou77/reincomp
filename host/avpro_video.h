@@ -33,11 +33,14 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 #include "../runtime/runtime.h"
@@ -110,6 +113,108 @@ inline std::optional<int64_t> Mp4DurationMs(const std::filesystem::path &path) {
   return std::nullopt;
 }
 
+struct Movie {
+  std::optional<int64_t> duration;
+  std::shared_ptr<video::Decoder> decoder;
+  std::unique_ptr<video::MovieAudio> audio;
+};
+
+inline Movie OpenMovie(const std::filesystem::path &file, bool sound) {
+  Movie movie;
+  movie.decoder = video::Open(file);
+  if (movie.decoder && movie.decoder->duration_ms > 0) movie.duration = movie.decoder->duration_ms;
+  else movie.duration = Mp4DurationMs(file);
+  if (sound) movie.audio = video::MovieAudio::Open(file);
+  return movie;
+}
+
+// The first Media Foundation format negotiation can take several frames.
+// Only the resolved host path goes to the worker. Unity keeps polling
+// CanPlay and Update, and the playback clock starts once the movie is ready.
+struct Playback {
+  using Clock = std::chrono::steady_clock;
+  bool opened = false, playing = false, paused = false, finished = false, timed = false;
+  int updates_playing = 0;
+  int64_t duration_ms = 0, position_ms = 0;
+  std::shared_ptr<video::Decoder> decoder;
+  std::unique_ptr<video::MovieAudio> audio;
+  Clock::time_point started{};
+  std::future<Movie> opening;
+  bool play_when_ready = false;
+
+  int64_t Now() const {
+    if (!playing) return position_ms;
+    return position_ms + std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count();
+  }
+  void Seek(int64_t ms) {
+    position_ms = (std::max)(int64_t{0}, ms);
+    if (!opened) return;
+    position_ms = (std::min)(position_ms, duration_ms);
+    started = Clock::now();
+    if (decoder) decoder->Seek(position_ms);
+    if (audio) { audio->Seek(position_ms); audio->Play(playing); }
+    if (position_ms < duration_ms) finished = false;
+  }
+  bool Play() {
+    if (!opened) {
+      play_when_ready = opening.valid();
+      return false;
+    }
+    if (playing) return false;
+    if (finished) Seek(0);
+    playing = true;
+    started = Clock::now();
+    play_when_ready = paused = finished = false;
+    updates_playing = 0;
+    if (audio) audio->Play(true);
+    return true;
+  }
+  void Halt(bool pause) {
+    if (pause && !playing && !play_when_ready) return;
+    position_ms = Now();
+    playing = play_when_ready = false;
+    paused = pause;
+    if (audio) audio->Play(false);
+  }
+  void Ready(Movie movie) {
+    decoder = std::move(movie.decoder);
+    audio = std::move(movie.audio);
+    timed = movie.duration && *movie.duration > 0;
+    duration_ms = timed ? *movie.duration : 1000;
+    opened = true;
+    if (position_ms) Seek(position_ms);
+    if (play_when_ready) Play();
+  }
+  void Open(const std::filesystem::path &file, bool sound) {
+#ifdef _WIN32
+    try {
+      opening = std::async(std::launch::async, [file, sound] {
+        struct ComScope {
+          HRESULT result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+          ~ComScope() { if (SUCCEEDED(result)) CoUninitialize(); }
+        } com;
+        return OpenMovie(file, sound);
+      });
+      return;
+    } catch (const std::system_error &) {
+      // No worker available. Preserve the synchronous path.
+    }
+#endif
+    Ready(OpenMovie(file, sound));
+  }
+  bool Poll() {
+    if (!opening.valid() || opening.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+    Movie movie;
+    try {
+      movie = opening.get();
+    } catch (const std::exception &error) {
+      std::fprintf(stderr, "AVPro host: movie preparation failed: %s\n", error.what());
+    }
+    Ready(std::move(movie));
+    return true;
+  }
+};
+
 class Service {
  public:
   using PathResolver = std::function<std::optional<std::filesystem::path>(const std::string &)>;
@@ -158,24 +263,14 @@ class Service {
   static constexpr size_t kRenderEvent = 10;  // UnityRenderEvent: the GetRenderEventFunc target
 
   using Clock = std::chrono::steady_clock;
-  struct Player {
+  struct Player : Playback {
+    explicit Player(int id = 0) : index(id) {}
     int index = 0;
-    bool opened = false, playing = false, paused = false, finished = false, looping = false, muted = false;
-    int updates_playing = 0;
-    bool timed = false;
-    int64_t duration_ms = 0, position_ms = 0;
+    bool looping = false, muted = false;
     uint32_t volume = 0x3f800000, pan = 0, rate = 0x3f800000;  // binary32 bits
     std::string path;
-    // Decoded video (null: no video track).
-    std::shared_ptr<video::Decoder> decoder;
-    std::unique_ptr<video::MovieAudio> audio;
-    Clock::time_point started{};  // wall time matching position_ms while playing
     uint32_t texture = 0;         // GL name, created on the render thread
     int32_t frames = 0;           // uploaded frames
-    int64_t Now() const {
-      if (!playing) return position_ms;
-      return position_ms + std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count();
-    }
   };
   struct Mobile {};
 
@@ -193,6 +288,13 @@ class Service {
   void Log(const Player &p, const char *what) {
     const auto n = logs_++;
     if (n < 64) std::fprintf(stderr, "AVPro host: player %d %s path=%s duration_ms=%lld\n", p.index, what, p.path.c_str(), (long long)p.duration_ms);
+  }
+  void LogOpen(const Player &p) {
+    Log(p, p.decoder ? "opened (decoding video)" : p.timed ? "opened (mvhd duration, no decoder)" : "opened (file not in app storage; 1 s)");
+    if (p.playing) Log(p, "play");
+  }
+  void Poll(Player &p) {
+    if (p.Poll()) LogOpen(p);
   }
 
   void Define() {
@@ -278,27 +380,15 @@ class Service {
       auto p = Get(self);
       auto path = java_.StringValue(a[0]);
       if (!p || !path) return false;
-      const auto guest = Ascii(*path);
-      std::optional<int64_t> duration;
-      std::shared_ptr<video::Decoder> decoder;
-      std::unique_ptr<video::MovieAudio> audio;
-      if (auto host = resolve_(guest)) {
-        decoder = video::Open(*host);
-        if (decoder && decoder->duration_ms > 0) duration = decoder->duration_ms;
-        else duration = Mp4DurationMs(*host);
-        if (audio_enabled_) audio = video::MovieAudio::Open(*host);
-      }
+      Player next;
+      next.path = Ascii(*path);
+      if (auto host = resolve_(next.path)) next.Open(*host, audio_enabled_);
+      else next.Ready({});
       std::lock_guard lock(mutex_);
-      const uint32_t texture = p->texture;  // the GL name stays with the player
-      *p = Player{p->index};
-      p->texture = texture;
-      p->path = guest;
-      p->opened = true;
-      p->decoder = std::move(decoder);
-      p->audio = std::move(audio);
-      p->timed = duration && *duration > 0;
-      p->duration_ms = p->timed ? *duration : 1000;
-      Log(*p, p->decoder ? "opened (decoding video)" : duration ? "opened (mvhd duration, no decoder)" : "opened (file not in app storage; 1 s)");
+      next.index = p->index;
+      next.texture = p->texture;  // the GL name stays with the player
+      *p = std::move(next);
+      if (p->opened) LogOpen(*p);
       return true;
     });
     mutate("CloseVideo", "()V", [this](Player &p, const Args &) {
@@ -308,41 +398,15 @@ class Service {
       p.texture = texture;
     });
     mutate("Play", "()V", [this](Player &p, const Args &) {
-      if (!p.opened || p.playing) return;
-      if (p.finished) {
-        p.position_ms = 0;
-        if (p.decoder) p.decoder->Seek(0);
-        if (p.audio) p.audio->Seek(0);
-      }
-      p.playing = true;
-      p.started = Clock::now();
-      p.paused = p.finished = false;
-      p.updates_playing = 0;
-      if (p.audio) p.audio->Play(true);
-      Log(p, "play");
+      if (p.Play()) Log(p, "play");
     });
-    mutate("Pause", "()V", [](Player &p, const Args &) {
-      if (!p.playing) return;
-      p.position_ms = p.Now();
-      p.playing = false;
-      p.paused = true;
-      if (p.audio) p.audio->Play(false);
-    });
-    mutate("Stop", "()V", [](Player &p, const Args &) {
-      p.position_ms = p.Now();
-      p.playing = p.paused = false;
-      if (p.audio) p.audio->Play(false);
-    });
-    auto seek = [](Player &p, const Args &a) {
-      p.position_ms = std::clamp<int64_t>(int32_t(a[0]), 0, p.duration_ms);
-      p.started = Clock::now();
-      if (p.decoder) p.decoder->Seek(p.position_ms);
-      if (p.audio) { p.audio->Seek(p.position_ms); p.audio->Play(p.playing); }
-      if (p.position_ms < p.duration_ms) p.finished = false;
-    };
+    mutate("Pause", "()V", [](Player &p, const Args &) { p.Halt(true); });
+    mutate("Stop", "()V", [](Player &p, const Args &) { p.Halt(false); });
+    auto seek = [](Player &p, const Args &a) { p.Seek(int32_t(a[0])); };
     mutate("Seek", "(I)V", seek);
     mutate("SeekFast", "(I)V", seek);
     mutate("Update", "()V", [this](Player &p, const Args &) {
+      Poll(p);
       if (p.audio && p.playing) {
         float volume, pan;
         std::memcpy(&volume, &p.volume, sizeof volume);
@@ -390,7 +454,7 @@ class Service {
     java_.DefineObjectMethod(kPlayer, "GetTextureTransform", "()[F", [this](addr_t, const Args &) {
       return java_.NewFloatArray({1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f});
     });
-    boolean("CanPlay", [](Player &p) { return p.opened; });
+    boolean("CanPlay", [this](Player &p) { Poll(p); return p.opened; });
     boolean("IsPlaying", [](Player &p) { return p.playing; });
     boolean("IsPaused", [](Player &p) { return p.paused; });
     boolean("IsFinished", [](Player &p) { return p.finished; });
@@ -398,7 +462,8 @@ class Service {
     boolean("IsMuted", [](Player &p) { return p.muted; });
     boolean("HasVideo", [](Player &p) { return bool(p.decoder); });
     boolean("HasAudio", [](Player &p) { return bool(p.audio); });
-    for (const char *name : {"IsSeeking", "IsBuffering", "HasSubtitles", "HasTimedText",
+    boolean("IsBuffering", [](Player &p) { return p.opening.valid(); });
+    for (const char *name : {"IsSeeking", "HasSubtitles", "HasTimedText",
                              "GetDeinitialised", "Render", "StartExtractFrame"})
       boolean(name, [](Player &) { return false; });
     integer("GetPlayerIndex", [](Player &p) { return p.index; });
@@ -448,7 +513,10 @@ class Service {
         std::memcpy(&s.simd.v[0], &bits, sizeof bits);
         break;
       }
-      case 7: s.gpr.x0.qword = p && p->opened ? 1 : 0; break;
+      case 7:  // CanPlay is also polled directly from the native plugin.
+        if (p) Poll(*p);
+        s.gpr.x0.qword = p && p->opened ? 1 : 0;
+        break;
       case 8:
 #ifdef REINCOMP_EMBEDDED_PLAYER
         s.gpr.x0.qword = reinterpret_cast<addr_t>(&NativeRenderEvent);
@@ -551,12 +619,16 @@ class Service {
       texture_sizes_[texture] = size;
     }
     gl.sub(kTexture2D, 0, 0, 0, decoder->width, decoder->height, kRgba, kUnsignedByte, frame.rgba.data());
+    decoder->Recycle(frame);
     gl.bind(kTexture2D, uint32_t(bound));
     gl.store(kUnpackAlignment, alignment); gl.store(kUnpackRowLength, row_length);
     gl.store(kUnpackSkipRows, skip_rows); gl.store(kUnpackSkipPixels, skip_pixels);
     if (unpack) gl.buffer(kPixelUnpackBuffer, uint32_t(unpack));
     std::lock_guard lock(mutex_);
     p->texture = texture;
+    // A close or replacement during the upload must not publish the previous
+    // movie's pixels as the first frame of the new one.
+    if (p->decoder != decoder) return;
     const int32_t n = ++p->frames;
     if (n == 1 || n % 600 == 0)
       std::fprintf(stderr, "AVPro host: player %d frame %d pts=%lld clock=%lld texture=%u %dx%d\n", p->index, n,
