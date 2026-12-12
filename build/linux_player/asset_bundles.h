@@ -4,17 +4,18 @@
 #include <functional>
 #include <mutex>
 #include <string>
-#include <vector>
 #include <sys/types.h>
+
+struct DesktopBundle;
 
 class LinuxAssetBundles {
     std::mutex mutex;
     std::filesystem::path script;
     int channel = -1;
     pid_t child = -1;
-    void start();
+    void start(const std::filesystem::path &cache);
     void disconnect();
-    std::string convert(const std::vector<char> &bytes, uint32_t crc);
+    std::string convert(DesktopBundle bytes, uint32_t crc);
 public:
     ~LinuxAssetBundles();
     void setWorker(std::filesystem::path path) { script = std::move(path); }

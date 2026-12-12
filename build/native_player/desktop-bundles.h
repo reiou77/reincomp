@@ -3,14 +3,6 @@ template<class T> static T bundleApi(const char *name){
 }
 static std::filesystem::path storagePath(const std::wstring &name);
 static constexpr char desktopBundleDirectory[] = "desktop-bundles-v2";
-static std::string convertedBundleKey(const std::string &key){
-    // Match converted_cache_key in desktop_bundles.py for existing save caches.
-    constexpr char moonClue[]="385ce9591e9b8414b86679689bd05c2474a532964f1a373486067fa5dcb953b1-";
-    constexpr char guardianSoldier[]="3f6acbdb0d2932cee23909f78d5f123526963323fcd7af9f1f78ee601bf760b9-";
-    if(key.compare(0,sizeof(moonClue)-1,moonClue)==0)return key+".waypoint1";
-    if(key.compare(0,sizeof(guardianSoldier)-1,guardianSoldier)==0)return key+".layout1";
-    return key;
-}
 struct VerifiedBundle {
     std::filesystem::path destination;
     uint64_t fileId=0,size=0,lastWrite=0,header=0;
@@ -149,8 +141,8 @@ struct BundleNotification {
         }
     }
 };
-static std::filesystem::path prepareDesktopBundle(std::vector<unsigned char> &bytes,unsigned crc){
-    if(bytes.size()<16 || std::memcmp(bytes.data(),"UnityFS",8))return {};
+static std::filesystem::path prepareDesktopBundle(DesktopBundle bytes,unsigned crc){
+    if(!bytes.data)return {};
     struct Digest {
         BCRYPT_ALG_HANDLE algorithm=nullptr;
         BCRYPT_HASH_HANDLE value=nullptr;
@@ -159,11 +151,9 @@ static std::filesystem::path prepareDesktopBundle(std::vector<unsigned char> &by
     unsigned char digest[32]{};
     if(BCryptOpenAlgorithmProvider(&hash.algorithm,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0||
        BCryptCreateHash(hash.algorithm,&hash.value,nullptr,0,nullptr,0,0)<0||
-       BCryptHashData(hash.value,bytes.data(),static_cast<ULONG>(bytes.size()),0)<0||
+       BCryptHashData(hash.value,bytes.data.get(),static_cast<ULONG>(bytes.size),0)<0||
        BCryptFinishHash(hash.value,digest,sizeof digest,0)<0)throw std::runtime_error("bundle SHA-256");
-    char key[80]{};
-    for(size_t i=0;i<sizeof digest;++i)std::snprintf(key+2*i,3,"%02x",digest[i]);
-    std::snprintf(key+64,16,"-%08x",crc);
+    auto key=desktopBundleKey(digest,crc);
     auto folder=privateClient()/desktopBundleDirectory;
     auto base=folder/convertedBundleKey(key);
     auto destination=base;destination+=".winbundle";
@@ -173,14 +163,15 @@ static std::filesystem::path prepareDesktopBundle(std::vector<unsigned char> &by
         BundleNotification completion(folder);
         static std::atomic<unsigned> sequence{};
         auto partial=inbox/(std::to_string(GetCurrentProcessId())+"-"+std::to_string(sequence++)+".part");
-        auto request=inbox/(std::string(key)+".request");
+        auto request=inbox/(key+".request");
         if(!std::filesystem::exists(request)){
             std::ofstream out(partial,std::ios::binary);
-            out.write(reinterpret_cast<const char *>(bytes.data()),bytes.size());out.close();
+            out.write(reinterpret_cast<const char *>(bytes.data.get()),bytes.size);out.close();
             auto error=out?(MoveFileW(partial.c_str(),request.c_str())?ERROR_SUCCESS:GetLastError()):ERROR_WRITE_FAULT;
             std::filesystem::remove(partial);
             if(error!=ERROR_SUCCESS&&error!=ERROR_ALREADY_EXISTS&&error!=ERROR_FILE_EXISTS)throw std::runtime_error("publish bundle request");
         }
+        bytes.data.reset();
         auto failed=base;failed+=".error";
         auto deadline=GetTickCount64()+45000;
         while(!std::filesystem::exists(destination)&&!std::filesystem::exists(failed)&&GetTickCount64()<deadline)
@@ -189,17 +180,12 @@ static std::filesystem::path prepareDesktopBundle(std::vector<unsigned char> &by
     if(std::filesystem::is_regular_file(destination)){
         return destination;
     }
-    bundleLog("conversion unavailable",key,bytes.size(),crc);
+    bundleLog("conversion unavailable",key.c_str(),bytes.size,crc);
     return {};
 }
 static std::filesystem::path convertBundleFile(const std::filesystem::path &path,unsigned crc){
     try{
-        std::ifstream input(path,std::ios::binary|std::ios::ate);
-        auto n=input.tellg();
-        if(n<16||n>(256LL<<20))return {};
-        std::vector<unsigned char> bytes(static_cast<size_t>(n));
-        input.seekg(0);
-        if(input.read(reinterpret_cast<char *>(bytes.data()),n))return prepareDesktopBundle(bytes,crc);
+        return prepareDesktopBundle(DesktopBundle::file(path,16),crc);
     }catch(const std::exception &e){bundleLog(e.what(),"file",0,crc);}
     return {};
 }
@@ -234,7 +220,7 @@ static std::filesystem::path convertBundleStream(P stream,unsigned crc){
         if(!*static_cast<uint8_t *>(unbox(run("get_CanSeek",0,nullptr))))return {};
         length=*static_cast<int64_t *>(unbox(run("get_Length",0,nullptr)));
         position=*static_cast<int64_t *>(unbox(run("get_Position",0,nullptr)));
-        if(position!=0 || length<16 || length>(256LL<<20))return {};
+        if(position!=0 || length<16 || length>DesktopBundle::limit)return {};
         OctoFile candidate;
         if(!crc){
             std::filesystem::path cached;
@@ -256,25 +242,24 @@ static std::filesystem::path convertBundleStream(P stream,unsigned crc){
                 return cached;
             }
         }
-        std::vector<unsigned char> bytes(static_cast<size_t>(length));
-        constexpr int chunk=256*1024;
-        auto array=bundleApi<P(*)(P,size_t)>("il2cpp_array_new")(byteClass,(std::min<int64_t>)(chunk,length));
-        struct Pin{
-            uint32_t handle;
-            ~Pin(){bundleApi<void(*)(uint32_t)>("il2cpp_gchandle_free")(handle);}
-        } pin{bundleApi<uint32_t(*)(P,bool)>("il2cpp_gchandle_new")(array,true)};
-        auto data=static_cast<unsigned char *>(array)+bundleApi<uint32_t(*)()>("il2cpp_array_object_header_size")();
-        for(int64_t offset=0;offset<length;){
-            int start=0,want=int((std::min<int64_t>)(chunk,length-offset));
-            P args[]={array,&start,&want};
-            touched=true;
-            int got=*static_cast<int *>(unbox(run("Read",3,args)));
-            if(got<=0||got>want)throw std::runtime_error("short stream");
-            std::memcpy(bytes.data()+offset,data,got);
-            offset+=got;
+        DesktopBundle bytes;
+        {
+            auto array=bundleApi<P(*)(P,size_t)>("il2cpp_array_new")(byteClass,(std::min<int64_t>)(DesktopBundle::chunk,length));
+            if(!array)throw std::bad_alloc();
+            struct Pin{
+                uint32_t handle;
+                ~Pin(){bundleApi<void(*)(uint32_t)>("il2cpp_gchandle_free")(handle);}
+            } pin{bundleApi<uint32_t(*)(P,bool)>("il2cpp_gchandle_new")(array,true)};
+            auto data=static_cast<unsigned char *>(array)+bundleApi<uint32_t(*)()>("il2cpp_array_object_header_size")();
+            bytes=DesktopBundle::stream(length,data,[&](int want){
+                int start=0;
+                P args[]={array,&start,&want};
+                touched=true;
+                return *static_cast<int *>(unbox(run("Read",3,args)));
+            });
         }
         restore();
-        auto path=prepareDesktopBundle(bytes,crc);
+        auto path=prepareDesktopBundle(std::move(bytes),crc);
         rememberBundle(candidate,path);
         octo_login_prewarm::observe(candidate.path,path);
         return path;

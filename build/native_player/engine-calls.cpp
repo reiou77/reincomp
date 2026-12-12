@@ -34,6 +34,7 @@
 #include "../../host/bunker_ports.h"
 #include "../../host/web_controller.h"
 #include "octo-login-prewarm.h"
+#include "desktop-bundle.h"
 namespace {
 using P=void *;
 using Call=void(*)(State &,void *);

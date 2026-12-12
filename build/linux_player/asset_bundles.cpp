@@ -1,12 +1,13 @@
 #include "asset_bundles.h"
 #include "bridge.h"
+#include "../native_player/desktop-bundle.h"
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
+#include <openssl/evp.h>
 #include <spawn.h>
 #include <stdexcept>
 #include <string_view>
@@ -35,16 +36,12 @@ int32_t il2cpp_string_length(P);
 }
 
 namespace {
-constexpr size_t maxBundleSize = 256U << 20;
 using LoadFile = P (*)(P, uint32_t, uint64_t);
 using LoadStream = P (*)(P, uint32_t, uint32_t);
 
-bool unityBundle(const char *data, size_t size) {
-    return size >= 8 && !std::memcmp(data, "UnityFS\0", 8);
-}
 // Read the game's decrypted Stream through its real managed methods. Unity
 // still owns the stream and expects its original position on every return.
-std::vector<char> readStream(P stream) {
+DesktopBundle readStream(P stream) {
     if (!stream) return {};
     P klass = il2cpp_object_get_class(stream);
     auto call = [&](const char *name, int count = 0, P *args = nullptr) {
@@ -58,32 +55,23 @@ std::vector<char> readStream(P stream) {
     if (!*static_cast<uint8_t *>(il2cpp_object_unbox(call("get_CanSeek")))) return {};
     int64_t position = *static_cast<int64_t *>(il2cpp_object_unbox(call("get_Position")));
     int64_t length = *static_cast<int64_t *>(il2cpp_object_unbox(call("get_Length")));
-    if (position || length < 8 || length > maxBundleSize) return {};
+    if (position || length < 8 || length > DesktopBundle::limit) return {};
     P byte = il2cpp_class_from_name(il2cpp_get_corlib(), "System", "Byte");
-    const int chunk = static_cast<int>(std::min<int64_t>(length, 256 * 1024));
-    P array = il2cpp_array_new(byte, chunk);
+    P array = il2cpp_array_new(byte, std::min<int64_t>(length, DesktopBundle::chunk));
     if (!array) throw std::bad_alloc();
     struct Pin {
         uint32_t handle;
         ~Pin() { il2cpp_gchandle_free(handle); }
     } pin{il2cpp_gchandle_new(array, true)};
     char *data = static_cast<char *>(array) + il2cpp_array_object_header_size();
-    std::vector<char> bytes(static_cast<size_t>(length));
+    DesktopBundle bytes;
     P seek[] = {&position};
     try {
-        size_t copied = 0;
-        while (copied < bytes.size()) {
-            int start = 0, want = static_cast<int>(std::min<size_t>(bytes.size() - copied, chunk));
+        bytes = DesktopBundle::stream(length, data, [&](int want) {
+            int start = 0;
             P args[] = {array, &start, &want};
-            int got = *static_cast<int32_t *>(il2cpp_object_unbox(call("Read", 3, args)));
-            if (got <= 0 || got > want) throw std::runtime_error("incomplete managed bundle stream");
-            std::memcpy(bytes.data() + copied, data, got);
-            copied += got;
-            if (copied >= 8 && !unityBundle(bytes.data(), copied)) {
-                bytes.clear();
-                break;
-            }
-        }
+            return *static_cast<int32_t *>(il2cpp_object_unbox(call("Read", 3, args)));
+        });
     } catch (...) {
         call("set_Position", 1, seek);
         throw;
@@ -92,19 +80,10 @@ std::vector<char> readStream(P stream) {
     return bytes;
 }
 
-std::vector<char> readFile(P path) {
+DesktopBundle readFile(P path) {
     if (!path) return {};
     std::u16string name(il2cpp_string_chars(path), il2cpp_string_length(path));
-    std::ifstream file(std::filesystem::path(name), std::ios::binary | std::ios::ate);
-    auto size = file.tellg();
-    if (size < 8 || size > maxBundleSize) return {};
-    file.seekg(0);
-    char header[8];
-    if (!file.read(header, sizeof(header)) || !unityBundle(header, sizeof(header))) return {};
-    std::vector<char> bytes(static_cast<size_t>(size));
-    std::memcpy(bytes.data(),header,sizeof(header));
-    if (!file.read(bytes.data()+sizeof(header), bytes.size()-sizeof(header))) return {};
-    return bytes;
+    return DesktopBundle::file(name, 8);
 }
 
 void transfer(int fd, void *buffer, size_t size, bool sending) {
@@ -119,10 +98,13 @@ void transfer(int fd, void *buffer, size_t size, bool sending) {
 }
 }
 
-void LinuxAssetBundles::start() {
+static std::filesystem::path bundleCache() {
     const char *xdg = std::getenv("XDG_CACHE_HOME"), *home = std::getenv("HOME");
     if ((!xdg || !*xdg) && (!home || !*home)) throw std::runtime_error("Linux bundle cache directory is unavailable");
-    auto cache = (xdg && *xdg ? std::filesystem::path(xdg) : std::filesystem::path(home) / ".cache") / "reincomp/linux-bundles-v1";
+    auto base = xdg && *xdg ? std::filesystem::path(xdg) : std::filesystem::path(home) / ".cache";
+    return std::filesystem::absolute(base / "reincomp/linux-bundles-v1");
+}
+void LinuxAssetBundles::start(const std::filesystem::path &cache) {
     int pair[2];
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair)) throw std::runtime_error("bundle converter socketpair failed");
     posix_spawn_file_actions_t actions;
@@ -164,17 +146,28 @@ void LinuxAssetBundles::disconnect() {
 }
 LinuxAssetBundles::~LinuxAssetBundles() { disconnect(); }
 
-std::string LinuxAssetBundles::convert(const std::vector<char> &bytes, uint32_t crc) {
-    if (bytes.empty()) return {};
+std::string LinuxAssetBundles::convert(DesktopBundle bytes, uint32_t crc) {
+    if (!bytes.data) return {};
+    // The converter atomically renames completed files. Check the exact bytes
+    // and CRC locally so a hit needs neither a worker nor a second stream copy.
+    const auto cache = bundleCache();
+    unsigned char digest[32];
+    unsigned size = 0;
+    if (EVP_Digest(bytes.data.get(), bytes.size, digest, &size, EVP_sha256(), nullptr) && size == sizeof(digest)) {
+        auto file = cache / (convertedBundleKey(desktopBundleKey(digest, crc)) + ".linuxbundle");
+        std::error_code error;
+        if (std::filesystem::is_regular_file(file, error)) return file.string();
+    }
     std::lock_guard guard(mutex);
-    if (channel < 0) start();
-    uint64_t length = bytes.size();
+    if (channel < 0) start(cache);
+    uint64_t length = bytes.size;
     uint32_t reply[2];
     std::string message;
     try {
         transfer(channel, &length, sizeof(length), true);
         transfer(channel, &crc, sizeof(crc), true);
-        transfer(channel, const_cast<char *>(bytes.data()), bytes.size(), true);
+        transfer(channel, bytes.data.get(), bytes.size, true);
+        bytes.data.reset();
         transfer(channel, reply, sizeof(reply), false);
         if (reply[1] > 65536 || !reply[1]) throw std::runtime_error("invalid bundle converter reply");
         message.resize(reply[1]);
@@ -195,7 +188,7 @@ std::function<void(State &)> LinuxAssetBundles::bind(const char *name, void *nat
         auto crc = s.gpr.x1.dword;
         auto offset = s.gpr.x2.qword;
         try {
-            auto path = convert(stream ? readStream(source) : (offset ? std::vector<char>{} : readFile(source)), crc);
+            auto path = convert(stream ? readStream(source) : (offset ? DesktopBundle{} : readFile(source)), crc);
             if (!path.empty()) {
                 auto target = stream ? find(async ? "UnityEngine.AssetBundle::LoadFromFileAsync_Internal" : "UnityEngine.AssetBundle::LoadFromFile_Internal") : native;
                 if (!target) throw std::runtime_error("Unity did not register the bundle file loader");

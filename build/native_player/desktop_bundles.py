@@ -2,6 +2,7 @@
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache, wraps
+import gc
 import hashlib
 from importlib import import_module
 from importlib.resources import files
@@ -285,6 +286,16 @@ def request_batches(folder, stop):
         stop.wait(0.05)
 
 
+def collect_bundle_cycles(converted_bytes):
+    # UnityPy's file, reader and environment objects reference each other.
+    # Count bytes rather than objects so a handful of large texture bundles
+    # cannot retain hundreds of MiB while the converter waits for more work.
+    if converted_bytes < 4 * 1024 * 1024:
+        return converted_bytes
+    gc.collect()
+    return 0
+
+
 def serve(folder, stop):
     folder.mkdir(exist_ok=True)
     # The cache can hold thousands of converted files. Watch only the small
@@ -292,6 +303,7 @@ def serve(folder, stop):
     inbox = folder / 'pending'
     inbox.mkdir(exist_ok=True)
     shaders = OrderedDict()
+    converted_bytes = 0
     for pending in request_batches(inbox, stop):
         for request in pending:
             destination = folder / (converted_cache_key(request.stem) + '.winbundle')
@@ -308,9 +320,11 @@ def serve(folder, stop):
                     continue
                 digest, crc = request.stem.split('-')
                 raw = retry_shared_file(request.read_bytes)
+                converted_bytes += len(raw)
                 if hashlib.sha256(raw).hexdigest() != digest:
                     raise ValueError('Input stream digest differs')
                 out = convert_bundle(raw, int(crc, 16), shader_cache=shaders)
+                converted_bytes += len(out)
                 temporary = destination.with_suffix('.writing')
                 retry_shared_file(temporary.write_bytes, out)
                 retry_shared_file(temporary.replace, destination)
@@ -321,6 +335,9 @@ def serve(folder, stop):
                     # Keeping a failed request in the watch queue makes every
                     # later load revisit it. The error remains in the cache.
                     retry_shared_file(request.unlink)
+            finally:
+                raw = out = None
+                converted_bytes = collect_bundle_cycles(converted_bytes)
 
 
 def retry_shared_file(operation, *args):
@@ -482,6 +499,10 @@ def configure_worker():
     import_module('UnityPy.files.SerializedFile').TypeTreeNode = WorkerTypeTreeNode
     tree_module = import_module('UnityPy.helpers.TypeTreeNode')
     tree_module.get_common_strings = worker_common_strings(Path(__file__).with_name('unity-common-strings.json'))
+    # The dedicated worker keeps its imported classes for its entire life.
+    # Avoid scanning them again whenever we release a batch of UnityPy files.
+    gc.collect()
+    gc.freeze()
 
 
 if __name__ == '__main__':
