@@ -309,11 +309,9 @@ def serve(folder, stop):
             destination = folder / (converted_cache_key(request.stem) + '.winbundle')
             failure = destination.with_suffix('.error')
             try:
+                # A previous failure is diagnostic only. Retry when the player
+                # explicitly requests the bundle again, including after updates.
                 if failure.exists():
-                    # Earlier players cached brief Windows sharing violations as permanent failures.
-                    if not retry_shared_file(failure.read_bytes).startswith(b'PermissionError:'):
-                        retry_shared_file(request.unlink)
-                        continue
                     retry_shared_file(failure.unlink)
                 if destination.exists():
                     retry_shared_file(request.unlink)
@@ -331,9 +329,10 @@ def serve(folder, stop):
                 retry_shared_file(request.unlink)
             except Exception as error:
                 if request.exists():
-                    retry_shared_file(failure.write_text, f'{type(error).__name__}: {error}')
-                    # Keeping a failed request in the watch queue makes every
-                    # later load revisit it. The error remains in the cache.
+                    message = f'{type(error).__name__}: {error}'
+                    print(f'{request.stem}: {message}', file=sys.stderr, flush=True)
+                    retry_shared_file(failure.write_text, message)
+                    # Removing the request signals completion to the player.
                     retry_shared_file(request.unlink)
             finally:
                 raw = out = None

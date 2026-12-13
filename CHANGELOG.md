@@ -5,6 +5,7 @@ above the dated sections it holds.
 
 ## Unreleased
 
+- **Windows and Proton.** Story Quests such as Moon 5 on Very Hard could get stuck at 33.33% after a failed scene conversion. The player now retries the conversion the next time you enter the quest. You can keep your existing cache. Issue 20.
 - **Story.** Entering Chapter 1 through the main quest door in the Cage now continues past the opening movie to *Windblown Sand*. The fix is included in the bundled Windows and Linux servers.
 
 - **Windows and Linux display.** Adjust 3D shadow resolution, cast strength, dark detail and scene color in **Bunker → Display**. **Enhance shadows** applies the High preset. Saturation defaults to 100%.

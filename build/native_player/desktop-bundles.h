@@ -155,8 +155,7 @@ static std::filesystem::path prepareDesktopBundle(DesktopBundle bytes,unsigned c
        BCryptFinishHash(hash.value,digest,sizeof digest,0)<0)throw std::runtime_error("bundle SHA-256");
     auto key=desktopBundleKey(digest,crc);
     auto folder=privateClient()/desktopBundleDirectory;
-    auto base=folder/convertedBundleKey(key);
-    auto destination=base;destination+=".winbundle";
+    auto destination=folder/(convertedBundleKey(key)+".winbundle");
     if(!std::filesystem::is_regular_file(destination)){
         auto inbox=folder/"pending";
         std::filesystem::create_directories(inbox);
@@ -172,16 +171,17 @@ static std::filesystem::path prepareDesktopBundle(DesktopBundle bytes,unsigned c
             if(error!=ERROR_SUCCESS&&error!=ERROR_ALREADY_EXISTS&&error!=ERROR_FILE_EXISTS)throw std::runtime_error("publish bundle request");
         }
         bytes.data.reset();
-        auto failed=base;failed+=".error";
+        // An .error file can belong to an earlier run. The worker removes
+        // this request only after publishing the bundle or recording failure.
         auto deadline=GetTickCount64()+45000;
-        while(!std::filesystem::exists(destination)&&!std::filesystem::exists(failed)&&GetTickCount64()<deadline)
+        while(!std::filesystem::exists(destination)&&std::filesystem::exists(request)&&GetTickCount64()<deadline)
             completion.wait(100);
+        if(!std::filesystem::is_regular_file(destination)){
+            bundleLog(std::filesystem::exists(request)?"conversion timed out":"conversion failed",key.c_str(),bytes.size,crc);
+            return {};
+        }
     }
-    if(std::filesystem::is_regular_file(destination)){
-        return destination;
-    }
-    bundleLog("conversion unavailable",key.c_str(),bytes.size,crc);
-    return {};
+    return destination;
 }
 static std::filesystem::path convertBundleFile(const std::filesystem::path &path,unsigned crc){
     try{
