@@ -8,7 +8,7 @@
  	"io"
  	"os"
  	"path"
-@@ -159,6 +160,11 @@
+@@ -161,6 +162,11 @@
  // fails or is cancelled: the next import from the same link skips those
  // blocks. A stage from another link is cleared first.
  func ImportLink(link, stage string, freeBytes int64) string {
@@ -17,10 +17,10 @@
 +
 +// ImportLinkChecked reports completed, checksum-verified entries to the Windows launcher.
 +func ImportLinkChecked(link, stage string, freeBytes int64, checked func(string, int64, uint32)) string {
+ 	importRunning.Store(true) // a texture pack is not added meanwhile (packs_import.go)
+ 	defer importRunning.Store(false)
  	defer releaseMemory()
- 	resetProgress()
- 	ctx, cancel := context.WithCancel(context.Background())
-@@ -202,7 +208,7 @@
+@@ -206,7 +212,7 @@
  	if f.Host() == "mega" {
  		workers = 1 // Mega's limit is per account; one block finishes soonest
  	}
@@ -29,7 +29,7 @@
  	// Another platform's files are of no use to resume: they go.
  	var other wrongPlatform
  	if errors.As(e, &other) {
-@@ -301,6 +307,7 @@
+@@ -305,6 +311,7 @@
  // stage's file system; link is set for a link import; workers caps the
  // blocks unpacked at once (0: up to 4).
  type extractOptions struct {
@@ -37,7 +37,7 @@
  	free    int64
  	link    *linkRecord
  	workers int
-@@ -407,12 +414,12 @@
+@@ -411,12 +418,12 @@
  }
  
  // writeEntry copies one entry into stage, counting progress and honouring cancel.
@@ -52,7 +52,7 @@
  		return e
  	}
  	in, e := open()
-@@ -427,8 +434,9 @@
+@@ -431,8 +438,9 @@
  	if e != nil {
  		return e
  	}
@@ -63,7 +63,7 @@
  	for {
  		if importCancelled.Load() {
  			out.Close()
-@@ -442,6 +450,7 @@
+@@ -446,6 +454,7 @@
  			}
  			importDone.Add(int64(n))
  			written += int64(n)
@@ -71,7 +71,7 @@
  		}
  		if readErr == io.EOF {
  			break
-@@ -461,6 +470,12 @@
+@@ -465,6 +474,12 @@
  		return e
  	}
  	importFiles.Add(1)
@@ -84,7 +84,7 @@
  	return checkPlatform(target, written)
  }
  
-@@ -523,10 +538,7 @@
+@@ -527,10 +542,7 @@
  		work <- s
  	}
  	close(work)
@@ -96,7 +96,7 @@
  	if opt.workers > 0 && workers > opt.workers {
  		workers = opt.workers
  	}
-@@ -543,18 +555,14 @@
+@@ -547,18 +559,14 @@
  		wg.Add(1)
  		go func() {
  			defer wg.Done()
@@ -119,7 +119,7 @@
  						fail(err)
  						return
  					}
-@@ -580,11 +588,7 @@
+@@ -584,11 +592,7 @@
  	if e != nil {
  		return fmt.Errorf("Cannot read the archive: %w", e)
  	}
@@ -132,7 +132,7 @@
  	var totalBytes, skippedBytes, skippedFiles int64
  	for _, file := range archive.File {
  		rel, err := revisionPath(file.Name)
-@@ -603,7 +607,7 @@
+@@ -607,7 +611,7 @@
  				continue
  			}
  		}
@@ -141,7 +141,7 @@
  	}
  	if e := checkSpace(stage, totalBytes-skippedBytes, opt); e != nil {
  		return e
-@@ -611,10 +615,5 @@
+@@ -615,10 +619,5 @@
  	importDone.Add(skippedBytes)
  	importFiles.Add(skippedFiles)
  	publishTotals(totalBytes, int64(len(entries))+skippedFiles)
@@ -151,6 +151,5 @@
 -		}
 -	}
 -	return nil
--}
 +	return writeResourceZip(stage, entries, opt)
-+}
+ }

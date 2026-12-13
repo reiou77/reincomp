@@ -10,14 +10,11 @@ import native_release  # noqa: E402
 
 
 class ResourceImport(unittest.TestCase):
-    def test_patches_add_the_same_verifier(self):
-        def additions(name):
-            patch = native_release.NATIVE / name
-            # The release patch also replaces the final brace with itself.
-            return [line for line in patch.read_text(encoding="utf-8").splitlines()
-                    if line.startswith("+") and line != "+}"]
-
-        self.assertEqual(additions("windows-resource-import.patch"), additions("windows-resource-import-textures.patch"))
+    def test_link_verifier_reports_only_after_checksum(self):
+        patch = (native_release.NATIVE / "windows-resource-import.patch").read_text(encoding="utf-8")
+        self.assertEqual(patch.count("+func ImportLinkChecked("), 1)
+        self.assertIn("importRunning.Store(true)", patch)
+        self.assertLess(patch.index("if checksum.Sum32() != expected"), patch.index("w.checked(rel, written, expected)"))
 
     @unittest.skipUnless(os.environ.get("BUNKER_CHECKOUT"), "set BUNKER_CHECKOUT to a prepared checkout")
     def test_checked_import_keeps_the_original_guard(self):
@@ -31,8 +28,5 @@ class ResourceImport(unittest.TestCase):
         self.assertIn("return ImportLinkChecked(link, stage, freeBytes, nil)", patched)
         checked = patched.split("func ImportLinkChecked(", 1)[1].split("\n}", 1)[0]
         self.assertIn("checked: checked", checked)
-        if (mobile / "packs_import.go").is_file():
-            self.assertLess(checked.index("importRunning.Store(true)"), checked.index("defer importRunning.Store(false)"))
-            self.assertLess(checked.index("defer importRunning.Store(false)"), checked.index("extractArchive("))
-        else:
-            self.assertNotIn("importRunning.", checked)
+        self.assertLess(checked.index("importRunning.Store(true)"), checked.index("defer importRunning.Store(false)"))
+        self.assertLess(checked.index("defer importRunning.Store(false)"), checked.index("extractArchive("))

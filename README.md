@@ -19,6 +19,12 @@ Keep the asset dump (7z or ZIP) for first launch.
 Open [Bunker's web builder](https://veritr1x.github.io/bunker/), choose
 **Windows**, select your APK and master data, and run the downloaded EXE.
 Its launcher imports the assets and starts the game.
+
+Bunker 2.0 opens the new overview by default, even before you sign in.
+Press **Esc** to close a preview or go back one step. For the original
+layout, turn off **Options → Use new design**. To switch back, choose
+**⋮ → Use new design**. The launcher remembers your choice.
+
 If you see a plain **Bunker setup** window with **Choose resource archive**
 and **Copy extracted folder**, WebView2 couldn't start. You can still install
 the game files and select **Deploy**. The in-game Bunker needs WebView2.

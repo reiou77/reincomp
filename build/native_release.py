@@ -254,12 +254,8 @@ def patched_go_files(originals, patch, scratch):
 
 
 def checked_archive_import(archive, work):
-    # The development checkout and v1.17.3 can report the same VERSION.
-    # Match the source that acquires the texture pack import guard. Never
-    # retry a rejected patch against a different version of the importer.
-    packs = archive.with_name('packs_import.go').is_file()
-    patch = 'windows-resource-import-textures.patch' if packs else 'windows-resource-import.patch'
-    return patched_go_file(archive, NATIVE/patch, work/'import-overlay')
+    # Keep verification inside the texture pack import guard.
+    return patched_go_file(archive, NATIVE/'windows-resource-import.patch', work/'import-overlay')
 
 
 def windows_archive_overlay(source, work, extra=None):
