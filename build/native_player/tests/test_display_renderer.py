@@ -166,6 +166,13 @@ class RendererPage(unittest.TestCase):
     def test_supersampling_is_not_offered_without_the_plugin(self):
         self.assertNotIn('name="supersample"', self.page(upscalers=False).get("/display").text)
 
+    def test_supersampling_is_offered_on_linux_where_the_player_itself_does_it(self):
+        with mock.patch.object(sys, "platform", "linux"):
+            client = self.page("renderer=gpu\n", upscalers=False)
+        self.assertIn('<select id="supersample" name="supersample">', client.get("/display").text)
+        client.post("/display", data=self.form(upscale="off", supersample="150"), follow_redirects=False)
+        self.assertIn("supersample=150\n", self.conf.read_text())
+
     def test_supersampling_is_saved_and_read_back(self):
         client = self.page("renderer=gpu\n")
         client.post("/display", data=self.form(upscale="off", supersample="200"), follow_redirects=False)

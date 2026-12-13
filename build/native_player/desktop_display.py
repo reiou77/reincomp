@@ -12,7 +12,8 @@ WINDOW_MODES = {"windowed": "Windowed", "borderless": "Borderless fullscreen", "
 # Software draws with Mesa's llvmpipe on the CPU, for a GPU driver that crashes the game or leaves it
 # black. The launcher reads renderer= from display.conf (launcher/renderer.go).
 RENDERERS = {"gpu": "GPU", "software": "Software (slow, for troubleshooting)"}
-# The scene drawn larger than the window and shrunk to it (the plugin's REINCOMP_SUPERSAMPLE, launcher/display.go):
+# The scene drawn larger than the window and shrunk to it (the plugin's REINCOMP_SUPERSAMPLE on Windows, the display
+# file's supersample on Linux; launcher/display.go, launcher/linux.go):
 # the game has no anti-aliasing, and this smooths its edges for that many more pixels every frame.
 SUPERSAMPLE = {"off": "Off", "150": "1.5× the window", "200": "2× the window"}
 # Mesa's DLLs, which the Windows launcher places beside the player for a Software start.
@@ -78,8 +79,9 @@ def install(control, token):
         display.UPSCALE += [("fsr31", "AMD FSR 3.1"), ("fsr4", "AMD FSR 4")]
         if present("DlssBridge.dll", "nvngx_dlss.dll") and offer_dlss(gpu_ids()):
             display.UPSCALE.append(("dlss", "NVIDIA DLSS"))
-    supersampling = present("Fsr31.dll")  # the plugin sets the render scale; Linux has none yet
     linux = sys.platform == "linux"
+    # On Windows the plugin sets the render scale; the Linux player does it itself (linux_player/supersample.cpp).
+    supersampling = linux or present("Fsr31.dll")
     renderers = RENDERERS if offer_software(Path(__file__).parent, linux) else {"gpu": RENDERERS["gpu"]}
     router = APIRouter()
 

@@ -438,7 +438,7 @@ func TestLinuxDisplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	state, _ := os.ReadFile(linuxDisplayFile(data))
-	if want := "width=1920\nheight=1080\nmode=borderless\nfps=143\ntexture_skip=1\neffects_off=5\nidle=1\n"; string(state) != want {
+	if want := "width=1920\nheight=1080\nmode=borderless\nfps=143\ntexture_skip=1\neffects_off=5\nidle=1\nsupersample=0\n"; string(state) != want {
 		t.Fatalf("display state = %q, want %q", state, want)
 	}
 	cmd := linuxCommand("/player/game", root, data, "view", "home", true, display)
@@ -455,9 +455,21 @@ func TestLinuxDisplay(t *testing.T) {
 	display, _ = savedDisplay(data, "", "")
 	writeLinuxDisplay(data, display)
 	state, _ = os.ReadFile(linuxDisplayFile(data))
-	if want := "width=0\nheight=0\nmode=exclusive\nfps=60\ntexture_skip=0\neffects_off=0\nidle=0\n"; string(state) != want {
+	if want := "width=0\nheight=0\nmode=exclusive\nfps=60\ntexture_skip=0\neffects_off=0\nidle=0\nsupersample=0\n"; string(state) != want {
 		t.Fatalf("native display state = %q", state)
 	}
+	// Supersampling reaches the game through the same file; Software rendering leaves it out.
+	for conf, want := range map[string]string{"supersample=200\n": "supersample=200\n", "supersample=150\n": "supersample=150\n",
+		"supersample=300\n": "supersample=0\n", "supersample=200\nrenderer=software\n": "supersample=0\n"} {
+		write(t, filepath.Join(data, "pods", "display.conf"), "fps=60\nresolution=native\nwindow_mode=exclusive\n"+conf, 0644)
+		display, _ = savedDisplay(data, "", "")
+		writeLinuxDisplay(data, display)
+		if state, _ = os.ReadFile(linuxDisplayFile(data)); !strings.HasSuffix(string(state), "idle=0\n"+want) {
+			t.Fatalf("%q: display state = %q", conf, state)
+		}
+	}
+	write(t, filepath.Join(data, "pods", "display.conf"), "fps=60\nresolution=native\nwindow_mode=exclusive\n", 0644)
+	display, _ = savedDisplay(data, "", "")
 	if got := strings.Join(linuxCommand("/player/game", root, data, "view", "home", false, display).Args[4:], " "); got != "-screen-fullscreen 1" {
 		t.Fatalf("native player arguments = %q", got)
 	}

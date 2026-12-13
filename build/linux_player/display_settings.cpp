@@ -4,7 +4,8 @@
 // the game starts and again on every save of the Display page (by rename), as
 // key=value lines: width, height, mode (windowed, borderless, exclusive), fps
 // (a number or "game"; above 30 the game's render interval is repaired, see
-// frame_rate.h), texture_skip, effects_off, idle. The window's first
+// frame_rate.h), texture_skip, effects_off, idle, supersample (the percent of
+// the window the scene is drawn at, see supersample.cpp). The window's first
 // size comes from Unity's own arguments; this applies the rest and any change
 // while the game runs. Effects and idle pacing are not applied here: on
 // Windows they come from Bunker's native modules, which this player lacks.
@@ -38,7 +39,7 @@ P il2cpp_runtime_invoke(P, P, P *, P *);
 template<class F> F engine(const char *name) { return reinterpret_cast<F>(il2cpp_resolve_icall(name)); }
 
 struct Settings {
-    int width=0,height=0,mode=3,fps=0,textureSkip=0;
+    int width=0,height=0,mode=3,fps=0,textureSkip=0,supersample=0;
     bool valid=false;
 };
 Settings read(const char *path) {
@@ -59,6 +60,7 @@ Settings read(const char *path) {
     s.mode=values["mode"]=="exclusive" ? 0 : values["mode"]=="borderless" ? 1 : 3;
     s.fps=values["fps"]=="game" ? 0 : number("fps",1,1000);
     s.textureSkip=number("texture_skip",0,2);
+    s.supersample=number("supersample",0,200);
     s.valid=true;
     return s;
 }
@@ -123,6 +125,8 @@ static void applySavedVolume() {
     std::fprintf(stderr,"Audio: saved volume settings %s\n",error?"could not be applied":"applied");
 }
 
+void setLinuxSupersample(int percent);
+
 // Unity's main thread, once a frame.
 void applyLinuxDisplay() {
     applySavedVolume();
@@ -147,6 +151,7 @@ void applyLinuxDisplay() {
             if (next.valid) {
                 static const auto setLimit=engine<void(*)(int)>("UnityEngine.QualitySettings::set_masterTextureLimit");
                 if (setLimit && (first || next.textureSkip!=current.textureSkip)) setLimit(next.textureSkip);
+                setLinuxSupersample(next.supersample);
                 // The launcher's arguments sized the first window; only a change is applied here.
                 if (!first && current.valid && (next.width!=current.width || next.height!=current.height || next.mode!=current.mode)) {
                     static const auto setSize=engine<void(*)(int,int,int,int)>("UnityEngine.Screen::SetResolution");

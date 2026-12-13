@@ -41,6 +41,9 @@ static std::u16string packagedUrl(std::u16string_view url,const std::filesystem:
     return u"file://"+path.u16string();
 }
 
+// Display's Supersampling (supersample.cpp) wraps the few calls it hangs on.
+Callback wrapLinuxSupersample(const char *name,Callback call);
+
 Callback bindUnityMethod(const char *name, void *function, unsigned assetPort, const std::filesystem::path &streaming) {
     if (!std::strcmp(name,"UnityEngine.Networking.UnityWebRequest::SetUrl")) {
         const auto local="http://127.0.0.1:"+std::to_string(assetPort);
@@ -62,5 +65,5 @@ Callback bindUnityMethod(const char *name, void *function, unsigned assetPort, c
     }
     auto it = std::lower_bound(std::begin(methods), std::end(methods), name,
         [](const EngineMethod &a, const char *b) { return std::strcmp(a.name,b) < 0; });
-    return it != std::end(methods) && !std::strcmp(it->name,name) ? it->bind(function) : Callback{};
+    return wrapLinuxSupersample(name,it != std::end(methods) && !std::strcmp(it->name,name) ? it->bind(function) : Callback{});
 }

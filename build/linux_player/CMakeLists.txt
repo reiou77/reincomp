@@ -20,7 +20,7 @@ set(bunker_sources
     "${bunker_core}/voice_language.c" "${bunker_core}/voice_language_step.c" "${bunker_core}/roulette_ads.c" "${bunker_core}/title_now.c"
     "${bunker_core}/free_cam.c" "${bunker_core}/free_cam_pose.c" "${bunker_core}/free_cam_ui.c")
 set_source_files_properties(${bunker_sources} PROPERTIES COMPILE_OPTIONS "-std=gnu11")
-add_library(GameAssembly SHARED api.S asset_bundles.cpp bunker_events.cpp engine_bridge.cpp firebase_linux.cpp display_settings.cpp game_assembly.cpp game_pages.cpp game_traces.S header_button.cpp movie_player.cpp native_gc.cpp octo_download.cpp play_core.cpp restart_scene.cpp
+add_library(GameAssembly SHARED api.S asset_bundles.cpp bunker_events.cpp engine_bridge.cpp firebase_linux.cpp display_settings.cpp supersample.cpp game_assembly.cpp game_pages.cpp game_traces.S header_button.cpp movie_player.cpp native_gc.cpp octo_download.cpp play_core.cpp restart_scene.cpp
     ${bunker_sources}
     "${root}/runtime/elfload.c" "${root}/runtime/runtime.cpp" "${root}/runtime/cooperative_poll.cpp"
     "${root}/runtime/format.cpp" "${root}/host/libc.cpp" "${root}/host/logging.cpp"

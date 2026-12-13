@@ -495,8 +495,9 @@ func writeLinuxDisplay(data string, display displaySettings) error {
 	if display.idle {
 		idle = 1
 	}
-	state := fmt.Sprintf("width=%d\nheight=%d\nmode=%s\nfps=%s\ntexture_skip=%s\neffects_off=%d\nidle=%d\n",
-		width, height, display.windowMode, display.fps, skip, display.effectsOff, idle)
+	// supersample is the percent of the window the scene is drawn at (150 or 200), 0 for off (supersample.cpp).
+	state := fmt.Sprintf("width=%d\nheight=%d\nmode=%s\nfps=%s\ntexture_skip=%s\neffects_off=%d\nidle=%d\nsupersample=%d\n",
+		width, height, display.windowMode, display.fps, skip, display.effectsOff, idle, display.supersample)
 	path := linuxDisplayFile(data)
 	if err := os.WriteFile(path+".part", []byte(state), 0644); err != nil {
 		return err

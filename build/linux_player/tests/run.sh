@@ -28,6 +28,12 @@ g++ -std=c++17 -O2 -w -DADDRESS_SIZE_BITS=64 -I"$here/../../../third_party/remil
 "$out/frame_rate"
 g++ -std=c++17 -Wall -Wextra "$here/test_standard_streams.cpp" -o "$out/standard_streams"
 "$out/standard_streams"
+# Display's Supersampling: its rules, and the player builds it in and wraps the engine's calls with it.
+g++ -std=c++17 -Wall -Wextra "$here/test_supersample.cpp" -o "$out/supersample"
+"$out/supersample"
+grep -q 'supersample\.cpp' "$here/../CMakeLists.txt" && grep -q 'wrapLinuxSupersample(name,' "$here/../engine_bridge.cpp" &&
+    grep -q 'setLinuxSupersample(next.supersample)' "$here/../display_settings.cpp" ||
+    { echo "FAIL the player does not build in or call supersampling"; exit 1; }
 g++ -std=c++17 -O2 -w -DADDRESS_SIZE_BITS=64 -I"$here/../../../third_party/remill-include" -I"$here/../../../runtime" -I"$core" \
     "$here/test_bunker_events.cpp" "$here/../bunker_events.cpp" -o "$out/bunker_events"
 "$out/bunker_events" 2>/dev/null
