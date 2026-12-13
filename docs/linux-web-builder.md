@@ -59,13 +59,17 @@ During play, Ctrl+B, Xbox View or PlayStation Options opens Bunker over
 the game; press it again to return. The Bunker window and its web engine
 (WebKitGTK) are part of the runtime, so no GTK, WebKit or Python packages
 are needed from the system. They need glibc 2.38 or newer and an X11 or
-XWayland session; without them the game starts directly.
+XWayland session; without them the game starts directly. Archive voice samples
+use the bundled GStreamer plugins with the desktop's PulseAudio client or ALSA.
+For graphics drivers that cannot render Archive 3D previews, launch with
+`BUNKER_WINDOW_GPU=0 ./Play.sh` to disable WebGL in Bunker.
 
 The tested configuration is Ubuntu 24.04 x86-64 with OpenGL, OpenSSL 3 and
-`libsecret-1-0`. Story movies use FFmpeg with the VP8 and Vorbis encoders
+`libsecret-1-0`. Story and Archive movies use FFmpeg with the VP8 and Vorbis encoders
 (`sudo apt install ffmpeg` on Ubuntu). The first play converts each movie
 for Unity and saves it in `reincomp-movies-v1` under the game's Unity data
-directory. Later plays use that copy. The launcher uses Bash, curl, flock,
+directory. The Archive caches its own WebM copy of each selected movie in
+`.reincomp/archive/movies`. Later plays reuse the copies. The launcher uses Bash, curl, flock,
 tar and sha256sum.
 
 ## Preparing a release

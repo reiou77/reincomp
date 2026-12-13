@@ -534,9 +534,12 @@ static View *create_view(Profile *profile, gboolean pane) {
     g_object_set_data(G_OBJECT(v->web), "bunker-view", v);
     WebKitSettings *settings = webkit_web_view_get_settings(v->web);
     webkit_settings_set_enable_developer_extras(settings, FALSE);
-    // The pages are plain documents. Drawing them without the GPU process
-    // keeps a driver the bundle was not built for out of the picture.
-    if (!g_getenv("BUNKER_WINDOW_GPU")) webkit_settings_set_hardware_acceleration_policy(settings, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
+    // Archive previews use WebGL. With compositing forced off WebKit can
+    // stop painting the entire in-game pane after the first 3D preview.
+    // Let WebKit pick the renderer, including software Mesa. Keep a 2D
+    // fallback for machines whose graphics driver cannot start WebGL.
+    if (g_strcmp0(g_getenv("BUNKER_WINDOW_GPU"), "0") == 0)
+        webkit_settings_set_enable_webgl(settings, FALSE);
     g_signal_connect(v->web, "decide-policy", G_CALLBACK(decide), v);
     g_signal_connect(v->web, "create", G_CALLBACK(create), v);
     g_signal_connect(v->web, "script-dialog", G_CALLBACK(script_dialog), v);

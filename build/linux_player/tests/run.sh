@@ -7,6 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 core=${1:?usage: run.sh BUNKER}/android/app/src/main/cpp
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
+python3 -B "$here/test_archive_movie.py"
 gcc -std=gnu11 -Wall -Wextra -c "$core/controller_rules.c" -o "$out/rules.o"
 g++ -std=c++17 -Wall -Wextra -I"$core" "$here/test_play_controller.cpp" "$out/rules.o" -o "$out/test" -lm
 "$out/test"

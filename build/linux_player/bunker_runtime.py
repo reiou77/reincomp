@@ -26,6 +26,29 @@ from native_release import add_desktop_pages, archive_sources, cage_exit_overlay
 SKIP = shutil.ignore_patterns("__pycache__", "*.py[co]")
 
 
+def prepare_archive_movies(app):
+    """Request WebM only for the selected movie. Keep thumbnails and file links on the MP4."""
+    archive = app / "archive"
+
+    def adapt(path, before, after):
+        text = path.read_text(encoding="utf-8")
+        if text.count(before) != 1:
+            raise ValueError(f"Check Linux movie playback against the new Bunker {path.name}")
+        path.write_text(text.replace(before, after), encoding="utf-8")
+
+    adapt(archive / "app.py", "def movie_file(name: str):", "def movie_file(name: str, webm: bool = False):")
+    original = '        return FileResponse(target, media_type="video/mp4")'
+    adapt(archive / "app.py", original, '''        if webm:
+            from .linux_movie import webm as convert_movie
+            converted = convert_movie(target, data_dir / "movies")
+            if converted:
+                return FileResponse(converted, media_type="video/webm")
+''' + original)
+    for template, url in (("movies.html", "/media/movie/{{ current.file }}"), ("cinema.html", "{{ current.url }}")):
+        adapt(archive / "templates" / template, f'<video src="{url}"', f'<video src="{url}?webm=1"')
+    shutil.copyfile(HERE / "archive_movie.py", archive / "linux_movie.py")
+
+
 def build_linux_server(go, server, target, version, env, work):
     exits = cage_exit_overlay(server, work)
     overlay = work / "linux-server-overlay.json"
@@ -92,6 +115,7 @@ def add_bunker(runtime, bunker, work, wheels=None, go=None, window=None, game_pl
     shutil.copytree(source, pods / "app", ignore=SKIP)
     prepare_story_challenges(pods / "app")
     add_desktop_pages(pods / "app")
+    prepare_archive_movies(pods / "app")
     packages = pods / "packages"
     subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--no-compile", "--target", str(packages),
                     "--only-binary=:all:", "--platform", "manylinux2014_x86_64", "--platform", "manylinux_2_28_x86_64",

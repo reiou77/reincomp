@@ -2,7 +2,8 @@
 """Builds bunker-window and the WebKitGTK it runs with, as a folder that can be moved.
 
 Run on Ubuntu 24.04 x86-64 with gcc, pkg-config, libgtk-3-dev, libwebkit2gtk-4.1-dev,
-glib-networking and libglib2.0-bin installed (build/linux_player/bunker_window/tests/Dockerfile, stage "build"):
+glib-networking, libglib2.0-bin, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good
+gstreamer1.0-plugins-bad and gstreamer1.0-alsa installed (build/linux_player/bunker_window/tests/Dockerfile, stage "build"):
 
     python3 build/linux_player/bundle_webkit.py <runtime folder>
 
@@ -11,6 +12,7 @@ It writes <runtime>/bunker-window, the starter the launcher runs, and <runtime>/
     lib/                                    WebKitGTK 4.1, GTK 3 and the libraries they load
     lib/x86_64-linux-gnu/webkit2gtk-4.1/    WebKit's helper programs and its injected bundle
     lib/gio/modules/                        TLS for GLib (https)
+    lib/gstreamer-1.0/                      Archive audio and video playback
     share/glib-2.0/schemas/                 the settings GTK's file chooser reads
     licenses/                               the copyright file of every Ubuntu package copied from
 """
@@ -35,7 +37,7 @@ RELOCATED = b"././/lib/x86_64-linux-gnu/webkit2gtk-4.1"
 # a driver built against a newer libX11 or libwayland-client does not start with an older one.
 # (The other Wayland libraries are only there because GTK names them; Mesa alone does not install them.)
 # Fonts are read with the desktop's own fontconfig, FreeType and HarfBuzz, which follow
-# its configuration, and sound goes through its ALSA.
+# its configuration, and sound goes through its PulseAudio client or ALSA.
 HOST = re.compile(r"""^(
     ld-linux-x86-64 | libc | libm | libdl | libpthread | librt | libresolv | libutil | libanl | libnss_.* |
     libGL | libEGL | libGLX | libGLdispatch | libOpenGL | libdrm | libgbm | libglapi |
@@ -43,6 +45,17 @@ HOST = re.compile(r"""^(
     libwayland-client | libffi | libexpat | libz | libzstd | libstdc\+\+ | libgcc_s |
     libfontconfig | libfreetype | libharfbuzz | libfribidi | libasound
 )\.so(\.|$)""", re.X)
+
+
+# The host's plugins cannot safely be loaded against our copy of GStreamer.
+# Even a paused <audio> asks WebKit for appsink and autoaudiosink. Missing
+# either can take down the web process just by opening a character page.
+MEDIA_PLUGINS = (
+    "coreelements", "app", "playback", "gio", "debugutilsbad", "typefindfunctions",
+    "autodetect", "alsa", "pulseaudio", "audioconvert", "audiomixer", "audioresample", "interleave",
+    "audiofx", "volume", "audioparsers", "wavparse", "ogg", "vorbis",
+    "matroska", "vpx", "deinterlace", "videoconvertscale", "videorate", "subenc", "subparse",
+)
 
 
 def run(*command, **options):
@@ -126,7 +139,19 @@ def main():
     shutil.copy2(tls, lib / "gio" / "modules" / tls.name)
     run("gio-querymodules", lib / "gio" / "modules")
 
-    needed = closure([bundle / "bin" / "bunker-window", *programs, *injected, tls])
+    plugins = [MULTIARCH / "gstreamer-1.0" / f"libgst{name}.so" for name in MEDIA_PLUGINS]
+    missing = [p.name for p in plugins if not p.is_file()]
+    if missing:
+        sys.exit("Missing Archive playback plugins: " + ", ".join(missing))
+    (lib / "gstreamer-1.0").mkdir()
+    for plugin in plugins:
+        shutil.copy2(plugin, lib / "gstreamer-1.0" / plugin.name)
+    # The PulseAudio plugin adds only libpulse.so.0, which must match the
+    # host's sound client and private libpulsecommon. Without it GStreamer
+    # can still choose ALSA. Do not pull PulseAudio's desktop dependencies
+    # into the bundle through ldd.
+    media = [p for p in plugins if p.name != "libgstpulseaudio.so"]
+    needed = closure([bundle / "bin" / "bunker-window", *programs, *injected, tls, *media])
     # WebKit draws with OpenGL ES, which libepoxy opens by name when it is first used. A desktop
     # with OpenGL alone does not install this library; it only passes the calls to the driver.
     gles = MULTIARCH / "libGLESv2.so.2"
@@ -157,7 +182,7 @@ def main():
     (lib / "gdk-pixbuf" / "loaders.cache").write_text("# No loader modules: PNG and JPEG are built in.\n", encoding="utf-8")
 
     sources = dict(kept)
-    sources.update({p.name: p for p in programs + injected + [tls]})
+    sources.update({p.name: p for p in programs + injected + [tls] + plugins})
     packages = licenses(sources, bundle / "licenses")
 
     after = size(bundle) + (runtime / "bunker-window").stat().st_size

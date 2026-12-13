@@ -58,6 +58,18 @@ int main(int argc, char **argv) {
     snprintf(path, sizeof path, "%s/webkit/lib/gstreamer-1.0", self);
     set("GST_PLUGIN_SYSTEM_PATH_1_0", path);
     set("GST_PLUGIN_PATH_1_0", NULL);
+    // Discover this small curated set in process. A scanner from the
+    // desktop may be absent or may use an incompatible GStreamer ABI.
+    set("GST_REGISTRY_FORK", "no");
+    // Do not rewrite the desktop's plugin registry with our shorter list.
+    const char *cache = getenv("XDG_CACHE_HOME"), *home = getenv("HOME");
+    if (cache && *cache == '/')
+        snprintf(path, sizeof path, "%s/bunker/gstreamer-1.0.bin", cache);
+    else if (home && *home == '/')
+        snprintf(path, sizeof path, "%s/.cache/bunker/gstreamer-1.0.bin", home);
+    else
+        path[0] = 0;
+    if (*path) set("GST_REGISTRY_1_0", path);
     snprintf(path, sizeof path, "%s/webkit", self);
     if (chdir(path)) {
         fprintf(stderr, "Bunker window: its web view folder is missing: %s\n", path);

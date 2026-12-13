@@ -9,6 +9,7 @@ game is tests/fake_game.c. Their pages take what to do next from the test (fetch
 so that links are followed the way a page follows them.
 """
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,7 @@ import subprocess
 import sys
 import threading
 import time
+import wave
 
 RUNTIME, FAKE_GAME, OUT = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
 WORK = Path("/tmp/bunker-window-test")
@@ -133,7 +135,22 @@ def pods_site(site, path, headers):
         return 200, "text/plain", "", {}
     if f"lunar_tools={TOKEN}" not in cookies:
         return 403, "text/html", page("#a00000", "FORBIDDEN", "/next"), {}
+    if path == "/sample.wav":
+        audio = io.BytesIO()
+        with wave.open(audio, "wb") as output:
+            output.setparams((1, 2, 8000, 0, "NONE", ""))
+            output.writeframes(bytes(1600))
+        return 200, "audio/wav", audio.getvalue(), {}
     report = "<script>fetch('/report?c='+encodeURIComponent(document.cookie))</script>"
+    # Archive character pages load a voice sample and can open a 3D viewer.
+    # A missing GStreamer element can terminate WebKit even before playback.
+    if path == "/users":
+        report += """<audio preload="metadata" onloadedmetadata="fetch('/report?audio')" src="/sample.wav"></audio>
+          <script>
+          const gl = document.createElement('canvas').getContext('webgl2');
+          if (gl) gl.clear(gl.COLOR_BUFFER_BIT);
+          requestAnimationFrame(()=>requestAnimationFrame(()=>fetch('/report?paint')));
+          </script>"""
     return 200, "text/html", page(PODS, "PODS " + path, "/next", report), {}
 
 
@@ -336,6 +353,8 @@ def main():
     state.write_text(json.dumps({"url": pods.url, "token": TOKEN, "theme": "light"}))
     check("program: opens Pod Programs at the path with the session cookie",
           wait(lambda: pods.saw(r"^/users$", lambda h: f"lunar_tools={TOKEN}" in h.get("Cookie", "") and "lunar_theme=light" in h.get("Cookie", "")), 15), pods.requests)
+    check("program: audio metadata loads", wait(lambda: pods.saw(r"^/report\?audio$"), 15))
+    check("program: paints after probing WebGL", wait(lambda: pods.saw(r"^/report\?paint$"), 10))
     check("program: Pod Programs is drawn", wait(lambda: pixel(g["x"] + 600, g["y"] + 100, "program") == PODS, 15))
     check("program: the page reads the theme cookie but not the session one",
           wait(lambda: pods.saw(r"^/report\?c=.*lunar_theme"), 10) and not pods.saw(r"^/report\?c=.*lunar_tools"), pods.requests[-3:])
