@@ -300,8 +300,7 @@ void prepare(Object cam) {
     static const auto count=icall<int(*)()>("UnityEngine.Time::get_frameCount");
     if(supersample()){
         // The scale is read after culling and holds for this camera only (restore puts it back).
-        // The final pass's viewport is set to the window's size in FsrFinalViewport: the game's
-        // pipeline would otherwise draw the larger picture at its own size, past the window.
+        // LWRP's final blit shrinks the larger picture to the window.
         camera=cam; frame.width=width; frame.height=height;
         std::memcpy(&originalScale,static_cast<char*>(asset)+0x48,sizeof(float));
         originalDepth=*(static_cast<uint8_t*>(asset)+0x38);
@@ -355,6 +354,43 @@ void status(const char *format,...) {
 void disable(const char *reason) {
     if(!failed.exchange(true))status("FSR disabled: %s",reason);
 }
+
+// Supersampling: the post-processing stack draws its last pass with the camera's own pixel
+// rectangle as the viewport, into a colour texture that the render scale made larger, so the
+// finished picture fills only a corner of it. That last draw is given the texture's size.
+// A command buffer says nothing of which draw is its last, so the place is learned from the
+// frame before: after the stack's passes change, one frame goes uncorrected.
+struct PostBuffer {Object cmd{}; std::wstring name; int draws=0;} post;
+std::map<std::wstring,int> lastPostDraw;
+Object namedCmd{}; bool namedPost=false;
+bool postProcessing(Object cmd) {
+    if(cmd!=namedCmd){
+        static const auto name=icall<Object(*)(Object)>("UnityEngine.Rendering.CommandBuffer::get_name");
+        auto pass=text(name(cmd));
+        std::transform(pass.begin(),pass.end(),pass.begin(),::towlower);
+        namedCmd=cmd; namedPost=pass.find(L"postprocessing")!=pass.npos;
+        if(namedPost){post.cmd=cmd; post.name=pass; post.draws=0;}
+    }
+    return namedPost;
+}
+void supersampleDraw(Object cmd) {
+    if(!postProcessing(cmd) || cmd!=post.cmd)return;
+    const auto learned=lastPostDraw.find(post.name);
+    if(learned!=lastPostDraw.end() && learned->second==post.draws){
+        static const auto set=icall<void(*)(Object,const float*)>("UnityEngine.Rendering.CommandBuffer::SetViewport_Injected");
+        const float scale=supersample()/100.f;
+        const float viewport[]={0.f,0.f,float(int(frame.width*scale)),float(int(frame.height*scale))};
+        set(cmd,viewport);
+    }
+    ++post.draws;
+}
+void supersampleExecuted(Object cmd) {
+    if(cmd && cmd==post.cmd){
+        if(post.draws)lastPostDraw[post.name]=post.draws-1;
+        post=PostBuffer{};
+    }
+    namedCmd=nullptr;
+}
 extern "C" __declspec(dllexport) void FsrBeforeCull(Object cam) {
     try {prepare(cam);} catch(const std::exception& error){disable(error.what());}
 }
@@ -367,7 +403,7 @@ extern "C" __declspec(dllexport) const Target* FsrSetTexture(Object cmd,int id,c
         auto pass=text(name(cmd));
         std::transform(pass.begin(),pass.end(),pass.begin(),::towlower);
         if(pass.find(L"final")==pass.npos || pass.find(L"blit")==pass.npos)return target;
-        if(supersample()){command=cmd;return target;} // the scene as LWRP drew it; only the viewport is ours
+        if(supersample()){command=cmd;return target;} // the scene as LWRP drew it; the buffer is kept so that its run ends the camera
         restoreRect();
         source=*target;
         static bool identified=false;
@@ -398,6 +434,7 @@ extern "C" __declspec(dllexport) const Target* FsrSetTexture(Object cmd,int id,c
 // fullscreen mesh in LWRP's final pass must cover the camera output even if
 // Unity retained the last staging viewport across a target switch or resize.
 extern "C" __declspec(dllexport) void FsrFinalViewport(Object cmd) {
+    if (supersample()) { if (camera) supersampleDraw(cmd); return; }
     if (!camera || !command || cmd != command) return;
     static const auto set = icall<void(*)(Object,const float*)>(
         "UnityEngine.Rendering.CommandBuffer::SetViewport_Injected");
@@ -433,6 +470,7 @@ extern "C" __declspec(dllexport) Object FsrDrawProperties(Object cmd,Object bloc
 }
 extern "C" __declspec(dllexport) void FsrExecute(Object cmd) {
     // A submit also closes the camera scope when a renderer skips its final blit.
+    if(supersample())supersampleExecuted(cmd);
     if(camera && (!cmd || cmd==command))restore();
     static bool retired=false;
     if(!cmd && failed.load(std::memory_order_acquire) && !retired){
