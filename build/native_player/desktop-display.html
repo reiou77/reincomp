@@ -70,19 +70,12 @@
       <p>It is for a graphics driver that crashes the game or shows a black screen. The renderer changes the next time the game starts.</p>
     </div>
     {% endif %}
-    {% if supersampling %}
-    <div class="setting">
-      <label for="supersample">Supersampling</label>
-      <select id="supersample" name="supersample">
-        {% for value, title in supersampling %}<option value="{{ value }}"{% if settings.supersample == value %} selected{% endif %}>{{ title }}</option>{% endfor %}
-      </select>
-      <p>Draws the 3D scene larger than the window and shrinks it, which smooths jagged edges. It costs that many more pixels every frame, and is left out while an upscaler or Software rendering is chosen.</p>
-    </div>
-    {% endif %}
     {% if upscalers|length > 1 %}
     <div id="upscaler"{% if settings.renderer == "software" %} hidden{% endif %}>
     {{ choice("upscale", "pods.display.upscaling", upscalers) }}
-    {% set modes = ["Native AA", "Quality", "Balanced", "Performance", "Ultra Performance"] %}
+    {% set modes = [t("pods.display.option.fsr_quality_0", default="Native AA"), t("pods.display.option.fsr_quality_1", default="Quality"),
+                    t("pods.display.option.fsr_quality_2", default="Balanced"), t("pods.display.option.fsr_quality_3", default="Performance"),
+                    t("pods.display.option.fsr_quality_4", default="Ultra Performance")] %}
     <div id="fsr-controls"{% if settings.upscale == "off" %} hidden{% endif %}>
       <p id="upscale-note">FSR 4 runs on Radeon RX 6000 cards and newer, and DLSS on GeForce RTX cards. On other GPUs they use FSR 3.1.</p>
       <div class="setting"><label for="fsr-quality">Quality</label>
@@ -233,6 +226,19 @@
       document.getElementById("shadow-reset").onclick = () => preset(0, 100, 0);
     })();
   </script>
+  {% if supersampling %}
+  <div class="panel dp-sampling">
+    <div class="setting">
+      <label for="supersample">{{ t("pods.display.supersampling", default="Supersampling") }}
+        <details class="info"><summary aria-label="{{ t("common.more_information") }}">i</summary><div>{{ t("pods.display.supersampling_info", default="Not recommended. Supersampling renders the 3D scene above the window resolution and scales it back down to smooth edges. At 1.5× the GPU draws 2.25× as many pixels per frame. At 2× it draws 4× as many, which can lower the frame rate. An upscaler or software rendering overrides this setting.") }}</div></details>
+        <small class="dp-caution">{{ t("pods.display.supersampling_warning", default="Not recommended") }}</small>
+      </label>
+      <select id="supersample" name="supersample">
+        {% for value, title in supersampling %}<option value="{{ value }}"{% if settings.supersample == value %} selected{% endif %}>{{ t("pods.display.option.supersample_" ~ value, default=title) }}</option>{% endfor %}
+      </select>
+    </div>
+  </div>
+  {% endif %}
   <div class="actions"><button type="submit">{{ t("common.save") }}</button></div>
 </form>
 {% endblock %}

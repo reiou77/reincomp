@@ -221,7 +221,6 @@ func runLinux(root string, options linuxOptions) error {
 		window = false
 	}
 	view := filepath.Join(l.data, "bunker-view.json")
-	os.Remove(view)
 	if window {
 		assets, dump := l.assets, ""
 		switch kind {
@@ -552,21 +551,6 @@ func linuxDisplayMode() (int, int, int) {
 		}
 	}
 	return 0, 0, 0
-}
-
-var portConflict = regexp.MustCompile(`\bPort (\d+) is already used\b`)
-
-func linuxServerFailure(log string) error {
-	detail := ""
-	if content, err := os.ReadFile(log); err == nil {
-		content = content[max(0, len(content)-2048):]
-		lines := strings.Split(strings.TrimSpace(string(content)), "\n")
-		detail = lines[len(lines)-1]
-	}
-	if conflict := portConflict.FindStringSubmatch(detail); conflict != nil {
-		detail = "Port " + conflict[1] + " is already in use. Choose another asset port under ⋮ → Modify server, or run ./Play.sh --server-ports."
-	}
-	return fmt.Errorf("Lunar Tear could not start.\n%s\nSee %s", detail, log)
 }
 
 func readLinuxAssetPort(data string) (int, error) {

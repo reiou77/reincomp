@@ -101,6 +101,8 @@ func stageResources(mode, source, stage string) error {
 	return nil
 }
 
+var launcherHome func(data, assets, tools string) string
+
 func main() {
 	args := os.Args[1:]
 	if len(args) == 3 && (args[0] == "stage-folder" || args[0] == "stage-in-place" || args[0] == "stage-link") {
@@ -120,6 +122,13 @@ func main() {
 	message := "Invalid Archive converter arguments"
 	if len(args) >= 3 {
 		switch args[0] {
+		case "launcher-home":
+			if len(args) == 4 {
+				if launcherHome != nil {
+					fmt.Print(launcherHome(args[1], args[2], args[3]))
+				}
+				return
+			}
 		case "decode":
 			if len(args) == 4 {
 				if size, err := strconv.Atoi(args[3]); err == nil {

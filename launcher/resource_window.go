@@ -32,6 +32,7 @@ func validAssetPort(port int) bool { return port >= baseAssetPort && port <= 655
 
 type launcherPreferences struct {
 	Theme       string `json:"theme"`
+	NewDesign   bool   `json:"newDesign"`
 	Updates     bool   `json:"updates"`
 	AutoInstall bool   `json:"autoInstall"`
 	Skipped     string `json:"skipped,omitempty"`
@@ -84,7 +85,61 @@ func (p launcherPreferences) save(data string) error {
 	return os.Rename(path+".part", path)
 }
 
+// A long-lived editor may start before the player selects an appearance.
+// Publish a fresh handoff for both native views whenever that setting changes.
+// Only the window that started this session may replace its handoff file.
+type programView struct {
+	path  string
+	URL   string `json:"url"`
+	Token string `json:"token"`
+	Theme string `json:"theme"`
+}
+
+func (v *programView) save(theme string) error {
+	next := *v
+	next.Theme = theme
+	raw, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	tmp := v.path + ".part"
+	if err := os.WriteFile(tmp, raw, 0600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, v.path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	v.Theme = theme
+	return nil
+}
+
+func (w *resourceWindow) publishProgram(data, path, url, token string) error {
+	view := &programView{path: path, URL: url, Token: token}
+	if w != nil {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+	}
+	if err := view.save(readLauncherPreferences(data).Theme); err != nil {
+		return err
+	}
+	if w != nil {
+		w.view = view
+	}
+	return nil
+}
+
+func (w *resourceWindow) removeProgram(path string) {
+	if w != nil {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.view = nil
+	}
+	os.Remove(path)
+}
+
 type resourceWindow struct {
+	view                                        *programView
 	handle                                      string
 	homeURL                                     string
 	input                                       io.WriteCloser
@@ -102,6 +157,15 @@ type resourceWindow struct {
 	checkHost                                   string // a server on another computer, at checkPort
 	checkPort                                   int
 	assetRoot                                   string
+	pendingProgram                              string
+	blocked                                     *blockedStart
+	attempt                                     int
+}
+
+type blockedStart struct {
+	Attempt int    `json:"attempt"`
+	Port    int    `json:"port"`
+	Program string `json:"program,omitempty"`
 }
 
 func (w *resourceWindow) send(line string) { fmt.Fprintln(w.input, line) }
@@ -109,16 +173,65 @@ func (w *resourceWindow) send(line string) { fmt.Fprintln(w.input, line) }
 // The caller holds mu and has checked that the game files are ready.
 func (w *resourceWindow) launch(path string) {
 	if !w.services {
+		w.blocked = nil
+		w.status = ""
 		w.services = true
 		w.startServices <- struct{}{}
 	}
+	// Do not let the helper read another session's bunker-view.json
+	// while this session is still waiting for its server.
+	if !w.running {
+		w.pendingProgram = path
+	}
 	if path != "" {
-		w.send("program " + path)
+		if w.running {
+			w.send("program " + path)
+		} else {
+			w.status = "Starting Lunar Tear…"
+		}
 		return
 	}
 	w.deployed = true
 	w.status = "Starting the game…"
 	close(w.deploy)
+}
+
+func (w *resourceWindow) servicesStarted() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.running = true
+	if w.pendingProgram != "" {
+		w.status = ""
+		w.send("program " + w.pendingProgram)
+		w.pendingProgram = ""
+	}
+}
+
+// The session loop has stopped waiting on the old deploy channel. A failed
+// Deploy already closed it, so a retry must have a fresh one.
+func (w *resourceWindow) resetServices() {
+	w.services, w.running, w.busy, w.deployed = false, false, false, false
+	w.checkURL, w.checkToken, w.checkHost, w.checkPort = "", "", "", 0
+	w.pendingProgram, w.blocked = "", nil
+	w.deploy = make(chan struct{})
+}
+
+func (w *resourceWindow) startBlocked(port busyServerPort) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	path := w.pendingProgram
+	w.resetServices()
+	w.attempt++
+	w.blocked = &blockedStart{Attempt: w.attempt, Port: int(port), Program: path}
+	w.status = port.Error()
+}
+
+func (w *resourceWindow) servicesStopped() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.resetServices()
+	w.send("reset-program")
+	w.status = "Lunar Tear is stopped."
 }
 
 // A Win32 setup window uses the same pickers, import worker and deploy channel
@@ -247,6 +360,9 @@ func startLauncher(root, server, assets, master, dump string, ready, inGameOnly 
 	w.stopServices = make(chan struct{}, 1)
 	manual := filepath.Join(l.data, "manual-deploy")
 	save := filepath.Join(l.serverData(), "game.db")
+	// State is polled often. Keep classic launches off the overview path
+	// without rereading the preferences or inspecting the artwork each tick.
+	newDesign := readLauncherPreferences(l.data).NewDesign
 	opened := make(chan string, 1)
 	managed := l.assets
 	lastLink := filepath.Join(l.data, "resource-link.txt")
@@ -333,6 +449,7 @@ func startLauncher(root, server, assets, master, dump string, ready, inGameOnly 
 				}
 				var change struct {
 					Theme       *string
+					NewDesign   *bool
 					Updates     *bool
 					AutoInstall *bool
 					Skipped     *string
@@ -351,6 +468,9 @@ func startLauncher(root, server, assets, master, dump string, ready, inGameOnly 
 						http.Error(out, "Invalid theme", 400)
 						return
 					}
+				}
+				if change.NewDesign != nil {
+					p.NewDesign = *change.NewDesign
 				}
 				if change.Updates != nil {
 					p.Updates = *change.Updates
@@ -384,6 +504,16 @@ func startLauncher(root, server, assets, master, dump string, ready, inGameOnly 
 					http.Error(out, err.Error(), 500)
 					return
 				}
+				if change.Theme != nil && w.view != nil && w.view.Theme != p.Theme {
+					if err := w.view.save(p.Theme); err != nil {
+						http.Error(out, err.Error(), 500)
+						return
+					}
+				}
+				if w.blocked != nil && (change.AssetPort != nil || change.ServerHost != nil) {
+					w.blocked = nil
+					w.status = ""
+				}
 				if p.ServerHost != host {
 					// A server on another computer has the game files.
 					w.verified = p.ServerHost != "" || resourcesReady(w.assetRoot)
@@ -392,6 +522,7 @@ func startLauncher(root, server, assets, master, dump string, ready, inGameOnly 
 				http.Error(out, "Method", 405)
 				return
 			}
+			newDesign = p.NewDesign
 			out.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(out).Encode(p)
 		case "check-server":
@@ -451,6 +582,8 @@ func startLauncher(root, server, assets, master, dump string, ready, inGameOnly 
 			}
 			out.Header().Set("Content-Type", "text/html; charset=utf-8")
 			out.Write(page)
+		case "overview":
+			w.serveOverview(l, out, r)
 		case "state":
 			if r.Method != http.MethodGet {
 				http.Error(out, "Method", 405)
@@ -460,15 +593,24 @@ func startLauncher(root, server, assets, master, dump string, ready, inGameOnly 
 			defer w.mu.Unlock()
 			out.Header().Set("Content-Type", "application/json")
 			var size int64
-			if s, err := os.Stat(save); err == nil {
+			var revision string
+			s, _ := os.Stat(save)
+			if s != nil {
 				size = s.Size()
+			}
+			if newDesign && !w.busy && w.checkHost == "" {
+				revision = l.overviewRevision(w.assetRoot, s)
+				if !w.verified {
+					revision = "setup." + revision
+				}
 			}
 			var updatePage string
 			if w.update != nil {
 				updatePage = w.update.page
 			}
 			json.NewEncoder(out).Encode(map[string]any{"message": w.status, "ready": w.verified, "busy": w.busy, "deployed": w.deployed,
-				"services": w.services, "running": w.running, "saveBytes": size, "archiveBytes": archiveSize(root), "autoDeploy": !regularFile(manual),
+				"services": w.services, "running": w.running, "saveBytes": size, "overview": revision, "blocked": w.blocked,
+				"archiveBytes": archiveSize(root), "autoDeploy": !regularFile(manual),
 				"portableUpdate": portableUpdate, "updating": w.update != nil, "updatePage": updatePage})
 		case "logs.zip":
 			serveLogArchive(out, r, root)
@@ -791,6 +933,58 @@ func startLauncher(root, server, assets, master, dump string, ready, inGameOnly 
 
 var releaseTag = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+$`)
 
+// The launcher is a private, read-only client of Bunker's shared renderer.
+// Older helpers can decline a request and keep the original page.
+func (w *resourceWindow) serveOverview(l layout, out http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(out, "Method", http.StatusMethodNotAllowed)
+		return
+	}
+	w.mu.Lock()
+	ready := !w.busy && w.checkHost == ""
+	assets := w.assetRoot
+	w.mu.Unlock()
+	prefs := readLauncherPreferences(l.data)
+	if !ready || !prefs.NewDesign || prefs.ServerHost != "" {
+		out.WriteHeader(http.StatusNoContent)
+		return
+	}
+	// Do not hold the window lock while opening SQLite or decoding game art.
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, l.archive, "launcher-home", l.serverData(), assets, filepath.Join(l.data, "pods"))
+	hideHelperWindow(cmd)
+	page, err := cmd.Output()
+	if err != nil || len(page) == 0 {
+		out.WriteHeader(http.StatusNoContent)
+		return
+	}
+	out.Header().Set("Content-Type", "text/html; charset=utf-8")
+	out.Write(page)
+}
+
+// A revision lets a returning launcher pick up edits without decoding assets
+// on every poll. SQLite writes to the WAL while Lunar Tear is running.
+func (l layout) overviewRevision(assets string, db os.FileInfo) string {
+	rev := "guest"
+	if db != nil && db.Size() > 0 {
+		rev = strconv.FormatInt(db.ModTime().UnixNano(), 36)
+	}
+	for _, file := range []string{
+		filepath.Join(l.serverData(), "game.db-wal"),
+		filepath.Join(l.serverData(), "calendar.json"),
+		filepath.Join(l.data, "pods", "patcher", "active.json"),
+		filepath.Join(assets, "assets", "release", masterName),
+		filepath.Join(assets, "translation", "active.json"),
+	} {
+		rev += "."
+		if st, err := os.Stat(file); err == nil {
+			rev += strconv.FormatInt(st.ModTime().UnixNano(), 36)
+		}
+	}
+	return rev
+}
+
 func archiveSize(root string) int64 {
 	if stat, err := os.Stat(filepath.Join(at(root).data, "archive", "archive.db")); err == nil {
 		return stat.Size()
@@ -800,7 +994,7 @@ func archiveSize(root string) int64 {
 
 func programPath(path string) bool {
 	switch path {
-	case "/", "/bunker/archive", "/patcher", "/users", "/backups", "/display", "/language", "/gacha", "/mods", "/gift", "/decks", "/items", "/costumes", "/weapons", "/upgrades", "/memoirs", "/story":
+	case "/", "/bunker/archive", "/patcher", "/users", "/backups", "/display", "/controller", "/language", "/textures", "/gacha", "/mods", "/gift", "/decks", "/items", "/costumes", "/weapons", "/upgrades", "/memoirs", "/story", "/missions":
 		return true
 	}
 	return false

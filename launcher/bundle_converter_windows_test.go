@@ -26,7 +26,7 @@ func TestConverterSurvivesEditorStartupFailure(t *testing.T) {
 	defer stop()
 	state := filepath.Join(data, "editor.json")
 	stopEditor := servePods(root, filepath.Join(root, "pods"), data, filepath.Join(data, "missing-assets"),
-		"test", "http://127.0.0.1:1", state, nil)
+		"test", "http://127.0.0.1:1", state, nil, nil)
 	defer stopEditor()
 
 	waitFile := func(path string) []byte {

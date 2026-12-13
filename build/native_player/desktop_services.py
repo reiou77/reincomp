@@ -23,6 +23,33 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import desktop_display
 
 
+def new_design(data):
+    """Read on each page visit, including after a switch during play."""
+    try:
+        settings = json.loads((data / 'launcher.json').read_bytes())
+    except (OSError, ValueError):
+        return False
+    return isinstance(settings, dict) and settings.get('newDesign') is True
+
+
+# Same positive list as ArchiveLinks.java and LunarTools.m. Treat the full
+# path and encoded query as one destination so a record lookup survives.
+ARCHIVE_LINK = re.compile(
+    r"/schedule/(?:summon|event|shop)/[0-9]+|/(?:costume|companion)/[a-z0-9_]+"
+    r"|/characters/[0-9]+|/characters\?tab=companions|/story/main/[0-9]+/[0-9]+|/story/(?:eid|lid|cid|vid|sid)/[a-zA-Z0-9_]+"
+    r"|/records\?tab=(?:weapons|memoirs|debris|reports|archives)&q=[A-Za-z0-9%._~-]+|/search\?q=[A-Za-z0-9%._~-]+"
+    r"|/schedule\?tab=(?:summons|events(?:&group=(?:Record|Variation|Special))?|shops|other&group=(?:arena|pass|hunt|campaigns|login|fortune|comeback))"
+    r"|/records\?tab=(?:weapons|memoirs|debris|reports|archives)|/(?:characters|story|schedule|records|music|gallery|movies)|/"
+)
+
+
+def archive_path(path, query):
+    if "%" in path or "?" in path or "#" in path:
+        return None
+    destination = "/" + path + ("?" + query if query else "")
+    return destination if ARCHIVE_LINK.fullmatch(destination) else None
+
+
 def install_player_restart(control):
     """Keep the authenticated editor alive across changes that close the game on Android."""
     original_guard = android_runtime.install_game_guard
@@ -89,6 +116,13 @@ def main():
     def original_master(asset_root, archive_root):
         return (editor_master, True) if editor_master.is_file() else upstream_original(asset_root, archive_root)
     android_archive.original_master = original_master
+    create_archive = android_archive.create_app
+    def archive_with_preference(*args, **kwargs):
+        app = create_archive(*args, **kwargs)
+        app.state.summon_list = argument('--data')/'summon-list.json'
+        app.state.new_design = lambda: new_design(data)
+        return app
+    android_archive.create_app = archive_with_preference
     lock = threading.Lock()
     def archive():
         with lock:
@@ -100,6 +134,7 @@ def main():
     def app_with_archive(token, origin):
         desktop_display.install(os.environ.get('REINCOMP_PLAYER_CONTROL'), os.environ.get('BUNKER_CONTROL_TOKEN', ''))
         app = original(token, origin)
+        app.state.new_design = lambda: new_design(data)
         # This player has the controller's direct buttons and their keys: Pod Programs shows its Controller page.
         app.state.desktop_controller = 'windows'
         # This player flies the camera (Bunker's free_cam.c, desktop-input.h): Pod Programs > Mods offers the switch.
@@ -110,10 +145,11 @@ def main():
         async def open_archive(request: Request, path: str = ''):
             if request.headers.get('host') != origin.split('//', 1)[1] or not hmac.compare_digest(request.cookies.get('lunar_tools',''), token):
                 return PlainTextResponse('Forbidden', status_code=403)
-            if path and not re.fullmatch(r'schedule/(summon|event)/[0-9]+', path):
+            destination = archive_path(path, request.url.query)
+            if destination is None:
                 return PlainTextResponse('Unknown Archive link', status_code=404)
             session = await run_in_threadpool(archive)
-            response = RedirectResponse(session['url']+'/'+path)
+            response = RedirectResponse(session['url']+destination)
             response.set_cookie('lunar_archive', session['token'], httponly=True, samesite='strict')
             return response
         return app

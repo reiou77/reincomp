@@ -43,6 +43,26 @@ With auto-deploy off, it opens the launcher and waits for Deploy. Use
 `"Nier Reincarnation.exe" -launcher` to open it explicitly. The Pod Programs
 row opens the shared dashboard with Display, Summon Rates and the save editors.
 The Archive has its own row on the launcher.
+
+The original layout is the default. With a matching Bunker build, open
+**⋮ → Use new design** to switch the launcher, Pod Programs and Archive.
+The setting also applies before file setup and before sign-in. Open
+**Options** in the new header to switch back. The `newDesign` preference
+in `launcher.json` is independent of the theme and auto-deploy settings.
+
+Choose game files on first launch. Once files are installed the guest
+overview offers Deploy, Pod Programs and Archive. A local player adds
+balances, progress, party and collection shortcuts. **System** opens the
+game file, Lunar Tear, save backup, Archive and motion controls. Press
+**Enter** to deploy or **Esc** to dismiss System. The existing host controls
+handle file transfers, connection errors and remote play.
+
+If a local port is busy, close the other game or local server and select
+**Try again**. The launcher retries Deploy or the page you selected. For
+two separate installations, **Modify server** lets you set a different
+asset port for the second one. The game and account ports move with it.
+On Linux without a launcher window, use `./Play.sh --server-ports`.
+
 Options includes save import and export, master-data import, auto-deploy,
 theme, server status and the log. During play, press **Ctrl+B → Options → Stop
 Lunar Tear**. Confirm to close the game and return to the launcher with the

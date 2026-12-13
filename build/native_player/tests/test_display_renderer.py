@@ -55,10 +55,10 @@ def stand_in_display(folder):
                 settings[key.strip()] = value.strip()
         return settings
 
-    def write_settings(fps, resolution, screen, path, textures, idle, shadows, reflections, bloom, upscale):
+    def write_settings(fps, resolution, screen, path, textures, idle, heat, shadows, reflections, bloom, upscale):
         if upscale not in dict(display.UPSCALE):
             raise ValueError("unknown setting")
-        path.write_text(f"fps={fps}\nresolution={resolution}\nscreen={screen}\ntextures={textures}\nidle={idle}\n"
+        path.write_text(f"fps={fps}\nresolution={resolution}\nscreen={screen}\ntextures={textures}\nidle={idle}\nheat={heat}\n"
                         f"shadows={shadows}\nreflections={reflections}\nbloom={bloom}\nupscale={upscale}\n")
 
     display.parse_settings, display.write_settings = parse_settings, write_settings
@@ -68,7 +68,7 @@ def stand_in_display(folder):
     (templates/"base.html").write_text("{% block content %}{% endblock %}")
     (templates/"desktop-display.html").write_text(PAGE.read_text())
     display.templates = Jinja2Templates(directory=str(templates))
-    display.templates.env.globals["t"] = lambda key, **_: key
+    display.templates.env.globals["t"] = lambda key, default=None, **_: default or key
     text = types.ModuleType("bunker_text")
     text.t = lambda key, **_: key
     return display, text
@@ -95,6 +95,13 @@ class RendererPage(unittest.TestCase):
 
     def form(self, **changes):
         return {"fps": "144", "resolution": "default", "textures": "full", "upscale": "dlss", "window_mode": "windowed", **changes}
+
+    def test_keeps_frame_rate_by_default_and_saves_explicit_idle_choice(self):
+        client = self.page()
+        client.post("/display", data=self.form())
+        self.assertIn("idle=off\nheat=off\n", self.conf.read_text())
+        client.post("/display", data=self.form(idle="on"))
+        self.assertIn("idle=on\nheat=off\n", self.conf.read_text())
 
     def test_gpu_is_the_default(self):
         html = self.page().get("/display").text
@@ -270,12 +277,19 @@ class RendererPage(unittest.TestCase):
     def test_supersampling_is_offered_with_the_plugin_and_off_by_default(self):
         html = self.page().get("/display").text
         self.assertIn('<select id="supersample" name="supersample">', html)
+        self.assertLess(html.index('id="fsr-sharpness"'), html.index('id="supersample"'))
+        self.assertLess(html.index('id="hdr-settings"'), html.index('id="supersample"'))
+        row = html.split('for="supersample"', 1)[1].split('</label>', 1)[0]
+        self.assertIn('<details class="info">', row)
+        self.assertIn('Not recommended', row)
+        self.assertIn('4×', row.split('</details>', 1)[0])
         self.assertIn('<option value="off" selected>Off</option>', html)
         self.assertIn('<option value="150">1.5× the window</option>', html)
         self.assertIn('<option value="200">2× the window</option>', html)
 
-    def test_supersampling_is_not_offered_without_the_plugin(self):
-        self.assertNotIn('name="supersample"', self.page(upscalers=False).get("/display").text)
+    def test_windows_supersampling_is_not_offered_without_the_plugin(self):
+        with mock.patch.object(sys, "platform", "win32"):
+            self.assertNotIn('name="supersample"', self.page(upscalers=False).get("/display").text)
 
     def test_supersampling_is_offered_on_linux_where_the_player_itself_does_it(self):
         with mock.patch.object(sys, "platform", "linux"):

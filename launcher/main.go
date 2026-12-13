@@ -178,7 +178,6 @@ func run(root, resourceDir, assets, fps, render string, prepareOnly, fullscreen,
 	}
 	var setup *resourceWindow
 	view := filepath.Join(data, "bunker-view.json")
-	os.Remove(view)
 	// A server on another computer has the game files.
 	readyFiles := resourcesReady(assets) || desktop && readLauncherPreferences(data).ServerHost != ""
 	if desktop && readyFiles && !showLauncher && !regularFile(filepath.Join(data, "manual-deploy")) {
@@ -233,6 +232,25 @@ func playSessions(root, data, assets, game, server, view, native, apk, fps, rend
 			}
 		}
 		err := serveAndPlay(root, data, assets, game, server, view, native, apk, fps, render, desktop, fullscreen, setup)
+		var conflict busyServerPort
+		if desktop && errors.As(err, &conflict) {
+			// Auto deploy may have skipped the Windows launcher. A direct Linux
+			// start can be headless or explicitly requested with --no-launcher.
+			if setup == nil {
+				if linuxPlayer {
+					return fmt.Errorf("%w\nYou can also run ./Play.sh --server-ports.", conflict)
+				}
+				if !regularFile(at(root).window) {
+					return err
+				}
+				setup, e = startLauncher(root, server, assets, "", "", true, false, nil)
+				if e != nil {
+					return errors.Join(err, e)
+				}
+			}
+			setup.startBlocked(conflict)
+			continue
+		}
 		// The in-game menu lives inside Unity. Restore a standalone launcher
 		// to show update progress or allow file changes after a manual stop.
 		if errors.Is(err, errReturnToLauncher) {
@@ -273,16 +291,7 @@ func playSessions(root, data, assets, game, server, view, native, apk, fps, rend
 		if !errors.Is(err, errStoppedFromLauncher) {
 			return err
 		}
-		setup.mu.Lock()
-		setup.services = false
-		setup.running = false
-		setup.busy = false
-		setup.checkURL = ""
-		setup.checkToken = ""
-		setup.checkHost = ""
-		setup.send("reset-program")
-		setup.status = "Lunar Tear is stopped."
-		setup.mu.Unlock()
+		setup.servicesStopped()
 	}
 }
 
@@ -292,7 +301,6 @@ var errReturnToLauncher = errors.New("return to the launcher after stopping the 
 func serveAndPlay(root, data, assets, game, server, view, native, apk, fps, render string, desktop, fullscreen bool, setup *resourceWindow) (result error) {
 	// The Bunker's pages (Pod Programs) are served when the pods folder is there.
 	l := at(root)
-	keepPreviousRun(l.logFolders(root)...)
 	host := ""
 	if desktop { // as the asset port, for the desktop players
 		host = readLauncherPreferences(data).ServerHost
@@ -315,6 +323,15 @@ func serveAndPlay(root, data, assets, game, server, view, native, apk, fps, rend
 			host, assetPort, hosted = at, port, true
 		}
 	}
+	// Leave a live session's logs and Pod Programs endpoint alone when
+	// another copy of the launcher tries to start on the same ports.
+	if desktop && host == "" {
+		if err := checkLocalPorts(assetPort); err != nil {
+			return err
+		}
+	}
+	keepPreviousRun(l.logFolders(root)...)
+	os.Remove(view)
 	if host == "" {
 		if err := installBundledNotices(root, assets); err != nil {
 			return err
@@ -420,10 +437,7 @@ func serveAndPlay(root, data, assets, game, server, view, native, apk, fps, rend
 		select {
 		case line := <-ready:
 			if !strings.Contains(line, "\"game\"") {
-				if l.linux {
-					return linuxServerFailure(log.Name())
-				}
-				return fmt.Errorf("The server did not start. See %s.", log.Name())
+				return localServerFailure(log.Name(), l.linux)
 			}
 		case <-time.After(3 * time.Minute):
 			return fmt.Errorf("The server took too long to start. See %s.", log.Name())
@@ -453,7 +467,7 @@ func serveAndPlay(root, data, assets, game, server, view, native, apk, fps, rend
 		case address = <-control:
 		case <-time.After(30 * time.Second):
 		}
-		stop := servePods(root, pods, data, assets, token, address, view, session)
+		stop := servePods(root, pods, data, assets, token, address, view, session, setup)
 		defer stop()
 		if setup != nil {
 			setup.mu.Lock()
@@ -463,19 +477,16 @@ func serveAndPlay(root, data, assets, game, server, view, native, apk, fps, rend
 	} else if pods != "" {
 		// Pod Programs run beside the server, on 8090 plus the port offset, forwarded from here. The game
 		// wants a token in the file; the server's pages ask for none.
-		b, _ := json.Marshal(map[string]string{"url": "http://127.0.0.1:" + strconv.Itoa(assetPort-baseAssetPort+8090),
-			"token": token, "theme": readLauncherPreferences(data).Theme})
-		if err := os.WriteFile(view, b, 0o600); err != nil {
+		address := "http://127.0.0.1:" + strconv.Itoa(assetPort-baseAssetPort+8090)
+		if err := setup.publishProgram(data, view, address, token); err != nil {
 			return err
 		}
-		defer os.Remove(view)
+		defer setup.removeProgram(view)
 	}
 	if setup != nil {
 		// Pre-game editor requests may pause/resume Lunar Tear or change display
 		// settings. The player starts only through the launcher's Deploy action.
-		setup.mu.Lock()
-		setup.running = true
-		setup.mu.Unlock()
+		setup.servicesStarted()
 		for waiting := true; waiting; {
 			select {
 			case <-setup.done:
@@ -849,17 +860,14 @@ func startBundleConverter(root, data string) (func(), error) {
 
 // servePods starts the Bunker's pages (Pod Programs) beside the server and
 // writes where they are to STATE, which the game reads when Ctrl+B is pressed:
-// {"url","token"}, or {"error"} when they did not start. The game does not
+// {"url","token","theme"}, or {"error"} when they did not start. The game does not
 // wait for it. The returned function stops the pages.
-func servePods(root, pods, data, assets, token, url, state string, session *playerSession) func() {
-	report := func(answer any) {
-		b, _ := json.Marshal(answer)
+func servePods(root, pods, data, assets, token, url, state string, session *playerSession, setup *resourceWindow) func() {
+	fail := func(text string) {
+		b, _ := json.Marshal(map[string]string{"error": text + " See pods.log in the data folder."})
 		if os.WriteFile(state+".part", b, 0o600) == nil {
 			os.Rename(state+".part", state)
 		}
-	}
-	fail := func(text string) {
-		report(map[string]string{"error": text + " See pods.log in the data folder."})
 	}
 	l := at(root)
 	master := originalMaster(root, data, assets)
@@ -906,8 +914,8 @@ func servePods(root, pods, data, assets, token, url, state string, session *play
 		line, _ := bufio.NewReader(out).ReadString('\n')
 		if json.Unmarshal([]byte(line), &answer) != nil || answer.URL == "" {
 			fail("The Bunker did not start.")
-		} else {
-			report(map[string]string{"url": answer.URL, "token": answer.Token, "theme": readLauncherPreferences(data).Theme})
+		} else if err := setup.publishProgram(data, state, answer.URL, answer.Token); err != nil {
+			fail("The Bunker could not write the editor settings.")
 		}
 		io.Copy(io.Discard, out)
 	}()
@@ -922,7 +930,7 @@ func servePods(root, pods, data, assets, token, url, state string, session *play
 			<-done
 		}
 		log.Close()
-		os.Remove(state)
+		setup.removeProgram(state)
 	}
 }
 

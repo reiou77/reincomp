@@ -189,7 +189,9 @@ def build_windows_server(go, source, work, destination, env):
     original = (source/'internal/masterdata/memorydb/memorydb.go').resolve()
     code = original.read_text(encoding='utf-8')
     replacements = (
-        ('file *os.File', 'file *bytes.Reader'),
+        # The server owns a memory snapshot, while the launcher briefly
+        # opens its own file. The shared table decoder only needs ReadAt.
+        ('file *os.File', 'file io.ReaderAt'),
         ('defer func() {\n\t\tif err != nil {\n\t\t\tf.Close()\n\t\t}\n\t}()', 'defer f.Close()'),
         ('file: f, base:', 'file: bytes.NewReader(encrypted), base:'),
     )
@@ -249,11 +251,20 @@ def patched_go_files(originals, patch, scratch):
     return patched
 
 
+def checked_archive_import(archive, work):
+    # The development checkout and v1.17.3 can report the same VERSION.
+    # Match the source that acquires the texture pack import guard. Never
+    # retry a rejected patch against a different version of the importer.
+    packs = archive.with_name('packs_import.go').is_file()
+    patch = 'windows-resource-import-textures.patch' if packs else 'windows-resource-import.patch'
+    return patched_go_file(archive, NATIVE/patch, work/'import-overlay')
+
+
 def windows_archive_overlay(source, work, extra=None):
     # Apply the same streaming verifier to the server's local imports and
     # the Archive helper's resumable HTTP imports.
     archive = (source/'mobile/archive.go').resolve()
-    checked = patched_go_file(archive, NATIVE/'windows-resource-import.patch', work/'import-overlay')
+    checked = checked_archive_import(archive, work)
     replacements = {archive: checked, archive.with_name('resource_workers_windows.go'): NATIVE/'resource_workers.go',
                     archive.with_name('resource_memory_windows.go'): NATIVE/'resource_memory_windows.go', **(extra or {})}
     overlay = (work/('windows-server-overlay.json' if extra else 'windows-archive-overlay.json')).resolve()
@@ -261,10 +272,18 @@ def windows_archive_overlay(source, work, extra=None):
     return overlay
 
 
+def archive_sources(server):
+    # Earlier Bunker releases still serve the original setup page.
+    files = [NATIVE/'archive_media.go', NATIVE/'resource_archive.go']
+    if (server/'mobile/overview.go').is_file():
+        files.append(NATIVE/'archive_overview.go')
+    return files
+
+
 def build_archive_helper(go, source, work, game, env):
     overlay = windows_archive_overlay(source, work)
     run(go, 'build', '-trimpath', '-overlay='+str(overlay), '-o', game/'archive-media.exe',
-        NATIVE/'archive_media.go', NATIVE/'resource_archive.go', cwd=source, env=env)
+        *archive_sources(source), cwd=source, env=env)
 
 
 def build_player_entry(cxx, original, destination, work):

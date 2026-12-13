@@ -287,6 +287,36 @@ the release in `bunker.lock.json`, after its `scripts/prepare.py`. The DLL is
 the x64 one in Microsoft's Microsoft.Web.WebView2 NuGet package. The Python
 packages come from PyPI.
 
+For a local Bunker UI build, run `python3 scripts/prepare.py` and
+`make -C server proto` in the matching Bunker checkout. Pass that checkout
+with `--bunker` to the Windows player build or the Linux runtime builder.
+The prepared checkout needs `server/gen/proto/gacha.pb.go`,
+`server/mobile/overview.go` and the shared Pod Programs and Archive files
+under `android/app/src/main/python/`. Rebuild the host, Archive helper,
+server and Pod Programs together. The default build still uses the release
+in `bunker.lock.json`.
+
+For resource imports the Windows server and both desktop Archive helpers
+choose the patch from the prepared source tree. The pinned 1.17.3 tree
+uses `windows-resource-import.patch`. A tree with `mobile/packs_import.go`
+uses `windows-resource-import-textures.patch` so the link verifier runs
+inside Bunker's import guard. Both files live in `build/native_player/`.
+
+When updating `bunker.lock.json` to a release with texture packs, promote
+the texture-pack patch to the original filename in the same commit and
+remove the compatibility branch once support for 1.17.3 ends. Before
+building, set `BUNKER_CHECKOUT` to the prepared release checkout and run
+`python -m unittest discover -s build/native_player/tests -p test_resource_import.py`.
+The test applies the patch in a temporary folder and checks that the
+source checkout is unchanged.
+
+To verify the local build, use the original launcher's **⋮** menu to turn
+on **Use new design**. Check the first-run or signed-out overview, then
+open Content and follow a book link into Archive. Switch back under
+**Options** and check the original tabs. Windows uses `-launcher` and Linux
+uses `./Play.sh --launcher` to show the menu even with auto-deploy enabled.
+Older Bunker releases without the overview keep their existing controls.
+
 `--toolchain`, `--deps`, `--pods` and `--server` accept local release
 components. For an offline build also supply `--bunker` with prepared server
 sources, `--notices` with the synchronized notice pack, and the UnityPy 1.25.4

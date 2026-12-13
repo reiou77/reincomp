@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bunker</title>
+<link rel="icon" href="data:,">
 <style>{% include "resource-setup.css" %}</style>
 </head>
 {% macro info(label, key) -%}
@@ -43,8 +44,17 @@
 </div></div>
 <footer>END OF TRANSMISSION // GLORY TO MANKIND</footer>
 </main>
+<iframe id="overview" title="Bunker" hidden referrerpolicy="no-referrer" sandbox="allow-scripts"></iframe>
 <iframe id="update-worker" title="{{ 'Linux' if linux else 'Windows' }} update" hidden referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin"></iframe>
 <dialog id="options" aria-label="{{ t('launcher.main.options') }}"><div class="panel"><div class="scroll">
+{# Older Bunker runtimes have neither this catalogue entry nor the shared renderer. #}
+{% set design_label = t('launcher.menu.new_design', default='') %}
+{% if design_label %}
+<button class="option" type="button" id="new-design" role="switch" aria-checked="false" aria-labelledby="design-label" aria-describedby="design-note" disabled>
+  <span><span id="design-label">{{ design_label }}</span><small id="design-note">{{ t('launcher.menu.new_design_info') }}</small></span>
+  <i aria-hidden="true"></i>
+</button>
+{% endif %}
 <section id="service-options" hidden>{{ heading('launcher.main.lunar_tear') }}{{ option('stop','launcher.menu.stop') }}{{ option('check','launcher.menu.check') }}</section>
 <button class="option" id="server-ports">Modify server</button>
 {{ heading('launcher.menu.data') }}<p class="note" id="stop-first" hidden>&gt; {{ t('launcher.menu.stop_first') }}</p>
@@ -56,6 +66,16 @@
 <button class="option" data-dialog="help-dialog">{{ t('launcher.menu.help') }}</button><button class="option" data-dialog="about-dialog">{{ t('launcher.menu.about') }}</button>
 </div></div></dialog>
 {% macro close_button() -%}<button class="outline" data-close>{{ t('common.close') }}</button>{%- endmacro %}
+<dialog id="port-conflict" aria-labelledby="conflict-title" aria-describedby="conflict-info">
+<div class="panel"><div class="scroll">
+<h2 id="conflict-title"></h2>
+<p id="conflict-info">Close the other game or local server, then try again. For a second installation, choose a different asset port.</p>
+<div class="actions">
+<button class="solid" id="retry-start">Try again</button>
+<button class="outline" id="change-port">Modify server</button>
+<button class="outline" data-close>{{ t('common.cancel') }}</button>
+</div>
+</div></div></dialog>
 <dialog id="ports-dialog" aria-labelledby="ports-heading"><form class="panel" id="ports-form"><div class="scroll">
 <h2 id="ports-heading">Server<span class="chip" id="server-chip" aria-live="polite"></span></h2>
 <div role="radiogroup" aria-labelledby="ports-heading">
@@ -117,9 +137,110 @@ const words={
   'main.update_available':'re[in]comp __VERSION__ is available.'
 };
 const number=new Intl.NumberFormat(document.documentElement.lang||'en',{maximumFractionDigits:1});
-function detail(text){el('message').textContent=text;el('message').hidden=!text}
+// Bunker supplies the same document on desktop and mobile. It receives no
+// session URL, cookie, file path or access to this page's DOM. Keep native
+// setup available until a valid player snapshot has actually started.
+const terminal=document.querySelector('.terminal');
+const overview=el('overview');
+const design=el('new-design');
+const hostButtons=new Map([['files','choose'],['options','more'],['server','server-ports'],['deploy','deploy']]);
+const programs=new Map([['programs','/'],['archive','/bunker/archive']]);
+for(const page of ['users','items','story','patcher','missions','decks','costumes','weapons','display','backups'])programs.set(page,'/'+page);
+let filesReady=false;
+let revision='', pending, loaded=false, previousStatus='', refreshOnReturn=false;
+function syncOverview(){
+  if(!loaded)return;
+  const canEdit=programLinks[0].getAttribute('aria-disabled')==='false';
+  const status={
+    desktop:true,ready:filesReady,platform:"{{ 'Linux' if linux else 'Windows' }}",inGame,
+    dark:document.documentElement.dataset.theme==='dark',canPlay:!el('deploy').disabled,
+    canChoose:!el('choose').hidden&&!el('choose').disabled,canEdit,canArchive:canEdit,
+    files:el('files').textContent,server:el('server').textContent,save:el('save').textContent,
+    index:el('archive-index').textContent,notice:el('message').textContent
+  };
+  const key=JSON.stringify(status);
+  if(key===previousStatus)return;
+  previousStatus=key;
+  overview.contentWindow.postMessage({type:'bunker-status',status},'*');
+}
+function resetOverview(){
+  pending?.abort();
+  pending=undefined;
+  loaded=false;
+  previousStatus=revision='';
+  overview.hidden=true;
+  terminal.hidden=false;
+  overview.removeAttribute('srcdoc');
+}
+async function showOverview(s){
+  filesReady=s.ready;
+  const eligible=design&&settings?.newDesign&&!s.busy&&!s.updating&&(!s.deployed||inGame)&&!settings.serverHost&&el('release').hidden;
+  if(!eligible||!s.overview){
+    if(revision)resetOverview();
+    return;
+  }
+  // During a session the WAL may change many times a minute. Refresh once
+  // on returning to the launcher, never while using the System popover.
+  if(document.hidden||pending||document.querySelector('dialog[open]'))return;
+  if(revision===s.overview){refreshOnReturn=false;return}
+  if(loaded&&!refreshOnReturn&&revision.startsWith('guest')===s.overview.startsWith('guest')&&revision.startsWith('setup.')===s.overview.startsWith('setup.'))return;
+  if(revision)resetOverview();
+  refreshOnReturn=false;
+  revision=s.overview;
+  const request=new AbortController();
+  pending=request;
+  try{
+    const r=await fetch('overview',{cache:'no-store',signal:request.signal});
+    if(!r.ok||r.status===204)return;
+    const html=await r.text();
+    if(pending===request&&html)overview.srcdoc=html;
+  }catch{/* An unavailable renderer leaves the original controls in place. */}
+  finally{if(pending===request)pending=undefined}
+}
+window.addEventListener('focus',()=>{refreshOnReturn=true});
+window.addEventListener('keydown',e=>{
+  if(!loaded||overview.hidden||e.key!=='Enter'||e.target!==document.body||e.repeat||
+     e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||document.querySelector('dialog[open]'))return;
+  e.preventDefault();
+  el(filesReady?'deploy':'choose').click();
+});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshOnReturn=true});
+window.addEventListener('message',e=>{
+  if(e.source!==overview.contentWindow||e.data?.type!=='bunker-home'||!revision)return;
+  const name=e.data.action;
+  if(name==='ready'&&overview.hasAttribute('srcdoc')){
+    loaded=true;
+    terminal.hidden=true;
+    overview.hidden=false;
+    syncOverview();
+    return;
+  }
+  if(!loaded||overview.hidden||document.querySelector('dialog[open]'))return;
+  if(programs.has(name))openProgram(programs.get(name));
+  else if(hostButtons.has(name)){
+    const button=el(hostButtons.get(name));
+    if(!button.hidden&&!button.disabled)button.click();
+  }else if(name==='theme'){
+    prefs({theme:document.documentElement.dataset.theme==='dark'?'light':'dark'}).catch(e=>detail(e.message));
+  }
+});
+function detail(text){el('message').textContent=text;el('message').hidden=!text;syncOverview()}
 function notice(title,text){el('info-title').textContent=title;el('info-text').textContent=text;el('info-dialog').showModal()}
 function closeOptions(){if(el('options').open)el('options').close()}
+let lastBlockedAttempt=0;
+function reportConflict(blocked){
+  if(!blocked||blocked.attempt<=lastBlockedAttempt||document.querySelector('dialog[open]'))return;
+  lastBlockedAttempt=blocked.attempt;
+  const dialog=el('port-conflict');
+  el('conflict-title').textContent='Port '+blocked.port+' is in use';
+  el('retry-start').onclick=()=>{
+    dialog.close();
+    if(blocked.program)openProgram(blocked.program);
+    else el('deploy').click();
+  };
+  el('change-port').onclick=()=>{dialog.close();el('server-ports').click()};
+  dialog.showModal();
+}
 async function update(){
   const response=await fetch('state',{cache:'no-store'});if(!response.ok)throw Error('Unable to read the launcher state.');
   const s=await response.json();
@@ -156,13 +277,19 @@ async function update(){
   const progress=s.busy&&!s.ready&&s.message.match(/(\d+)%/);
   el('meter').hidden=el('progress-label').hidden=!progress;
   if(progress){el('meter').style.setProperty('--progress',progress[0]);el('meter').setAttribute('aria-valuenow',progress[1]);el('progress-label').textContent=s.message}
-  detail(progress?words['main.keep_open']:s.message||(s.ready?'':words['main.choose_files_hint']));
+  showOverview(s);
+  reportConflict(s.blocked);
+  const message=progress?words['main.keep_open']:s.message||(s.ready?'':words['main.choose_files_hint']);
+  detail(el('port-conflict').open?'':message);
 }
 async function act(id,action=id,body){
   if(el(id))el(id).disabled=true;
   try{const r=await fetch(action,{method:'POST',body});if(!r.ok)throw Error(await r.text());await update()}catch(error){detail(error.message)}
 }
-el('more').onclick=()=>el('options').showModal();
+el('more').onclick=()=>{
+  el('options').querySelector('.scroll').scrollTop=0;
+  el('options').showModal();
+};
 const portInput=el('asset-port');
 const hostInput=el('server-host');
 let serverPlace='here';
@@ -267,20 +394,26 @@ el('stop').onclick=()=>{
 };
 el('import-save').onclick=()=>{closeOptions();if(confirm({{ t('launcher.save_import.message')|tojson }}))act('import-save')};
 el('export-log').onclick=closeOptions;
-for(const a of programLinks)a.onclick=e=>{
-  e.preventDefault();
-  if(a.getAttribute('aria-disabled')==='true')return;
+function openProgram(path){
+  if(programLinks[0].getAttribute('aria-disabled')!=='false')return;
   closeOptions();
-  if(inGame)location.assign('open'+a.pathname);
-  else act(null,'program?path='+encodeURIComponent(a.pathname));
-};
+  if(inGame)location.assign('open'+path);
+  else act(null,'program?path='+encodeURIComponent(path));
+}
+for(const a of programLinks)a.onclick=e=>{e.preventDefault();openProgram(a.pathname)};
 el('show-log').onclick=async()=>{closeOptions();try{el('log-dialog').querySelector('pre').textContent=await(await fetch('log')).text();el('log-dialog').showModal()}catch(e){detail(e.message)}};
-function setTheme(){const mode=settings?.theme||'system';document.documentElement.dataset.theme=mode==='system'?(systemDark.matches?'dark':'light'):mode}
+function setTheme(){const mode=settings?.theme||'system';document.documentElement.dataset.theme=mode==='system'?(systemDark.matches?'dark':'light'):mode;syncOverview()}
 setTheme();systemDark.addEventListener('change',setTheme);
 async function prefs(changes){
   const init=changes?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(changes)}:{};
   const r=await fetch('preferences',init);if(!r.ok)throw Error(await r.text());
-  settings=await r.json();setTheme();
+  settings=await r.json();
+  if(design){
+    design.setAttribute('aria-checked',String(settings.newDesign===true));
+    design.disabled=typeof settings.newDesign!=='boolean';
+  }
+  if((!settings.newDesign||settings.serverHost)&&revision)resetOverview();
+  setTheme();
   if(!settings.updates||!settings.autoInstall||settings.skipped===latest)pendingAuto=false;
   el('auto-install').textContent='Install updates automatically: '+(settings.autoInstall?'On':'Off');
   el('auto-install').disabled=!settings.updates;
@@ -288,6 +421,19 @@ async function prefs(changes){
   for(const b of document.querySelectorAll('[data-theme-choice]'))b.setAttribute('aria-pressed',String(b.dataset.themeChoice===settings.theme));
   el('updates').textContent=words[settings.updates?'menu.updates_on':'menu.updates_off'];
 }
+if(design)design.onclick=async()=>{
+  design.disabled=true;
+  try{
+    await prefs({newDesign:!settings.newDesign});
+    closeOptions();
+    if(!settings.newDesign)el('more').focus();
+    await update();
+  }catch(error){
+    design.disabled=false;
+    closeOptions();
+    notice(design.querySelector('#design-label').textContent,error.message);
+  }
+};
 el('display-theme').onclick=()=>{closeOptions();el('theme-dialog').showModal()};
 for(const b of document.querySelectorAll('[data-theme-choice]'))b.onclick=()=>{el('theme-dialog').close();prefs({theme:b.dataset.themeChoice}).catch(e=>detail(e.message))};
 el('updates').onclick=async()=>{closeOptions();try{await prefs({updates:!settings.updates});if(settings.updates)await checkUpdate(false);else el('release').hidden=true}catch(e){detail(e.message)}};
@@ -307,6 +453,7 @@ async function checkUpdate(manual){
     el('release-notes').href='https://github.com/veritr1x/reincomp/releases/tag/'+tag;
     el('update-builder').href={% if linux %}'https://veritr1x.github.io/bunker/'{% else %}'https://github.com/veritr1x/reincomp/blob/'+tag+'/BUILDING.md#build-the-portable-exe'{% endif %};
     el('release').hidden=postponed||settings.skipped===latest;
+    if(!el('release').hidden&&revision)resetOverview();
     pendingAuto=portable&&!manual&&!el('release').hidden&&settings.autoInstall;
   }catch(e){if(manual)notice(words['menu.check_updates'],e.message)}
 }

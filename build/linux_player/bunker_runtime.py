@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 NATIVE = HERE.parent / "native_player"
 sys.path.insert(0, str(HERE.parent))
-from native_release import add_desktop_pages, cage_exit_overlay, patched_go_file, prepare_story_challenges
+from native_release import add_desktop_pages, archive_sources, cage_exit_overlay, checked_archive_import, prepare_story_challenges
 
 SKIP = shutil.ignore_patterns("__pycache__", "*.py[co]")
 
@@ -63,7 +63,7 @@ def add_bunker(runtime, bunker, work, wheels=None, go=None, window=None, game_pl
     work.mkdir(parents=True, exist_ok=True)
     build_linux_server(go, server, runtime / "bunker-server", version, env, work)
     archive = (server / "mobile/archive.go").resolve()
-    checked = patched_go_file(archive, NATIVE / "windows-resource-import.patch", work / "import-overlay")
+    checked = checked_archive_import(archive, work)
     overlay = work / "linux-archive-overlay.json"
     overlay.write_text(json.dumps({"Replace": {
         str(archive): str(checked),
@@ -72,8 +72,7 @@ def add_bunker(runtime, bunker, work, wheels=None, go=None, window=None, game_pl
     }}), encoding="utf-8")
     tools = runtime / "tools"
     tools.mkdir(exist_ok=True)
-    build((tools / "archive-media").resolve(), NATIVE / "archive_media.go", NATIVE / "resource_archive.go",
-          cwd=server, overlay=overlay)
+    build((tools / "archive-media").resolve(), *archive_sources(server), cwd=server, overlay=overlay)
     if game_plan:
         # What Update and restart needs to make this release's game data from the player's own files:
         # the metadata patch of the browser kit's game plan and the web builder's master data fingerprint.

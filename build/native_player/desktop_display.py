@@ -77,7 +77,7 @@ def install(control, token):
     import android_display as display
     import bunker_text
 
-    display.DEFAULTS.update(fps="144", idle="off")
+    display.DEFAULTS.update(fps="144", idle="off", heat="off")
     display.FPS = [(str(rate), f"{rate} FPS") for rate in (30, 60, 90, 120, 144, 165)] + [
         ("max", "pods.display.option.fps_max")]
     display.RESOLUTIONS = [
@@ -182,7 +182,7 @@ def install(control, token):
         try:
             with NamedTemporaryFile(dir=path.parent, delete=False) as temp:
                 stage = Path(temp.name)
-            display.write_settings(fps, resolution, "full", path=stage, textures=textures, idle=idle,
+            display.write_settings(fps, resolution, "full", path=stage, textures=textures, idle=idle, heat="off",
                                    shadows=shadows, reflections=reflections, bloom=bloom, upscale=upscale)
             with stage.open("a") as target:
                 target.write(f"fsr_quality={fsr_quality}\nfsr_sharpness={fsr_sharpness}\n")

@@ -386,7 +386,7 @@ func TestLinuxWindowNeedsItsHelper(t *testing.T) {
 func TestLinuxPortConflictMessage(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "server.log")
 	write(t, log, "starting\nbunker-server: Port 8080 is already used by another program\n", 0644)
-	if err := linuxServerFailure(log); !strings.Contains(err.Error(), "Port 8080 is already in use. Choose another asset port") {
+	if err := localServerFailure(log, true); !strings.Contains(err.Error(), "Port 8080 is already in use. Choose another asset port") {
 		t.Fatalf("message = %v", err)
 	}
 }
