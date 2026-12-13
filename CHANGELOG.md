@@ -3,11 +3,40 @@
 What changed, newest first, by date and area. A release's heading comes
 above the dated sections it holds.
 
-## Unreleased
+## 1.0.0 (2026-12-14)
+
+re[in]comp 1.0 ships with Bunker 2.0.1. The new overview is on by default,
+including before you sign in. Open **Options → Use new design** to switch
+to the original launcher. Bunker remembers your choice. You can switch back
+from the **⋮** menu.
+
+- **Overview and navigation.** Check your chapter, stamina, gems, gold, missions
+  and collections in one place. Press **Esc** to close artwork and dialogs
+  or go back one screen. Open **Options → Exit** to leave the game.
+- **Pod Programs.** Choose all content, a custom selection or the calendar.
+  Filter banners and preview rewards. Browse illustrated decks, compare two
+  teams and inspect all three Subjugation phases. Filter costumes by series
+  and check balances before editing items.
+- **Archive.** Open matching entries from Pod Programs, browse collections,
+  zoom artwork and preview models against 2D backgrounds or 3D scenes.
+- **Linux playback.** Character pages now load voice samples without closing
+  the overlay. The viewer can render 3D scenes. As with story playback,
+  install FFmpeg for movies in the Archive.
+- **Android touch controls.** Bunker 2.0.1 keeps the controller ring hidden
+  when a battle is played using touch alone.
+- **Real-time battles.** Try direct control in supported quests under
+  **Pod Programs → Mods → Battle**. Turn-based play stays the default.
+- **Rendering.** The upscaling slider runs from Ultra Performance to AA.
+  Supersampling is a separate, demanding option. Idle and hot settings
+  keep the current frame rate by default.
+- **Known issue during WSL testing.** On our Mesa D3D12 setup, some menu
+  images appeared solid red and the screen briefly flashed red. The Enhance
+  icon also appeared red in the same test environment on 0.7.3.
+- **Windows setup.** If WebView2 cannot open, use the native setup window
+  to install resources, repair the web runtime or launch the game.
 
 - **Windows and Proton.** Story Quests such as Moon 5 on Very Hard could get stuck at 33.33% after a failed scene conversion. The player now retries the conversion the next time you enter the quest. You can keep your existing cache. Issue 20.
 - **Story.** Entering Chapter 1 through the main quest door in the Cage now continues past the opening movie to *Windblown Sand*. The fix is included in the bundled Windows and Linux servers.
-
 - **Windows and Linux display.** Adjust 3D shadow resolution, cast strength, dark detail and scene color in **Bunker → Display**. **Enhance shadows** applies the High preset. Saturation defaults to 100%.
 - **Experimental HDR.** Enable Scene HDR with the GPU renderer and restart. Save brightness changes during play and press F9 to compare with SDR. Windows, Proton and native Linux keep SDR when HDR output is unavailable.
 - **Free camera.** After framing a shot, choose **TURN** (F7 or X) to turn with the character or **FIXED** (F8 or Y) to follow at a fixed angle. Press F6 or both sticks to detach in place. Camera buttons hide after three seconds and reappear on a click.
