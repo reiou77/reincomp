@@ -221,6 +221,7 @@ int supersample() {
     }();
     return percent;
 }
+bool supersampleBroken=false;
 void restore() {
     restoreRect();
     if(jittered){
@@ -299,6 +300,7 @@ void prepare(Object cam) {
     static const auto fov=icall<float(*)(Object)>("UnityEngine.Camera::get_fieldOfView");
     static const auto count=icall<int(*)()>("UnityEngine.Time::get_frameCount");
     if(supersample()){
+        if(supersampleBroken)return;
         // The scale is read after culling and holds for this camera only (restore puts it back).
         // LWRP's final blit shrinks the larger picture to the window.
         camera=cam; frame.width=width; frame.height=height;
@@ -355,41 +357,75 @@ void disable(const char *reason) {
     if(!failed.exchange(true))status("FSR disabled: %s",reason);
 }
 
-// Supersampling: the post-processing stack draws its last pass with the camera's own pixel
-// rectangle as the viewport, into a colour texture that the render scale made larger, so the
-// finished picture fills only a corner of it. That last draw is given the texture's size.
-// A command buffer says nothing of which draw is its last, so the place is learned from the
-// frame before: after the stack's passes change, one frame goes uncorrected.
-struct PostBuffer {Object cmd{}; std::wstring name; int draws=0;} post;
-std::map<std::wstring,int> lastPostDraw;
+// Supersampling: the post-processing stack works at the camera's own size. It shrinks the
+// larger scene to that size, and draws its finished picture with the camera's pixel rectangle
+// as the viewport into the colour texture the render scale made larger: the picture fills a
+// corner of it, over the scene as it was. That picture is the supersampled one, so it is
+// copied as it is over the whole texture; the interface is then drawn at the larger size and
+// LWRP's final blit shrinks both. Drawing the stack's last pass over the whole texture
+// instead stretches the shrunk picture again, and is blurred.
+struct Corner {Object texture{}; uint32_t handle{}; Target target{}; int width=0,height=0;} corner;
+Target colour{}; bool colourKnown=false;       // the camera's colour texture, from the final blit
+struct PostBuffer {Object cmd{}; int draws=0;} post;
 Object namedCmd{}; bool namedPost=false;
-bool postProcessing(Object cmd) {
+void prepareCorner(int width,int height) {
+    if(corner.texture && corner.width==width && corner.height==height)return;
+    static const auto create=icall<Object(*)(const Descriptor*)>("UnityEngine.RenderTexture::GetTemporary_Internal_Injected");
+    static const auto release=icall<void(*)(Object)>("UnityEngine.RenderTexture::ReleaseTemporary");
+    static const auto idOffset=icall<int(*)()>("UnityEngine.Object::GetOffsetOfInstanceIDInCPlusPlusObject")();
+    static const auto realize=icall<uint8_t(*)(Object)>("UnityEngine.RenderTexture::Create");
+    static const auto isCreated=icall<uint8_t(*)(Object)>("UnityEngine.RenderTexture::IsCreated");
+    static const auto setFilter=icall<void(*)(Object,int)>("UnityEngine.Texture::set_filterMode");
+    static const auto keep=exported<uint32_t(*)(Object,bool)>("il2cpp_gchandle_new");
+    static const auto free=exported<void(*)(uint32_t)>("il2cpp_gchandle_free");
+    if(corner.texture){release(corner.texture);free(corner.handle);corner=Corner{};}
+    Descriptor d{width,height};
+    d.format=48;
+    corner.texture=create(&d);
+    if(!corner.texture)throw std::runtime_error("Unity could not allocate the supersampling texture");
+    corner.handle=keep(corner.texture,false);
+    void *object=nullptr;
+    std::memcpy(&object,static_cast<char*>(corner.texture)+2*sizeof(void*),sizeof(object));
+    if(!object || idOffset<=0 || idOffset>256)throw std::runtime_error("Unity render texture identity unavailable");
+    corner.target.type=-2;
+    std::memcpy(&corner.target.instance,static_cast<char*>(object)+idOffset,sizeof(int));
+    if(!isCreated(corner.texture) && !realize(corner.texture))throw std::runtime_error("Unity could not create the supersampling texture");
+    setFilter(corner.texture,0); // FilterMode.Point
+    corner.width=width;corner.height=height;
+}
+void supersampleDraw(Object cmd) {
     if(cmd!=namedCmd){
         static const auto name=icall<Object(*)(Object)>("UnityEngine.Rendering.CommandBuffer::get_name");
         auto pass=text(name(cmd));
         std::transform(pass.begin(),pass.end(),pass.begin(),::towlower);
         namedCmd=cmd; namedPost=pass.find(L"postprocessing")!=pass.npos;
-        if(namedPost){post.cmd=cmd; post.name=pass; post.draws=0;}
+        if(namedPost)post=PostBuffer{cmd,0};
     }
-    return namedPost;
+    if(namedPost && cmd==post.cmd)++post.draws;
 }
-void supersampleDraw(Object cmd) {
-    if(!postProcessing(cmd) || cmd!=post.cmd)return;
-    const auto learned=lastPostDraw.find(post.name);
-    if(learned!=lastPostDraw.end() && learned->second==post.draws){
-        static const auto set=icall<void(*)(Object,const float*)>("UnityEngine.Rendering.CommandBuffer::SetViewport_Injected");
-        const float scale=supersample()/100.f;
-        const float viewport[]={0.f,0.f,float(int(frame.width*scale)),float(int(frame.height*scale))};
-        set(cmd,viewport);
-    }
-    ++post.draws;
-}
+// Called before a command buffer runs: the copy is added after the stack's own draws.
 void supersampleExecuted(Object cmd) {
-    if(cmd && cmd==post.cmd){
-        if(post.draws)lastPostDraw[post.name]=post.draws-1;
-        post=PostBuffer{};
-    }
+    const bool stack=cmd && cmd==post.cmd && post.draws>0;
+    if(cmd==post.cmd)post=PostBuffer{};
     namedCmd=nullptr;
+    if(!stack || !camera || !colourKnown || supersampleBroken)return;
+    try {
+        struct Vec2 {float x,y;};
+        static const auto blit=icall<void(*)(Object,const Target*,const Target*,Object,int,const Vec2*,const Vec2*,int,int)>(
+            "UnityEngine.Rendering.CommandBuffer::Blit_Identifier_Injected");
+        const int percent=supersample();
+        const float scale=percent/100.f;
+        // The copy is read without blending. Twice: each pixel of the picture becomes four equal
+        // ones, which the final blit averages back to that pixel. One and a half: every other
+        // pixel takes a quarter of its neighbour, which measured sharper than a blended copy.
+        prepareCorner(int(frame.width),int(frame.height));
+        const Vec2 part{frame.width/float(int(frame.width*scale)),frame.height/float(int(frame.height*scale))},whole{1,1},origin{0,0};
+        blit(cmd,&colour,&corner.target,nullptr,-1,&part,&origin,0,0);
+        blit(cmd,&corner.target,&colour,nullptr,-1,&whole,&origin,0,0);
+    } catch(const std::exception& error) {
+        supersampleBroken=true;
+        status("Supersampling switched off: %s",error.what());
+    }
 }
 extern "C" __declspec(dllexport) void FsrBeforeCull(Object cam) {
     try {prepare(cam);} catch(const std::exception& error){disable(error.what());}
@@ -403,7 +439,7 @@ extern "C" __declspec(dllexport) const Target* FsrSetTexture(Object cmd,int id,c
         auto pass=text(name(cmd));
         std::transform(pass.begin(),pass.end(),pass.begin(),::towlower);
         if(pass.find(L"final")==pass.npos || pass.find(L"blit")==pass.npos)return target;
-        if(supersample()){command=cmd;return target;} // the scene as LWRP drew it; the buffer is kept so that its run ends the camera
+        if(supersample()){colour=*target;colourKnown=true;command=cmd;return target;} // LWRP shrinks the scene itself
         restoreRect();
         source=*target;
         static bool identified=false;
