@@ -23,6 +23,8 @@ class BunkerView {
   void Navigate(const std::wstring &url);
   void Visible(bool visible);
   void Background(int red,int green,int blue,int alpha);
+  // Use the launcher palette while navigating between Bunker documents.
+  void LauncherTheme(const std::wstring &preferences);
   void SetHeader(const std::wstring &name,const std::wstring &value);
   void ClearCache();
   void OpenExternalLinks(bool enabled);

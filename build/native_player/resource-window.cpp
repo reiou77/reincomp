@@ -175,6 +175,7 @@ LRESULT CALLBACK events(HWND w,UINT message,WPARAM wp,LPARAM lp) {
         if (!page || child) return 0;
         if (!dashboard) dashboard=std::make_unique<BunkerView>((install/L"pods/WebView2Loader.dll").wstring(),
             (install/L"data/bunker-view.json").wstring(),(install/L"data/setup-webview").wstring());
+        dashboard->LauncherTheme((install/L"data/launcher.json").wstring());
         dashboard->OpenDashboard(w,*path);
         return 0;
     }
@@ -286,6 +287,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
         w,[w](const std::wstring &event,const std::wstring &){
             if (event==L"WebViewUnavailable") PostMessageW(w,showSetup,0,0);
         });
+    page->LauncherTheme((root/L"data/launcher.json").wstring());
     fit(w); page->OpenExternalLinks(true); page->Navigate(url); page->Visible(true);
     ShowWindow(w,saved.maximized?SW_SHOWMAXIMIZED:SW_SHOW);
     std::thread([w]{

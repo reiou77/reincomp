@@ -90,7 +90,7 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
   EventRegistrationToken key_token{},navigation_token{};
   EventRegistrationToken completed_token{},request_token{};
   PageEvent pageEvent;
-  std::wstring address,origin;
+  std::wstring address,origin,preferences;
 #ifdef REINCOMP_BUNKER_MODULES
   // The running game shares its launcher's loopback UI. Pod Programs still
   // uses the authenticated dashboard session and its existing startup path.
@@ -148,6 +148,18 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
   }
 
   void ApplyBackground(){
+    if(!preferences.empty()){
+      // WebView2 paints this surface before the first HTML frame. Only
+      // Bunker panes opt in. Unity pages manage their own colour and alpha.
+      std::ifstream file(preferences.c_str(),std::ios::binary);
+      std::stringstream content;content<<file.rdbuf();
+      const auto theme=Field(content.str(),"theme");
+      DWORD light=1,size=sizeof(light);
+      if(theme=="dark"||theme=="light")light=theme=="light";
+      else RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                        L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&size);
+      background=light?COREWEBVIEW2_COLOR{255,215,209,188}:COREWEBVIEW2_COLOR{255,34,35,31};
+    }
     ICoreWebView2Controller2 *color=nullptr;
     if(controller&&SUCCEEDED(controller->QueryInterface(IID_ICoreWebView2Controller2,reinterpret_cast<void **>(&color)))){
       color->put_DefaultBackgroundColor(background);color->Release();
@@ -172,6 +184,7 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
 #endif
     visible=on;
     if(controller){
+      if(on&&!preferences.empty())ApplyBackground();
       controller->put_IsVisible(on?TRUE:FALSE);
       if(on){Fit();controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);}
     }
@@ -410,7 +423,7 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
     if(SUCCEEDED(web->QueryInterface(kWebView2,reinterpret_cast<void**>(&web2)))&&web2&&SUCCEEDED(web2->get_CookieManager(&cookies))&&cookies){
       const struct {const wchar_t *name;std::wstring value;BOOL http_only;} wanted[]={
         {L"lunar_tools",Wide(token),TRUE},
-#if REINCOMP_VIEW_REVISION >= 2
+#if REINCOMP_VIEW_REVISION >= 2 || defined(REINCOMP_BUNKER_MODULES)
         {L"lunar_theme",Wide(Field(json,"theme")),FALSE}};
 #else
         {L"lunar_theme",L"dark",FALSE}};
@@ -511,6 +524,9 @@ void BunkerView::ClearCache(){
 }
 void BunkerView::SetHeader(const std::wstring &name,const std::wstring &value){
   if(value.empty())impl_->headers.erase(name);else impl_->headers[name]=value;
+}
+void BunkerView::LauncherTheme(const std::wstring &preferences){
+  impl_->preferences=preferences;
 }
 void BunkerView::Background(int red,int green,int blue,int alpha){
   impl_->background={static_cast<BYTE>(alpha?255:0),static_cast<BYTE>(red),static_cast<BYTE>(green),static_cast<BYTE>(blue)};

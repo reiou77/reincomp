@@ -199,6 +199,7 @@ static void attach(HWND window){
         std::filesystem::path root(path);
         bunker=std::make_unique<bunker::windows::BunkerView>((root/"pods/WebView2Loader.dll").string(),
                 (root/"data/bunker-view.json").string(),(root/"data/webview").string());
+        bunker->LauncherTheme((root/"data/launcher.json").wstring());
         PostMessageW(window,game_pages::dispatch,0,0);
     }
 }

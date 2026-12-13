@@ -5,6 +5,15 @@
 <title>Bunker</title>
 <link rel="icon" href="data:,">
 <style>{% include "resource-setup.css" %}</style>
+<script>
+// Paint the saved palette while preferences and the initial state arrive.
+const shellRoot=document.documentElement;
+shellRoot.classList.add('starting');
+try{shellRoot.dataset.theme=sessionStorage.getItem('launcher-theme')||''}catch{}
+if(!shellRoot.dataset.theme)shellRoot.dataset.theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+const reveal=()=>shellRoot.classList.remove('starting');
+setTimeout(reveal,3500);
+</script>
 </head>
 {% macro info(label, key) -%}
 <button type="button" class="info" aria-label="{{ t('common.more_information') }} — {{ t(label) }}" data-title="{{ t(label) }}" data-info="{{ t(key) }}"></button>
@@ -50,12 +59,16 @@
 {# Older Bunker runtimes have neither this catalogue entry nor the shared renderer. #}
 {% set design_label = t('launcher.menu.new_design', default='') %}
 {% if design_label %}
-<button class="option" type="button" id="new-design" role="switch" aria-checked="false" aria-labelledby="design-label" aria-describedby="design-note" disabled>
-  <span><span id="design-label">{{ design_label }}</span><small id="design-note">{{ t('launcher.menu.new_design_info') }}</small></span>
-  <i aria-hidden="true"></i>
-</button>
+<div class="design-setting">
+  <button class="option" type="button" id="new-design" role="switch" aria-checked="false" aria-labelledby="design-label" aria-describedby="design-note" disabled>
+    <span id="design-label">{{ design_label }}</span><i aria-hidden="true"></i>
+  </button>
+  {{ info('launcher.menu.new_design','launcher.menu.new_design_info') }}
+  <span hidden id="design-note">{{ t('launcher.menu.new_design_info') }}</span>
+</div>
 {% endif %}
-<section id="service-options" hidden>{{ heading('launcher.main.lunar_tear') }}{{ option('stop','launcher.menu.stop') }}{{ option('check','launcher.menu.check') }}</section>
+{{ heading('launcher.main.lunar_tear') }}
+<div id="service-options" hidden>{{ option('stop','launcher.menu.stop') }}{{ option('check','launcher.menu.check') }}</div>
 <button class="option" id="server-ports">Modify server</button>
 {{ heading('launcher.menu.data') }}<p class="note" id="stop-first" hidden>&gt; {{ t('launcher.menu.stop_first') }}</p>
 {{ option('import-master','launcher.menu.import_master') }}{{ option('export-save','launcher.menu.export_save') }}{{ option('import-save','launcher.menu.import_save') }}
@@ -141,15 +154,15 @@ const number=new Intl.NumberFormat(document.documentElement.lang||'en',{maximumF
 // session URL, cookie, file path or access to this page's DOM. Keep native
 // setup available until a valid player snapshot has actually started.
 const terminal=document.querySelector('.terminal');
-const overview=el('overview');
+let overview=el('overview');
 const design=el('new-design');
 const hostButtons=new Map([['files','choose'],['options','more'],['server','server-ports'],['deploy','deploy']]);
 const programs=new Map([['programs','/'],['archive','/bunker/archive']]);
 for(const page of ['users','items','story','patcher','missions','decks','costumes','weapons','display','backups'])programs.set(page,'/'+page);
 let filesReady=false;
 let revision='', pending, loaded=false, previousStatus='', refreshOnReturn=false;
-function syncOverview(){
-  if(!loaded)return;
+function syncOverview(target=overview){
+  if(target===overview&&!loaded)return;
   const canEdit=programLinks[0].getAttribute('aria-disabled')==='false';
   const status={
     desktop:true,ready:filesReady,platform:"{{ 'Linux' if linux else 'Windows' }}",inGame,
@@ -159,24 +172,48 @@ function syncOverview(){
     index:el('archive-index').textContent,notice:el('message').textContent
   };
   const key=JSON.stringify(status);
-  if(key===previousStatus)return;
-  previousStatus=key;
-  overview.contentWindow.postMessage({type:'bunker-status',status},'*');
+  if(target===overview){
+    if(key===previousStatus)return;
+    previousStatus=key;
+  }
+  target.contentWindow.postMessage({type:'bunker-status',status},'*');
+}
+function cancelPending(){
+  if(!pending)return;
+  clearTimeout(pending.timer);
+  pending.controller.abort();
+  pending.frame?.remove();
+  pending=undefined;
 }
 function resetOverview(){
-  pending?.abort();
-  pending=undefined;
+  cancelPending();
   loaded=false;
   previousStatus=revision='';
   overview.hidden=true;
   terminal.hidden=false;
   overview.removeAttribute('srcdoc');
+  reveal();
+}
+function present(){
+  const next=pending.frame;
+  clearTimeout(pending.timer);
+  pending=undefined;
+  overview.remove();
+  overview=next;
+  overview.id='overview';
+  loaded=true;
+  previousStatus='';
+  terminal.hidden=true;
+  overview.hidden=false;
+  reveal();
+  syncOverview();
 }
 async function showOverview(s){
   filesReady=s.ready;
   const eligible=design&&settings?.newDesign&&!s.busy&&!s.updating&&(!s.deployed||inGame)&&!settings.serverHost&&el('release').hidden;
   if(!eligible||!s.overview){
     if(revision)resetOverview();
+    else reveal();
     return;
   }
   // During a session the WAL may change many times a minute. Refresh once
@@ -184,18 +221,25 @@ async function showOverview(s){
   if(document.hidden||pending||document.querySelector('dialog[open]'))return;
   if(revision===s.overview){refreshOnReturn=false;return}
   if(loaded&&!refreshOnReturn&&revision.startsWith('guest')===s.overview.startsWith('guest')&&revision.startsWith('setup.')===s.overview.startsWith('setup.'))return;
-  if(revision)resetOverview();
   refreshOnReturn=false;
   revision=s.overview;
-  const request=new AbortController();
+  // Refresh in a second sandbox. Keep the previous screen in place until
+  // the replacement has applied its palette and enabled the right controls.
+  const request={controller:new AbortController()};
   pending=request;
+  const fallback=()=>{if(pending===request){cancelPending();reveal()}};
   try{
-    const r=await fetch('overview',{cache:'no-store',signal:request.signal});
-    if(!r.ok||r.status===204)return;
+    const r=await fetch('overview',{cache:'no-store',signal:request.controller.signal});
+    if(!r.ok||r.status===204)return fallback();
     const html=await r.text();
-    if(pending===request&&html)overview.srcdoc=html;
-  }catch{/* An unavailable renderer leaves the original controls in place. */}
-  finally{if(pending===request)pending=undefined}
+    if(pending!==request||!html)return fallback();
+    const next=request.frame=overview.cloneNode(false);
+    next.removeAttribute('id');
+    next.hidden=true;
+    next.srcdoc=html;
+    request.timer=setTimeout(fallback,5000);
+    overview.after(next);
+  }catch{fallback()}
 }
 window.addEventListener('focus',()=>{refreshOnReturn=true});
 window.addEventListener('keydown',e=>{
@@ -206,15 +250,16 @@ window.addEventListener('keydown',e=>{
 });
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshOnReturn=true});
 window.addEventListener('message',e=>{
-  if(e.source!==overview.contentWindow||e.data?.type!=='bunker-home'||!revision)return;
+  if(e.data?.type!=='bunker-home'||!revision)return;
   const name=e.data.action;
-  if(name==='ready'&&overview.hasAttribute('srcdoc')){
-    loaded=true;
-    terminal.hidden=true;
-    overview.hidden=false;
-    syncOverview();
+  if(pending?.frame&&e.source===pending.frame.contentWindow){
+    if(name==='ready'){
+      syncOverview(pending.frame);
+      if(!e.data.waitForStatus)present();
+    }else if(name==='painted')present();
     return;
   }
+  if(e.source!==overview.contentWindow)return;
   if(!loaded||overview.hidden||document.querySelector('dialog[open]'))return;
   if(programs.has(name))openProgram(programs.get(name));
   else if(hostButtons.has(name)){
@@ -244,6 +289,7 @@ function reportConflict(blocked){
 async function update(){
   const response=await fetch('state',{cache:'no-store'});if(!response.ok)throw Error('Unable to read the launcher state.');
   const s=await response.json();
+  await initialPreferences;
   const frame=el('update-worker');
   if(!inGame&&s.updatePage){
     if(frame.getAttribute('src')!==s.updatePage)frame.src=s.updatePage;
@@ -402,8 +448,14 @@ function openProgram(path){
 }
 for(const a of programLinks)a.onclick=e=>{e.preventDefault();openProgram(a.pathname)};
 el('show-log').onclick=async()=>{closeOptions();try{el('log-dialog').querySelector('pre').textContent=await(await fetch('log')).text();el('log-dialog').showModal()}catch(e){detail(e.message)}};
-function setTheme(){const mode=settings?.theme||'system';document.documentElement.dataset.theme=mode==='system'?(systemDark.matches?'dark':'light'):mode;syncOverview()}
-setTheme();systemDark.addEventListener('change',setTheme);
+function setTheme(){
+  if(!settings)return;
+  const mode=settings.theme||'system';
+  shellRoot.dataset.theme=mode==='system'?(systemDark.matches?'dark':'light'):mode;
+  try{sessionStorage.setItem('launcher-theme',shellRoot.dataset.theme)}catch{}
+  syncOverview();
+}
+systemDark.addEventListener('change',setTheme);
 async function prefs(changes){
   const init=changes?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(changes)}:{};
   const r=await fetch('preferences',init);if(!r.ok)throw Error(await r.text());
@@ -466,7 +518,7 @@ el('install-update').onclick=()=>{
 el('auto-install').onclick=async()=>{try{await prefs({autoInstall:!settings.autoInstall})}catch(error){detail(error.message)}};
 el('later').onclick=()=>{pendingAuto=false;postponed=true;el('release').hidden=true};
 el('skip').onclick=async()=>{try{await prefs({skipped:latest});el('release').hidden=true}catch(e){detail(e.message)}};
-prefs().then(()=>{if(settings.updates)checkUpdate(false)}).catch(e=>detail(e.message));
-(async function poll(){try{await update()}catch(e){detail(e.message)}finally{setTimeout(poll,650)}})();
+const initialPreferences=prefs().then(()=>{if(settings.updates)checkUpdate(false)}).catch(e=>{reveal();detail(e.message)});
+(async function poll(){try{await update()}catch(e){reveal();detail(e.message)}finally{setTimeout(poll,650)}})();
 </script>
 </body></html>
