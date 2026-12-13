@@ -3,6 +3,19 @@
 What changed, newest first, by date and area. A release's heading comes
 above the dated sections it holds.
 
+## 1.0.1 (2026-12-14)
+
+- **Linux launcher.** Fixed a blank Bunker window when WebKit could not
+  create a GBM buffer. This also covers the in-game panel. You can still use
+  the GPU for the game and 3D previews in the Archive.
+- **Linux gameplay.** Fixed rapid flashes between light and dark frames on
+  Mesa D3D12, including on WSL. Other graphics drivers keep their settings.
+- **Bunker 2.0.2.** On Android, opening the overview no longer shows the
+  classic launcher while the page loads. Cancelling a file picker or
+  exporting a backup keeps you on the same page.
+
+[Open the builder](https://veritr1x.github.io/bunker/) · [Bunker 2.0.2](https://github.com/veritr1x/bunker/releases/tag/v2.0.2)
+
 ## 1.0.0 (2026-12-14)
 
 re[in]comp 1.0 ships with Bunker 2.0.1. The new overview is on by default,
