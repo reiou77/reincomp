@@ -46,6 +46,11 @@ int main(int argc, char **argv) {
     set("LD_LIBRARY_PATH", libraries);
     // The game runs on X11 (XWayland on a Wayland desktop), and the view sits over its window.
     set("GDK_BACKEND", "x11");
+    // WebKit can see a DRM node but fail to allocate a GBM buffer on it.
+    // The page then loads behind a blank window. Share the rendered frames
+    // through memory, keeping WebGL and compositing available in both views.
+    const char *shm = getenv(WEBKIT_SHM);
+    set(WEBKIT_SHM, shm ? shm : "1");
     snprintf(path, sizeof path, "%s/webkit/lib/gio/modules", self);
     set("GIO_MODULE_DIR", path);
     snprintf(path, sizeof path, "%s/webkit/share/glib-2.0/schemas", self);

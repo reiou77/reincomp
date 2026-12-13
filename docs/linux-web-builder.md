@@ -61,6 +61,12 @@ the game; press it again to return. The Bunker window and its web engine
 are needed from the system. They need glibc 2.38 or newer and an X11 or
 XWayland session; without them the game starts directly. Archive voice samples
 use the bundled GStreamer plugins with the desktop's PulseAudio client or ALSA.
+The launcher and in-game Bunker panel use shared memory to display WebKit frames.
+If an older build opens a blank window and logs `Failed to create GBM buffer` or
+`DRM_IOCTL_MODE_CREATE_DUMB`, close it and run
+`WEBKIT_DMABUF_RENDERER_FORCE_SHM=1 ./Play.sh` from the game folder.
+This keeps the game's renderer and Archive WebGL enabled. To try WebKit's
+automatic buffer selection on the new build, set the same variable to `0`.
 For graphics drivers that cannot render Archive 3D previews, launch with
 `BUNKER_WINDOW_GPU=0 ./Play.sh` to disable WebGL in Bunker.
 

@@ -264,7 +264,7 @@ def main():
         (WORK / "files" / name).write_bytes(b"x")
     # External links go to the desktop's browser: here, a script that writes down what it was given.
     opener = WORK / "bin" / "xdg-open"
-    opener.write_text(f"#!/bin/sh\necho \"$1 LD=$LD_LIBRARY_PATH\" >> {WORK}/opened\n")
+    opener.write_text(f"#!/bin/sh\necho \"$1 LD=$LD_LIBRARY_PATH SHM=$WEBKIT_DMABUF_RENDERER_FORCE_SHM\" >> {WORK}/opened\n")
     opener.chmod(0o755)
     # A joystick device the test writes itself: events as <linux/joystick.h> lays them out.
     (WORK / "pads").mkdir()
@@ -276,6 +276,8 @@ def main():
 
     env = dict(os.environ, DISPLAY=":7", HOME=str(WORK / "home"), PATH=f"{WORK}/bin:" + os.environ["PATH"], XDG_RUNTIME_DIR=str(WORK),
                BUNKER_WINDOW_PAD_DIR=str(WORK / "pads"))
+    shm = "WEBKIT_DMABUF_RENDERER_FORCE_SHM"
+    env.pop(shm, None)
     os.environ.update(env)
     xvfb = subprocess.Popen(["Xvfb", ":7", "-screen", "0", "1280x800x24"], stderr=subprocess.DEVNULL)
     wait(lambda: Path("/tmp/.X11-unix/X7").exists(), 20)
@@ -289,9 +291,11 @@ def main():
 
     # --- the setup shown without a web view ---
     native = subprocess.Popen([RUNTIME / "bunker-window", WORK / "root", home, "--data", data, "--native-setup"], stdin=subprocess.PIPE,
-                              stdout=subprocess.PIPE, stderr=log, text=True, env=dict(env, REINCOMP_LAUNCHER_ASSET_PORT="38123"))
+                              stdout=subprocess.PIPE, stderr=log, text=True, env=dict(env, REINCOMP_LAUNCHER_ASSET_PORT="38123", **{shm: "0"}))
     out = Lines(native.stdout)
     check("native setup: window line", out.expect(r"^window\t\d+$"))
+    check("starter: preserves the explicit buffer transport choice",
+          f"{shm}=0".encode() in Path(f"/proc/{native.pid}/environ").read_bytes().split(b"\0"))
     check("native setup: asks for its state", out.expect(r"^setup-state$") and out.expect(r"^setup-state$", 5))
     native.stdin.write("setup 3\tGame files are ready.\n")
     native.stdin.flush()
@@ -317,6 +321,8 @@ def main():
 
     line = out.expect(r"^window\t\d+$", 60)
     check("launcher: prints its window", line)
+    check("launcher: the web view defaults to shared memory",
+          f"{shm}=1".encode() in Path(f"/proc/{window.pid}/environ").read_bytes().split(b"\0"))
     main_window = int(line.split("\t")[1])
     check("launcher: loads the launcher's URL", wait(lambda: launcher.saw(r"^/tok/$"), 60))
     wait(lambda: geometry(main_window)["mapped"], 20)
@@ -393,6 +399,7 @@ def main():
     opened = wait(lambda: (WORK / "opened").exists() and (WORK / "opened").read_text(), 10) or ""
     check("launcher: an outside link goes to the desktop's browser, without the bundle's libraries",
           opened.startswith("https://example.invalid/out LD=") and "webkit" not in opened, opened)
+    check("launcher: desktop browser keeps the host's renderer settings", opened.rstrip().endswith(" SHM="), opened)
     check("launcher: and the page stays", pixel(g["x"] + 600, g["y"] + 100) == LAUNCHER)
     state.write_text(json.dumps({"url": pods.url, "token": TOKEN, "theme": "dark"}))
     send("borderless")
