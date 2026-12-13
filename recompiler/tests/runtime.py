@@ -29,7 +29,7 @@ def main():
             ("build/native_player/tests/master-table-queries.cpp",),
             ("build/native_player/tests/desktop-bundle.cpp",),
             ("recompiler/tests/guest-reference.cpp", obj),
-            ("recompiler/tests/video-decoder.cpp", *(["-luuid"] if os.name == "nt" else [])),
+            ("recompiler/tests/video-decoder.cpp", *(["-luuid", "-lwinmm"] if os.name == "nt" else [])),
             ("recompiler/tests/import-tail-call.cpp", obj),
             ("build/linux_player/tests/test_metadata_leaves.cpp",),
             ("build/linux_player/tests/test_write_barrier.cpp",),
