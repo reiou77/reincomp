@@ -242,12 +242,15 @@ func (w *resourceWindow) nativeSetup(action string) {
 	canChoose := !w.busy && !w.deployed && !w.services
 	canDeploy := !w.busy && !w.deployed && w.verified
 	switch action {
-	case "setup-choose", "setup-folder":
+	case "setup-choose", "setup-folder", "setup-logs":
 		if canChoose {
 			w.busy = true
-			if action == "setup-folder" {
+			switch action {
+			case "setup-logs":
+				w.send("export-logs")
+			case "setup-folder":
 				w.send("choose-folder")
-			} else {
+			default:
 				w.send("choose")
 			}
 		}
@@ -828,8 +831,17 @@ func startLauncher(root, server, assets, master, dump string, ready, inGameOnly 
 		for lines.Scan() {
 			action, value, _ := strings.Cut(lines.Text(), "\t")
 			switch action {
-			case "setup-state", "setup-choose", "setup-folder", "setup-deploy":
+			case "setup-state", "setup-choose", "setup-folder", "setup-deploy", "setup-logs":
 				w.nativeSetup(action)
+			case "export-logs":
+				err := saveLogArchive(root, value)
+				w.mu.Lock()
+				w.busy = false
+				w.status = "Logs exported to " + value
+				if err != nil {
+					w.status = "Could not export logs. " + err.Error()
+				}
+				w.mu.Unlock()
 			case "setup-save-port":
 				w.mu.Lock()
 				port, err := strconv.Atoi(value)

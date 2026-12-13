@@ -118,7 +118,9 @@ def prepare_story_challenges(app):
     shutil.copy2(NATIVE/'migrate_story_enemies.py', app)
 
 
-def prepare_windows_pod_files(pods, bunker):
+def prepare_windows_pod_files(pods, bunker, offline=False):
+    from webview2 import bootstrapper
+    bootstrapper(pods, offline=offline)
     # Keep the packaged Python runtime and wheels, and take the app itself
     # from the same prepared Bunker checkout as the Windows server.
     app = pods/'app'
@@ -391,7 +393,7 @@ def prepare(a, folder, work, server, deps, pods, bunker, cxx):
     if not go:
         raise ValueError('Install Go or provide --go to compile the launcher, Bunker server and Archive helper')
     server_source = archive_server_source(a, bunker, work, go)
-    prepare_windows_pod_files(folder/'pods',server_source.parent)
+    prepare_windows_pod_files(folder/'pods',server_source.parent,offline=a.no_download)
     run(python, '-IB', folder/'pods/app/pod_template_cache.py')
     shutil.copy2(a.master, data/'original-master.bin.e')
     patched = work/MASTER

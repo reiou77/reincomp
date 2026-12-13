@@ -19,7 +19,7 @@ constexpr UINT choose = WM_APP+101, player = WM_APP+102, finish = WM_APP+103, to
 constexpr UINT openProgram = WM_APP+105, resetProgram=WM_APP+106;
 constexpr UINT showSetup = WM_APP+107, updateSetup=WM_APP+108;
 constexpr UINT_PTR setupTimer=2;
-enum { pickArchive=301, pickFolder, deployGame, editAssetPort, savePorts, defaultPorts };
+enum { pickArchive=301, pickFolder, deployGame, editAssetPort, savePorts, defaultPorts, webviewHelp, retryWebview, exportLogs };
 std::unique_ptr<BunkerView> page, dashboard;
 std::filesystem::path install;
 HWND child{};
@@ -27,6 +27,7 @@ DWORD playerPid{};
 using window_size::Mode;
 window_size::Fullscreen fullscreen;
 HWND setupHint{}, archiveButton{}, folderButton{}, deployButton{}, setupStatus{};
+HWND helpButton{}, retryButton{}, logsButton{};
 HWND portLabel{}, portEdit{}, portPreview{}, portSave{}, portDefault{};
 
 void previewPorts() {
@@ -46,6 +47,10 @@ void layoutSetup(HWND window) {
     const int margin=16, width=std::max(1L,r.right-2*margin);
     MoveWindow(setupHint,margin,margin,width,40,TRUE);
     int y=margin+44;
+    MoveWindow(helpButton,margin,y,114,30,TRUE);
+    MoveWindow(retryButton,margin+120,y,58,30,TRUE);
+    MoveWindow(logsButton,margin+184,y,96,30,TRUE);
+    y+=36;
     for (HWND button : {archiveButton,folderButton,deployButton}) {
         MoveWindow(button,margin,y,std::min(width,280),30,TRUE);
         y+=36;
@@ -67,7 +72,10 @@ void showNativeSetup(HWND window) {
         SendMessageW(h,WM_SETFONT,reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),TRUE);
         return h;
     };
-    setupHint=control(L"STATIC",L"Bunker setup\nChoose your Android game files, then select Deploy.",0,0);
+    setupHint=control(L"STATIC",L"Bunker setup is limited because WebView2 couldn't start.\nChoose your Android game files, then select Deploy.",0,0);
+    helpButton=control(L"BUTTON",L"WebView2 help...",WS_TABSTOP,webviewHelp);
+    retryButton=control(L"BUTTON",L"Retry",WS_TABSTOP|WS_DISABLED,retryWebview);
+    logsButton=control(L"BUTTON",L"Export logs...",WS_TABSTOP|WS_DISABLED,exportLogs);
     archiveButton=control(L"BUTTON",L"Choose resource archive...",WS_TABSTOP|WS_DISABLED,pickArchive);
     folderButton=control(L"BUTTON",L"Copy extracted folder...",WS_TABSTOP|WS_DISABLED,pickFolder);
     deployButton=control(L"BUTTON",L"Deploy",WS_TABSTOP|WS_DISABLED,deployGame);
@@ -87,8 +95,9 @@ void showNativeSetup(HWND window) {
 
 void closeNativeSetup(HWND window) {
     KillTimer(window,setupTimer);
-    for (HWND control : {setupHint,archiveButton,folderButton,deployButton,setupStatus,portLabel,portEdit,portPreview,portSave,portDefault})
+    for (HWND control : {setupHint,helpButton,retryButton,logsButton,archiveButton,folderButton,deployButton,setupStatus,portLabel,portEdit,portPreview,portSave,portDefault})
         if (control) DestroyWindow(control);
+    helpButton=retryButton=logsButton=nullptr;
     setupHint=archiveButton=folderButton=deployButton=setupStatus=nullptr;
     portLabel=portEdit=portPreview=portSave=portDefault=nullptr;
 }
@@ -147,6 +156,8 @@ LRESULT CALLBACK events(HWND w,UINT message,WPARAM wp,LPARAM lp) {
         std::unique_ptr<std::wstring> status(reinterpret_cast<std::wstring *>(lp));
         if (setupHint) {
             EnableWindow(archiveButton,wp & 1); EnableWindow(folderButton,wp & 1);
+            EnableWindow(logsButton,wp & 1);
+            EnableWindow(retryButton,wp & 1);
             EnableWindow(deployButton,wp & 2);
             SetWindowTextW(setupStatus,status->c_str());
         }
@@ -156,6 +167,11 @@ LRESULT CALLBACK events(HWND w,UINT message,WPARAM wp,LPARAM lp) {
         if (portEdit && LOWORD(wp)==editAssetPort && HIWORD(wp)==EN_CHANGE) { previewPorts(); return 0; }
         if (setupHint && HIWORD(wp)==BN_CLICKED) {
             switch (LOWORD(wp)) {
+            case webviewHelp: if(page)page->ShowStartupError(); return 0;
+            case retryWebview:
+                if (page) { closeNativeSetup(w); page->Retry(); page->Visible(true); }
+                return 0;
+            case exportLogs: std::cout << "setup-logs" << std::endl; return 0;
             case pickArchive: std::cout << "setup-choose" << std::endl; return 0;
             case pickFolder:  std::cout << "setup-folder" << std::endl; return 0;
             case deployGame:  std::cout << "setup-deploy" << std::endl; return 0;
@@ -205,6 +221,19 @@ LRESULT CALLBACK events(HWND w,UINT message,WPARAM wp,LPARAM lp) {
         wchar_t file[32768]{};
         OPENFILENAMEW dlg{sizeof(dlg)};
         dlg.hwndOwner=w; dlg.lpstrFile=file; dlg.nMaxFile=32768;
+        if (wp==6) {
+            SYSTEMTIME now{};
+            GetLocalTime(&now);
+            swprintf(file,32768,L"reincomp-logs-%04d%02d%02d-%02d%02d%02d.zip",
+                     now.wYear,now.wMonth,now.wDay,now.wHour,now.wMinute,now.wSecond);
+            dlg.lpstrTitle=L"Export Bunker logs";
+            dlg.lpstrFilter=L"Log archive (*.zip)\0*.zip\0\0";
+            dlg.lpstrDefExt=L"zip";
+            dlg.Flags=OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_EXPLORER;
+            if (GetSaveFileNameW(&dlg)) std::cout << "export-logs\t" << std::filesystem::path(file).u8string() << std::endl;
+            else std::cout << "cancel" << std::endl;
+            return 0;
+        }
         dlg.lpstrFilter=wp==3?L"Master data (*.bin.e)\0*.bin.e\0\0":wp==2?L"Save backup (*.zip)\0*.zip\0\0":wp==1?L"Save backup (*.zip, *.db)\0*.zip;*.db\0\0":L"Resource archives (*.7z, *.zip)\0*.7z;*.zip\0\0";
         dlg.lpstrTitle=wp==3?L"Import master data":wp==2?L"Export save backup":wp==1?L"Import save backup":L"Choose the Android resource dump";
         dlg.lpstrDefExt=wp==2?L"zip":nullptr;
@@ -301,6 +330,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
                 MultiByteToWideChar(CP_UTF8,0,text,-1,status->data(),size);
                 if (PostMessageW(w,updateSetup,line[6]-'0',reinterpret_cast<LPARAM>(status.get()))) status.release();
             } else if (line=="choose") PostMessageW(w,choose,0,0);
+            else if (line=="export-logs") PostMessageW(w,choose,6,0);
             else if (line=="choose-folder" || line=="choose-in-place") PostMessageW(w,choose,line=="choose-folder"?4:5,0);
             else if (line=="reset-program") PostMessageW(w,resetProgram,0,0);
             else if (line=="import-master") PostMessageW(w,choose,3,0);

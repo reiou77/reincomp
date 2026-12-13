@@ -75,6 +75,7 @@ func main() {
 	fps := flag.String("fps", "", "frame rate target: a number or game (default: Bunker Display, otherwise 144 on the Windows player)")
 	render := flag.String("render", "", "render size, such as 3840x2160 (default: the window's)")
 	silent := flag.Bool("nosound", false, "turn the game's sound off")
+	exportLogs := flag.String("export-logs", "", "write the diagnostic logs to a new .zip, then stop")
 	exportSave := flag.String("export-save", "", "write a backup of the save to this .zip, then stop")
 	importSave := flag.String("import-save", "", "replace the save with this backup (.zip, or a game.db), then stop")
 	prepareOnly := flag.Bool("prepare", false, "prepare the game files, then stop")
@@ -93,7 +94,12 @@ func main() {
 		if e == nil {
 			release := sync.OnceFunc(installed.close)
 			defer release()
-			if *exportSave != "" || *importSave != "" {
+			if *exportLogs != "" {
+				e = saveLogArchive(installed.root, *exportLogs)
+				if e == nil {
+					fmt.Println("Logs exported to", *exportLogs)
+				}
+			} else if *exportSave != "" || *importSave != "" {
 				e = saves(installed.root, *exportSave, *importSave)
 			} else if hosting != "" && hosting != "false" {
 				if *assets == "" {
@@ -1029,7 +1035,12 @@ func resourceInputs(resourceDir, root string) (string, string) {
 		var found []string
 		files, _ := os.ReadDir(resourceDir)
 		for _, file := range files {
-			ext := strings.ToLower(filepath.Ext(file.Name()))
+			name := strings.ToLower(file.Name())
+			// A support ZIP beside the player is never an Android resource dump.
+			if name == "reincomp-webview2-x64.zip" || name == "reincomp-logs.zip" || strings.HasPrefix(name, "reincomp-logs-") {
+				continue
+			}
+			ext := filepath.Ext(name)
 			if !file.IsDir() && (ext == ".7z" || ext == ".zip") {
 				found = append(found, file.Name())
 			}

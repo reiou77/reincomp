@@ -39,6 +39,11 @@ def linux_play(args):
 
 
 def prepare_windows(apk, master, patched, metadata, work):
+    # Microsoft's Fixed Version runtime needs app container read/execute
+    # permissions on Windows 10. Only the bundled browser gets these grants.
+    if sys.getwindowsversion().build < 22000 and (INSTALL / "WebView2/msedgewebview2.exe").is_file():
+        subprocess.run([Path(os.environ["SystemRoot"]) / "System32/icacls.exe", INSTALL / "WebView2",
+                        "/grant", "*S-1-15-2-1:(OI)(CI)(RX)", "*S-1-15-2-2:(OI)(CI)(RX)"], check=False)
     game = work / "game"
     game.mkdir()
     shutil.copyfile(SETUP / "GameAssembly.template", game / "GameAssembly.dll")

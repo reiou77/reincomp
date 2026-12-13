@@ -14,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent))
 from portable_inputs import KIT, NOTICES, PORTABLE, RELEASE, digest, download
+from webview2 import bootstrapper, bundle as bundle_webview2
 
 VERSION = (ROOT / "launcher/VERSION").read_text().strip()
 LINUX = json.loads((ROOT / "release.lock.json").read_bytes())["linuxRuntime"]
@@ -117,6 +118,9 @@ def package(args):
         profile = json.loads((HERE / "recomplauncher.json").read_bytes())
         if args.platform == "windows":
             windows(folder, kit, args.cache, args.site)
+            bootstrapper(folder / "pods", args.cache)
+            if args.offline_webview2:
+                bundle_webview2(folder, args.cache)
             shutil.copyfile(notices, folder / "game/notices.zip")
             suffix = "zip"
         else:
@@ -145,6 +149,7 @@ if __name__ == "__main__":
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--kit", type=Path, help="local copy of the tagged public browser kit")
+    parser.add_argument("--offline-webview2", action="store_true", help="also include the complete x64 Fixed Version runtime")
     parser.add_argument("--site", type=Path, help="local verified Bunker Pages build")
     parser.add_argument("--linux-runtime", type=Path, help="local copy of the released native runtime")
     package(parser.parse_args())

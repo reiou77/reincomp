@@ -1,0 +1,18 @@
+Offline WebView2 for the Windows x64 player
+
+Close the game. Extract this ZIP beside the game EXE on a local drive.
+Open Bunker.cmd uses this copy of WebView2 for this launch only. Keep the
+entire WebView2 folder together. No Windows installation is required.
+
+If your EXE has a different name, open Command Prompt in that folder and
+run these two commands, substituting the name of your EXE.
+
+set "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER=%CD%\WebView2"
+"Nier Reincarnation.exe" -launcher
+
+The Microsoft Edge WebView2 Fixed Version Runtime does not update itself.
+Use the latest bundle or install the Evergreen Runtime and launch the game
+normally to use the system's automatic updates.
+
+https://developer.microsoft.com/microsoft-edge/webview2/
+https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution

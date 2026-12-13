@@ -17,6 +17,12 @@ func TestNativeSetupImportsBeforeDeploy(t *testing.T) {
 	}
 	defer pipe.Close()
 	w := &resourceWindow{input: pipe, deploy: make(chan struct{}), startServices: make(chan struct{}, 1)}
+	w.nativeSetup("setup-logs")
+	w.nativeSetup("setup-choose")
+	if !w.busy {
+		t.Fatal("export should reserve the picker before installation")
+	}
+	w.busy = false // cancelled
 	w.nativeSetup("setup-state")
 	w.nativeSetup("setup-deploy")
 	w.nativeSetup("setup-folder")
@@ -29,6 +35,7 @@ func TestNativeSetupImportsBeforeDeploy(t *testing.T) {
 	w.nativeSetup("setup-state")
 	w.nativeSetup("setup-deploy")
 	w.nativeSetup("setup-deploy")
+	w.nativeSetup("setup-logs")
 	w.nativeSetup("setup-state")
 	select {
 	case <-w.deploy:
@@ -42,9 +49,24 @@ func TestNativeSetupImportsBeforeDeploy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "setup 1\t\nchoose-folder\nsetup 0\t\nsetup 3\tGame files are ready.\nsetup 0\tStarting the game…\n"
+	want := "export-logs\nsetup 1\t\nchoose-folder\nsetup 0\t\nsetup 3\tGame files are ready.\nsetup 0\tStarting the game…\n"
 	if string(got) != want {
 		t.Fatalf("native setup commands = %q, want %q", got, want)
+	}
+}
+
+func TestSupportArchivesAreNotGameFiles(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"reincomp-webview2-x64.zip", "reincomp-logs.zip", "reincomp-logs-20261213-162500.ZIP"} {
+		write(t, filepath.Join(root, name), "", 0600)
+		if dump, _ := resourceInputs(root, root); dump != "" {
+			t.Fatalf("setup tried importing %q", dump)
+		}
+	}
+	resources := filepath.Join(root, "android.zip")
+	write(t, resources, "", 0600)
+	if dump, _ := resourceInputs(root, root); dump != resources {
+		t.Fatalf("got %q, want the Android dump", dump)
 	}
 }
 

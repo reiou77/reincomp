@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -180,6 +181,26 @@ func addLogFile(z *zip.Writer, name string, file *os.File) error {
 		_, err = io.Copy(entry, io.LimitReader(file, stat.Size()))
 	}
 	return err
+}
+
+// The native setup window and -export-logs work even when WebView2 cannot
+// start. Never truncate an existing file, including a log being collected.
+func saveLogArchive(root, name string) error {
+	if !strings.EqualFold(filepath.Ext(name), ".zip") {
+		return errors.New("Choose a .zip file for the logs.")
+	}
+	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if os.IsExist(err) {
+		return errors.New("That file already exists. Choose a new name for the logs.")
+	}
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(writeLogArchive(f, root), f.Close()); err != nil {
+		os.Remove(name)
+		return err
+	}
+	return nil
 }
 
 func serveLogArchive(out http.ResponseWriter, r *http.Request, root string) {

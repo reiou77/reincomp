@@ -93,8 +93,17 @@ over the running game. Xbox View (Select/Back) and PlayStation Options also
 toggle the launcher. Choose Pod Programs or Archive there. Press the shortcut
 again or select **Back to the game** to resume. Pod Programs keeps its own files in
 `data/pods`, its log is `data/pods.log`, and the pane's browser data is in
-`data/webview`. It needs the Microsoft Edge WebView2 Runtime, which Windows
-11 has.
+`data/webview`. Setup has its own profile in `data/setup-webview`.
+
+The Windows player tries the installed WebView2 Runtime first. When it is
+missing, **WebView2 help** can start the bundled Microsoft installer with
+your approval. Installation requires internet access. A startup
+failure can trigger one retry with the fixed runtime in `WebView2/` beside
+the launcher or a separate profile under `%LOCALAPPDATA%\reincomp\WebView2`.
+The player keeps the original profiles. The native setup window and a
+failed in-game request record diagnostics in `data/webview.log`. After a
+repair, select **Retry** in setup or press Ctrl+B again.
+See [Restoring Bunker on Windows](../README.md#restoring-bunker-on-windows).
 
 ## APK preparation in older launcher-only installations
 
@@ -114,6 +123,8 @@ Every other APK entry is copied as stored. No code changes.
 - Display's **Renderer: Software** is for a graphics driver that crashes the game or shows a black screen. The game then draws with Mesa's llvmpipe on the CPU: slow, and without the upscalers. On Windows the launcher links `game/software/opengl32.dll` and `libgallium_wgl.dll` beside `WindowsPlayer.exe` for that start only and removes them at a GPU start and when the game closes; on Linux it sets `LIBGL_ALWAYS_SOFTWARE=1`. `game.log` names the renderer of each start. If the game crashes on the GPU before it starts drawing (and not in an upscaler), the launcher switches to Software for the next start and its message says how to switch back.
 - In Bunker’s Display settings, **Exclusive fullscreen** uses the closest supported monitor resolution. Opening Bunker or switching apps temporarily restores the desktop display mode. Alt+Enter returns the game to its previous window size.
 - `-prepare`: prepare the game files, then stop.
+- `-export-logs <file.zip>` writes the same diagnostics as **Export logs** to
+  a new file without starting the game or WebView2.
 - `-export-save <file.zip>`, `-import-save <file>`: back up or restore the save, then stop.
 
 The single-command build applies the Bunker master-data patches and keeps the

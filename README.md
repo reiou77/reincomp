@@ -19,8 +19,10 @@ Keep the asset dump (7z or ZIP) for first launch.
 Open [Bunker's web builder](https://veritr1x.github.io/bunker/), choose
 **Windows**, select your APK and master data, and run the downloaded EXE.
 Its launcher imports the assets and starts the game.
-If WebView2 is unavailable, use **Choose resource archive** or **Copy extracted
-folder** in the setup window. Select **Deploy** when the game files are ready.
+If you see a plain **Bunker setup** window with **Choose resource archive**
+and **Copy extracted folder**, WebView2 couldn't start. You can still install
+the game files and select **Deploy**. The in-game Bunker needs WebView2.
+See [Restoring Bunker on Windows](#restoring-bunker-on-windows).
 
 For Proton on Linux or Steam Deck, add the Windows download `NierReincarnation.exe` to Steam
 as a non-Steam game and select Proton under **Properties → Compatibility**.
@@ -62,6 +64,33 @@ The Android and iOS builds stay on the web builder.
 Setup runs locally. RecompLauncher can back up and restore the Bunker save.
 Its game settings include frame rate and sound on Windows and window mode on Linux.
 On Linux, choose **On launch → Open Bunker** to use the graphical setup window.
+
+### Restoring Bunker on Windows
+
+Select **WebView2 help** in the plain setup window to see the error code.
+If the runtime is missing, the player offers to run Microsoft's bundled
+Evergreen installer. It downloads WebView2 over the internet after you
+agree. Select **Retry** once it finishes, or press **Ctrl+B** again in the
+game. On older builds, install the [Evergreen Bootstrapper from Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/#download)
+and restart the game. Your game files and save stay in place.
+
+For offline use, close the game and extract **reincomp-webview2-x64.zip**
+beside the game's EXE on a local drive. Run **Open Bunker.cmd** to use the
+included runtime for this launch. Normal launches try the system runtime
+first and can fall back to the adjacent **WebView2** folder.
+
+If setup still looks plain, use
+**Export logs** in that window, or close the game and run the following
+in PowerShell from the EXE's folder, adjusting the EXE name as needed.
+
+```powershell
+& ".\Nier Reincarnation.exe" -export-logs reincomp-logs.zip
+```
+
+On older versions without this option, try opening Bunker once, close the
+game and collect `.bunker-player\game\runtime.log` and `.bunker-player\data\game.log`.
+For a folder install, look in `game` and `data` beside the EXE. Avoid sharing
+`bunker-view.json`, which contains a session token.
 
 ### Play the TAR on Linux
 

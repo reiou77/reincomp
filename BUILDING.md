@@ -26,6 +26,30 @@ translates the APK in an isolated browser profile. Compiling the ARM64 game
 from scratch can take hours. The faster public web builder uses its released
 precompiled game runtime.
 
+### WebView2 for Windows
+
+Windows builds include Microsoft's signed Evergreen Bootstrapper in
+`pods/`. It adds about 1.9 MiB and downloads the runtime only when the
+player accepts the installation prompt. Custom `--no-download` builds can
+omit the bootstrapper. The hosted kit uses this small installer to stay
+within the Pages size limit.
+
+```powershell
+python build/webview2.py --cache work/downloads --out build-output
+```
+
+This builds `reincomp-webview2-x64.zip` for existing EXEs. Extract it beside
+the player. Use `--offline-webview2` with `build/recomplauncher/package.py windows`
+to include the full runtime in the Windows ZIP as well.
+The packaging script checks the pinned Microsoft CAB
+before extraction with `expand.exe` on Windows or `cabextract` on Linux.
+To build offline, place the matching CAB in the cache first.
+
+Fixed Version runtimes must be updated by the packager. Before a release,
+check Microsoft's [x64 Fixed Version download](https://developer.microsoft.com/microsoft-edge/webview2/#download),
+verify its Microsoft signature, and refresh the version, download URL and
+SHA-256 in `build/webview2.py` together. Test the ZIP on a local drive.
+
 ### Without a browser
 
 `--native TOOLS` compiles the same EXE with native programs instead of

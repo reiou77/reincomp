@@ -40,6 +40,16 @@ license text is copied into its `licenses/` folder.
 | Bunker's Pod Programs pages (`app/`) | MIT, with Bunker's own third-party notices |
 | fastapi, pydantic, starlette, uvicorn, h11, anyio, idna, click, jinja2, markupsafe, python-multipart, typing_extensions, msgpack, lz4, pycryptodome | MIT, BSD, Apache-2.0, PSF or public domain, each as its wheel states |
 
+## Microsoft Edge WebView2 Runtime
+
+Windows builds include Microsoft's Evergreen Bootstrapper in `pods/`.
+The optional offline package includes Microsoft's unmodified x64 Fixed
+Version Runtime under `WebView2/`, including its third-party notices.
+The runtime and installer are separate from the SDK
+loader. See Microsoft's [WebView2 Runtime distribution documentation](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)
+and [download page and license terms](https://developer.microsoft.com/microsoft-edge/webview2/#download).
+The version and SHA-256 are pinned in `build/webview2.py`.
+
 ## AMD FSR and NVIDIA DLSS
 
 The Windows upscaler plugin uses the AMD FSR SDK 2.4.0 API headers (MIT) and

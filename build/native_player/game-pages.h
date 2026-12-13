@@ -75,8 +75,8 @@ static void consume(HWND hwnd,bool bunkerVisible){
             if(!install)continue;
             std::filesystem::path root(install);
             pos=pages.try_emplace(c.id).first;
-            pos->second.view=std::make_unique<BunkerView>((root/"pods/WebView2Loader.dll").string(),
-                (root/"data/game-webview").string(),hwnd,
+            pos->second.view=std::make_unique<BunkerView>((root/"pods/WebView2Loader.dll").wstring(),
+                (root/"data/game-webview").wstring(),hwnd,
                 [id=c.id](const auto &event,const auto &data){notify(id,event,data);});
         }
         auto &p=pos->second;

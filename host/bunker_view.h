@@ -15,6 +15,9 @@ class BunkerView {
   BunkerView(const std::string &loader,const std::string &state_file,const std::string &user_data);
   BunkerView(const std::wstring &loader,const std::wstring &state_file,const std::wstring &user_data);
   void OpenDashboard(void *parent,const std::wstring &path);
+  // Show the startup error and recovery options from the native setup window.
+  void ShowStartupError();
+  void Retry();
   using PageEvent = std::function<void(const std::wstring &,const std::wstring &)>;
   BunkerView(const std::string &loader,const std::string &user_data,void *parent,PageEvent notify);
   BunkerView(const std::wstring &loader,const std::wstring &user_data,void *parent,PageEvent notify);

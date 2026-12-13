@@ -11,11 +11,13 @@ Microsoft.Web.WebView2 package. The Python packages are downloaded from PyPI
 with pip, as Windows wheels for Python 3.12.
 
 DIR then holds python/ (the runtime), packages/, app/ (the pages),
-WebView2Loader.dll and licenses/. Nothing in it comes from the game.
+WebView2Loader.dll, Microsoft's Evergreen Bootstrapper and licenses/.
+Nothing in it comes from the game.
 """
 import argparse, json, shutil, subprocess, sys, zipfile
 from pathlib import Path
 from native_release import prepare_story_challenges
+from webview2 import bootstrapper
 
 ROOT = Path(__file__).resolve().parent.parent
 # What Bunker's Android build installs (android/app/build.gradle), for Windows.
@@ -52,6 +54,7 @@ def main():
     shutil.copytree(source, out / 'app', ignore=SKIP)
     prepare_story_challenges(out / 'app')
     shutil.copy2(a.loader, out / 'WebView2Loader.dll')
+    bootstrapper(out)
 
     licenses = out / 'licenses'
     licenses.mkdir()

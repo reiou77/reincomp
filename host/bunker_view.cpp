@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <sstream>
@@ -28,6 +29,28 @@ namespace bunker::windows {
 #endif
 namespace {
 constexpr UINT_PTR kTimer=0xB0B;
+constexpr UINT kStartupError=WM_APP+0x382;
+using CreateEnvironment=HRESULT(STDAPICALLTYPE*)(PCWSTR,PCWSTR,ICoreWebView2EnvironmentOptions*,ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler*);
+
+// The optional offline runtime sits beside the EXE, outside the portable
+// player's replaceable .bunker-player directory. Respect explicit overrides.
+std::filesystem::path BundledRuntime(const std::wstring &loader){
+  if(_wgetenv(L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"))return {};
+  auto root=std::filesystem::path(loader).parent_path().parent_path();
+  if(root.filename()==L".bunker-player")root=root.parent_path();
+  const auto folder=root/L"WebView2";
+  std::error_code ec;
+  if(!folder.is_absolute()||!std::filesystem::is_regular_file(folder/L"msedgewebview2.exe",ec))return {};
+  return folder;
+}
+
+// Never delete a player's profile to recover from a locked or unwritable
+// directory. Separate installations, setup, game pages and the overlay.
+std::filesystem::path LocalProfile(const std::wstring &user_data){
+  const auto *local=_wgetenv(L"LOCALAPPDATA");
+  if(!local||!*local)return {};
+  return std::filesystem::path(local)/L"reincomp"/L"WebView2"/std::to_wstring(std::hash<std::wstring>{}(user_data));
+}
 struct ControllerArea {uint32_t id; HWND window; RECT bounds; bool dashboard;};
 std::mutex areaMutex;
 std::vector<ControllerArea> areas;
@@ -87,6 +110,9 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
   HWND window=nullptr;
   ICoreWebView2Controller *controller=nullptr;ICoreWebView2 *web=nullptr;
   bool visible=false,creating=false,failed=false,loaded=false,waiting=false,closed=false;
+  std::wstring startupError;
+  bool reporting=false,alternate=false,initialized=false,runtimeMissing=false;
+  CreateEnvironment create=nullptr;
   EventRegistrationToken key_token{},navigation_token{};
   EventRegistrationToken completed_token{},request_token{};
   PageEvent pageEvent;
@@ -193,48 +219,124 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
     if(!pageEvent)std::fprintf(stderr,"Bunker view: %s\n",on?"shown":"hidden");
   }
   void Toggle(){
-    if(failed||closed)return;
+    if(closed||reporting)return;
     if(!controller&&!creating){Create();return;}
     if(controller)Show(!visible);else visible=!visible;  // still being created: applied when it is ready
   }
+  void ShowStartupError(){
+    if(reporting||closed||!failed)return;
+    auto hold=shared_from_this();
+    reporting=true;
+    std::wstring message=L"Bunker couldn't open.\n"+startupError+L"\n\n";
+    if(pageEvent)message+=L"After installation, select Retry in Bunker setup.\n\n";
+    else message+=L"Try Ctrl+B again after the repair. To save logs, close the game and run the EXE with -export-logs reincomp-logs.zip.\n\n";
+    // Only offer installation when the loader couldn't find the runtime.
+    // Never start an installer from a background page or without consent.
+    const auto setup=std::filesystem::path(loader).parent_path()/L"MicrosoftEdgeWebview2Setup.exe";
+    std::error_code ec;
+    const bool install=runtimeMissing&&setup.is_absolute()&&std::filesystem::is_regular_file(setup,ec);
+    message+=install?L"Run the bundled Microsoft installer? It downloads WebView2 and needs an internet connection."
+                    :L"Open Microsoft's WebView2 download page?";
+    if(MessageBoxW(window,message.c_str(),L"Bunker",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)==IDYES){
+      const auto url=L"https://developer.microsoft.com/microsoft-edge/webview2/#download";
+      if(reinterpret_cast<INT_PTR>(ShellExecuteW(window,L"open",install?setup.c_str():url,nullptr,nullptr,SW_SHOWNORMAL))<=32)
+        MessageBoxW(window,url,L"Open this address in your browser",MB_OK|MB_ICONINFORMATION);
+    }
+    reporting=false;
+  }
+  void Diagnostic(const char *detail){
+    std::fprintf(stderr,"Bunker view: %s\n",detail);
+    // The setup helper has no console. Keep its error in the same export as
+    // the player's, without recording either local URL or its session token.
+    if(!preferences.empty()){
+      std::ofstream log(std::filesystem::path(user_data).parent_path()/"webview.log",std::ios::app);
+      log<<(pageEvent?"Setup":"Bunker")<<": "<<detail<<"\n";
+    }
+  }
   void Fail(const char *what,HRESULT result){
+    if(failed||closed)return;
+    char detail[160];
+    std::snprintf(detail,sizeof(detail),"%s failed (0x%08lx).",what,static_cast<unsigned long>(result));
+    Diagnostic(detail);
+    // Both environment and controller creation can fail asynchronously.
+    // Try at most one alternate configuration per explicit open request.
+    if(creating && !alternate){
+      const auto runtime=BundledRuntime(loader);
+      const bool profileError=result==CO_E_SERVER_EXEC_FAILURE||result==HRESULT_FROM_WIN32(ERROR_BUSY)||
+          result==E_ACCESSDENIED||result==E_FAIL||result==HRESULT_FROM_WIN32(ERROR_FILE_EXISTS)||
+          result==HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)||result==HRESULT_FROM_WIN32(ERROR_INVALID_STATE)||
+          result==HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION);
+      const auto profile=LocalProfile(user_data);
+      if(!runtime.empty() || (profileError&&!profile.empty()&&!_wgetenv(L"WEBVIEW2_USER_DATA_FOLDER"))){
+        alternate=true;
+        Diagnostic(runtime.empty()?"Retrying with a local profile.":"Retrying with bundled WebView2.");
+        Start(runtime,profile.empty()?std::filesystem::path(user_data):profile);
+        return;
+      }
+    }
+    const bool requested=visible;
+    runtimeMissing=create&&(result==HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)||result==HRESULT_FROM_WIN32(ERROR_PRODUCT_UNINSTALLED));
     failed=true;creating=false;visible=false;
-    std::fprintf(stderr,"Bunker view: %s failed (0x%08lx). The Microsoft Edge WebView2 Runtime may be missing.\n",what,static_cast<unsigned long>(result));
+    startupError=Wide(detail);
+    if(result==E_ACCESSDENIED)
+      startupError+=L"\nCheck that Windows allows the game to run WebView2 and write to its data folder.";
+    else if(result==HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND)||result==HRESULT_FROM_WIN32(ERROR_BAD_EXE_FORMAT))
+      startupError+=L"\nCheck that the complete player is installed, including pods\\WebView2Loader.dll.";
+    else
+      startupError+=L"\nInstall or repair the Microsoft Edge WebView2 Runtime (Evergreen), then try again.";
+    // Show the dialog outside WebView2's callback, only for a requested
+    // overlay. Ordinary game pages and setup handle their own errors.
+    if(!pageEvent && requested)PostMessageW(window,kStartupError,areaId,0);
 #if REINCOMP_VIEW_REVISION >= 2
     if(pageEvent)pageEvent(L"WebViewUnavailable",address);
 #endif
   }
   void Create(){
-    using CreateEnvironment=HRESULT(STDAPICALLTYPE*)(PCWSTR,PCWSTR,ICoreWebView2EnvironmentOptions*,ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler*);
-    const auto com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
-    if(FAILED(com)&&com!=RPC_E_CHANGED_MODE){Fail("COM",com);return;}
-    auto module=LoadLibraryW(loader.c_str());
-    FARPROC address=module?GetProcAddress(module,"CreateCoreWebView2EnvironmentWithOptions"):nullptr;
-    if(!address){Fail("loading WebView2Loader.dll",HRESULT_FROM_WIN32(GetLastError()));return;}
-    CreateEnvironment create=nullptr;static_assert(sizeof(create)==sizeof(address));std::memcpy(&create,&address,sizeof(create));
-    creating=true;
+    failed=alternate=false;
     if(!pageEvent)visible=true;
+    if(!initialized){
+      const auto com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+      if(FAILED(com)&&com!=RPC_E_CHANGED_MODE){Fail("COM initialization",com);return;}
+      initialized=true;
+    }
+    if(!create){
+      auto module=LoadLibraryW(loader.c_str());
+      FARPROC address=module?GetProcAddress(module,"CreateCoreWebView2EnvironmentWithOptions"):nullptr;
+      if(!address){
+        const auto error=GetLastError();
+        if(module)FreeLibrary(module);
+        Fail("Loading WebView2Loader.dll",HRESULT_FROM_WIN32(error));return;
+      }
+      static_assert(sizeof(create)==sizeof(address));std::memcpy(&create,&address,sizeof(create));
+    }
+    creating=true;
+    Start({},user_data);
+  }
+  void Start(const std::filesystem::path &runtime,const std::filesystem::path &profile){
     std::weak_ptr<Impl> weak=shared_from_this();
     auto *on_environment=new Handler<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,HRESULT,ICoreWebView2Environment*>(
       kEnvironmentHandler,[weak](HRESULT result,ICoreWebView2Environment *environment)->HRESULT{
         auto self=weak.lock();if(!self||self->closed)return S_OK;
-        if(FAILED(result)||!environment){self->Fail("creating the web view environment",result);return S_OK;}
+        if(FAILED(result)||!environment){self->Fail("WebView2 environment creation",FAILED(result)?result:E_POINTER);return S_OK;}
         auto *on_controller=new Handler<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler,HRESULT,ICoreWebView2Controller*>(
           kControllerHandler,[weak](HRESULT result,ICoreWebView2Controller *controller)->HRESULT{
             auto self=weak.lock();if(!self||self->closed)return S_OK;
-            if(FAILED(result)||!controller){self->Fail("creating the web view",result);return S_OK;}
+            if(FAILED(result)||!controller){self->Fail("WebView2 controller creation",FAILED(result)?result:E_POINTER);return S_OK;}
             self->Ready(controller);return S_OK;
           });
         result=environment->CreateCoreWebView2Controller(self->window,on_controller);on_controller->Release();
-        if(FAILED(result))self->Fail("creating the web view",result);
+        if(FAILED(result))self->Fail("WebView2 controller creation",result);
         return S_OK;
       });
-    const auto result=create(nullptr,user_data.c_str(),nullptr,on_environment);on_environment->Release();
-    if(FAILED(result))Fail("starting WebView2",result);
+    const auto result=create(runtime.empty()?nullptr:runtime.c_str(),profile.c_str(),nullptr,on_environment);
+    on_environment->Release();
+    if(FAILED(result))Fail("WebView2 startup",result);
   }
   void Ready(ICoreWebView2Controller *created){
+    const auto result=created->get_CoreWebView2(&web);
+    if(FAILED(result)||!web){created->Close();Fail("Reading WebView2",FAILED(result)?result:E_POINTER);return;}
     controller=created;controller->AddRef();creating=false;
-    if(FAILED(controller->get_CoreWebView2(&web))||!web){Fail("reading the web view",E_FAIL);return;}
+    if(alternate)Diagnostic("WebView2 retry succeeded.");
     ICoreWebView2Settings *settings=nullptr;
     if(SUCCEEDED(web->get_Settings(&settings))&&settings){
       settings->put_AreDevToolsEnabled(FALSE);settings->put_IsStatusBarEnabled(FALSE);settings->Release();
@@ -457,7 +559,7 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
 };
 
 BunkerView::BunkerView(const std::string &loader,const std::string &state_file,const std::string &user_data):
-#if REINCOMP_VIEW_REVISION >= 2
+#if REINCOMP_VIEW_REVISION >= 1
   BunkerView(Wide(loader,CP_ACP),Wide(state_file,CP_ACP),Wide(user_data,CP_ACP)){}
 BunkerView::BunkerView(const std::wstring &loader,const std::wstring &state_file,const std::wstring &user_data):impl_(std::make_shared<Impl>()){
   impl_->loader=loader;impl_->state_file=state_file;impl_->user_data=user_data;
@@ -484,11 +586,15 @@ BunkerView::BunkerView(const std::wstring &loader,const std::wstring &user_data,
   impl_->window=static_cast<HWND>(parent);impl_->pageEvent=std::move(notify);
 }
 BunkerView::~BunkerView(){impl_->Close();}
+void BunkerView::ShowStartupError(){impl_->ShowStartupError();}
+void BunkerView::Retry(){
+  if(impl_->failed&&!impl_->closed&&!impl_->reporting)impl_->Create();
+}
 #if REINCOMP_VIEW_REVISION >= 2
 void BunkerView::OpenDashboard(void *parent,const std::wstring &path){
   if(path.empty()||path.front()!=L'/'||path.find(L"//")!=path.npos||path.find_first_not_of(L"/abcdefghijklmnopqrstuvwxyz")!=path.npos)return;
   auto &p=*impl_;p.window=static_cast<HWND>(parent);p.dashboardPath=path;p.loaded=false;p.waiting=false;
-  if(!p.controller&&!p.creating&&!p.failed)p.Create();else p.Show(true);
+  if(!p.controller&&!p.creating)p.Create();else p.Show(true);
 }
 #endif
 void BunkerView::PageFrame(int x,int y,int w,int h,int vw,int vh){
@@ -566,6 +672,7 @@ bool BunkerView::Message(void *hwnd,uint32_t message,uint64_t wparam,int64_t lpa
   if(!p.window)p.window=static_cast<HWND>(hwnd);
   if(p.pageEvent){if(message==WM_SIZE)p.Fit();if(message==WM_DESTROY)p.Close();return false;}
   switch(message){
+    case kStartupError:if(wparam==p.areaId){p.ShowStartupError();return true;}return false;
     case web_controller::ToggleLauncher:p.Toggle();return true;
     case WM_APP+0x36e:if(p.visible)p.Show(false);return true;
     case WM_KEYDOWN:

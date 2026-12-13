@@ -11,6 +11,41 @@ import (
 	"testing"
 )
 
+func TestOfflineLogExport(t *testing.T) {
+	root := t.TempDir()
+	data := filepath.Join(root, "data")
+	if err := os.Mkdir(data, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"webview.log", "bunker-view.json", "game.db"} {
+		if err := os.WriteFile(filepath.Join(data, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive := filepath.Join(root, "Журнал.zip")
+	if err := saveLogArchive(root, archive); err != nil {
+		t.Fatal(err)
+	}
+	if saveLogArchive(root, archive) == nil || saveLogArchive(root, archive+".log") == nil {
+		t.Fatal("export must use a new ZIP file")
+	}
+	z, err := zip.OpenReader(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer z.Close()
+	if _, err := z.Open("data/webview.log"); err != nil || len(z.File) != 2 {
+		t.Fatalf("expected only webview.log and info.txt, got %v (%v)", z.File, err)
+	}
+	partial := filepath.Join(root, "partial.zip")
+	if saveLogArchive(filepath.Join(root, "missing"), partial) == nil {
+		t.Fatal("expected an export failure")
+	}
+	if _, err := os.Stat(partial); !os.IsNotExist(err) {
+		t.Fatal("failed export left a partial archive")
+	}
+}
+
 func TestInGameLogDownload(t *testing.T) {
 	root := t.TempDir()
 	logs := []string{"game/frame-state.log", "game/runtime.log", "game/managed-profile.tsv", "data/player.log", "data/server.log.1",

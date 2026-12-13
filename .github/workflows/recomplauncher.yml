@@ -47,6 +47,9 @@ jobs:
           exit 1
       - name: Build the two platform archives
         run: |
+          sudo apt-get update
+          sudo apt-get install -y cabextract
+          python3 build/webview2.py --cache cache --out dist
           python3 build/recomplauncher/package.py windows --cache cache --out dist
           python3 build/recomplauncher/package.py linux --cache cache --out dist
       - uses: actions/setup-go@v5
