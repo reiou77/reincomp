@@ -208,6 +208,19 @@ float halton(unsigned index,unsigned base) {
     for(; index; index/=base) {scale/=base;value+=(index%base)*scale;}
     return value-.5f;
 }
+// Supersampling (REINCOMP_SUPERSAMPLE=150 or 200) runs no upscaler. LWRP is
+// told to draw the scene at that scale of the window (its own render scale),
+// and its final pass draws the larger picture into the window, so each window
+// pixel is the average of several drawn ones: the game has no anti-aliasing
+// of its own, and this smooths its stair-stepped edges.
+int supersample() {
+    static const int percent=[]{
+        const char *value=std::getenv("REINCOMP_SUPERSAMPLE");
+        const int n=value ? std::atoi(value) : 0;
+        return n==150 || n==200 ? n : 0;
+    }();
+    return percent;
+}
 void restore() {
     restoreRect();
     if(jittered){
@@ -285,6 +298,20 @@ void prepare(Object cam) {
     static const auto farClip=icall<float(*)(Object)>("UnityEngine.Camera::get_farClipPlane");
     static const auto fov=icall<float(*)(Object)>("UnityEngine.Camera::get_fieldOfView");
     static const auto count=icall<int(*)()>("UnityEngine.Time::get_frameCount");
+    if(supersample()){
+        // The scale is read after culling and holds for this camera only (restore puts it back).
+        // The final pass's viewport is set to the window's size in FsrFinalViewport: the game's
+        // pipeline would otherwise draw the larger picture at its own size, past the window.
+        camera=cam; frame.width=width; frame.height=height;
+        std::memcpy(&originalScale,static_cast<char*>(asset)+0x48,sizeof(float));
+        originalDepth=*(static_cast<uint8_t*>(asset)+0x38);
+        const float scale=supersample()/100.f;
+        std::memcpy(static_cast<char*>(asset)+0x48,&scale,sizeof(float));
+        modified=true;
+        static bool told=false;
+        if(!told){status("Supersampling: scene drawn at %d%% of %dx%d",supersample(),width,height);told=true;}
+        return;
+    }
     camera=cam;
     frame.index=count(); frame.width=width; frame.height=height; frame.camera=reinterpret_cast<uintptr_t>(cam);
     Upscaler::renderSize(quality,width,height,frame.renderWidth,frame.renderHeight);
@@ -340,6 +367,7 @@ extern "C" __declspec(dllexport) const Target* FsrSetTexture(Object cmd,int id,c
         auto pass=text(name(cmd));
         std::transform(pass.begin(),pass.end(),pass.begin(),::towlower);
         if(pass.find(L"final")==pass.npos || pass.find(L"blit")==pass.npos)return target;
+        if(supersample()){command=cmd;return target;} // the scene as LWRP drew it; only the viewport is ours
         restoreRect();
         source=*target;
         static bool identified=false;
@@ -377,6 +405,7 @@ extern "C" __declspec(dllexport) void FsrFinalViewport(Object cmd) {
     set(cmd, viewport);
 }
 extern "C" __declspec(dllexport) const Target* FsrBlitSource(Object cmd,const Target *target) {
+    if(supersample())return target;
     if(cmd==command && camera && target && target->type==source.type && target->name==source.name &&
        target->instance==source.instance && !failed.load(std::memory_order_relaxed)){
         FsrFinalViewport(cmd);

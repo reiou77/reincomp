@@ -12,6 +12,9 @@ WINDOW_MODES = {"windowed": "Windowed", "borderless": "Borderless fullscreen", "
 # Software draws with Mesa's llvmpipe on the CPU, for a GPU driver that crashes the game or leaves it
 # black. The launcher reads renderer= from display.conf (launcher/renderer.go).
 RENDERERS = {"gpu": "GPU", "software": "Software (slow, for troubleshooting)"}
+# The scene drawn larger than the window and shrunk to it (the plugin's REINCOMP_SUPERSAMPLE, launcher/display.go):
+# the game has no anti-aliasing, and this smooths its edges for that many more pixels every frame.
+SUPERSAMPLE = {"off": "Off", "150": "1.5× the window", "200": "2× the window"}
 # Mesa's DLLs, which the Windows launcher places beside the player for a Software start.
 SOFTWARE_DLLS = ("opengl32.dll", "libgallium_wgl.dll")
 # Windows' class of display adapters: one subkey per adapter with a driver.
@@ -75,6 +78,7 @@ def install(control, token):
         display.UPSCALE += [("fsr31", "AMD FSR 3.1"), ("fsr4", "AMD FSR 4")]
         if present("DlssBridge.dll", "nvngx_dlss.dll") and offer_dlss(gpu_ids()):
             display.UPSCALE.append(("dlss", "NVIDIA DLSS"))
+    supersampling = present("Fsr31.dll")  # the plugin sets the render scale; Linux has none yet
     linux = sys.platform == "linux"
     renderers = RENDERERS if offer_software(Path(__file__).parent, linux) else {"gpu": RENDERERS["gpu"]}
     router = APIRouter()
@@ -94,6 +98,8 @@ def install(control, token):
         result["window_mode"] = mode if mode in WINDOW_MODES else "windowed"
         renderer = stored.get("renderer")
         result["renderer"] = renderer if renderer in renderers else "gpu"
+        supersample = stored.get("supersample")
+        result["supersample"] = supersample if supersample in SUPERSAMPLE else "off"
         # The launcher chose Software after the game crashed while starting; the page's next save drops the reason.
         result["renderer_reason"] = stored.get("renderer_reason", "") if result["renderer"] == "software" else ""
         for key, default, maximum in (("fsr_quality", 1, 4), ("fsr_sharpness", 20, 100)):
@@ -109,14 +115,15 @@ def install(control, token):
         return display.templates.TemplateResponse(request, "desktop-display.html", {
             "active": "display", "settings": settings(), "fps": display.FPS, "upscalers": display.UPSCALE,
             "window_modes": WINDOW_MODES.items(), "resolutions": display.RESOLUTIONS, "textures": display.TEXTURES, "idle": display.IDLE,
-            "effects": display.EFFECT, "message": message, "error": error, "linux": linux, "renderers": renderers.items()})
+            "effects": display.EFFECT, "message": message, "error": error, "linux": linux, "renderers": renderers.items(),
+            "supersampling": SUPERSAMPLE.items() if supersampling else ()})
 
     @router.post("/display")
     def save(fps: str = Form(...), resolution: str = Form(...), textures: str = Form("full"),
              idle: str = Form("off"), shadows: str = Form("on"), reflections: str = Form("on"), bloom: str = Form("on"),
              upscale: str = Form("off"), fsr_quality: int | None = Form(None, ge=0, le=4),
              fsr_sharpness: int | None = Form(None, ge=0, le=100),
-             window_mode: str = Form(None), renderer: str = Form(None)):
+             window_mode: str = Form(None), renderer: str = Form(None), supersample: str = Form(None)):
         previous = settings()
         if fsr_quality is None:
             fsr_quality = previous["fsr_quality"]
@@ -126,6 +133,10 @@ def install(control, token):
             window_mode = previous["window_mode"]
         if renderer is None:
             renderer = previous["renderer"]
+        if supersample is None:
+            supersample = previous["supersample"]
+        if supersample not in SUPERSAMPLE:
+            return display.redirect(error="Choose a valid supersampling.")
         if window_mode not in WINDOW_MODES:
             return display.redirect(error="Choose a valid window mode.")
         if renderer not in renderers:
@@ -140,6 +151,8 @@ def install(control, token):
             with stage.open("a") as target:
                 target.write(f"fsr_quality={fsr_quality}\nfsr_sharpness={fsr_sharpness}\n")
                 target.write(f"window_mode={window_mode}\nrenderer={renderer}\n")
+                if supersample != "off":
+                    target.write(f"supersample={supersample}\n")
             os.replace(stage, path)
         except (ValueError, OSError) as exc:
             return display.redirect(error=str(exc))

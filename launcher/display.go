@@ -21,6 +21,7 @@ type displaySettings struct {
 	nativeSizeUnknown      bool
 	upscaler               string // "", "fsr31", "fsr4" or "dlss"
 	fsrQuality, sharpness  int
+	supersample            int  // percent of the window's size the scene is drawn at (150 or 200), 0 for off
 	software               bool // Mesa's llvmpipe on the CPU (renderer.go)
 }
 
@@ -86,10 +87,16 @@ func desktopDisplay(conf, fps, size string, mode func() (int, int, int)) display
 	if software {
 		upscaler = ""
 	}
+	// Supersampling draws the scene larger than the window and shrinks it. An upscaler draws it
+	// smaller, and software rendering has no time to spare: either leaves it out.
+	supersample := map[string]int{"150": 150, "200": 200}[settings["supersample"]]
+	if software || upscaler != "" {
+		supersample = 0
+	}
 	return displaySettings{fps: fps, size: size, textureSkip: map[string]string{"half": "1", "quarter": "2"}[settings["textures"]],
 		effectsOff: effectsOff, idle: settings["idle"] == "on", windowMode: windowMode, nativeResolution: nativeResolution,
 		nativeSizeUnknown: nativeResolution && (width == 0 || height == 0), upscaler: upscaler,
-		fsrQuality: integer("fsr_quality", 1, 4), sharpness: integer("fsr_sharpness", 20, 100), software: software}
+		fsrQuality: integer("fsr_quality", 1, 4), sharpness: integer("fsr_sharpness", 20, 100), supersample: supersample, software: software}
 }
 
 // The launcher and its save commands can also be built on a non-Windows host.
@@ -167,6 +174,10 @@ func desktopCommand(game, root, data string, display displaySettings, windowSize
 		// REINCOMP_FSR31 loads the upscaler plugin; REINCOMP_UPSCALER picks FSR 3.1, FSR 4 or DLSS in it.
 		cmd.Env = append(cmd.Env, "REINCOMP_FSR31=1", "REINCOMP_UPSCALER="+display.upscaler, "REINCOMP_FSR_QUALITY="+strconv.Itoa(display.fsrQuality),
 			"REINCOMP_FSR_SHARPNESS="+strconv.Itoa(display.sharpness))
+	}
+	if display.supersample != 0 {
+		// The same plugin, with no upscaler: it sets the pipeline's render scale and the final pass's viewport.
+		cmd.Env = append(cmd.Env, "REINCOMP_FSR31=1", "REINCOMP_SUPERSAMPLE="+strconv.Itoa(display.supersample))
 	}
 	return cmd, nil
 }

@@ -155,6 +155,34 @@ class RendererPage(unittest.TestCase):
         response = client.post("/display", data=self.form(renderer="software"), follow_redirects=False)
         self.assertIn("error=", unquote(response.headers["location"]))
 
+    # Supersampling: the scene drawn larger than the window and shrunk, by the plugin with no upscaler.
+    def test_supersampling_is_offered_with_the_plugin_and_off_by_default(self):
+        html = self.page().get("/display").text
+        self.assertIn('<select id="supersample" name="supersample">', html)
+        self.assertIn('<option value="off" selected>Off</option>', html)
+        self.assertIn('<option value="150">1.5× the window</option>', html)
+        self.assertIn('<option value="200">2× the window</option>', html)
+
+    def test_supersampling_is_not_offered_without_the_plugin(self):
+        self.assertNotIn('name="supersample"', self.page(upscalers=False).get("/display").text)
+
+    def test_supersampling_is_saved_and_read_back(self):
+        client = self.page("renderer=gpu\n")
+        client.post("/display", data=self.form(upscale="off", supersample="200"), follow_redirects=False)
+        self.assertIn("supersample=200\n", self.conf.read_text())
+        self.assertIn('<option value="200" selected>2× the window</option>', client.get("/display").text)
+
+    def test_a_form_without_supersampling_keeps_it(self):
+        client = self.page("supersample=150\n")
+        client.post("/display", data=self.form(), follow_redirects=False)
+        self.assertIn("supersample=150\n", self.conf.read_text())
+
+    def test_unknown_supersampling_is_refused(self):
+        client = self.page("renderer=gpu\n")
+        response = client.post("/display", data=self.form(supersample="400"), follow_redirects=False)
+        self.assertIn("error=Choose a valid supersampling.", unquote(response.headers["location"]))
+        self.assertEqual(self.conf.read_text(), "renderer=gpu\n")
+
 
 if __name__ == "__main__":
     unittest.main()

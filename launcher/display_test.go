@@ -101,3 +101,35 @@ func TestDesktopUpscalers(t *testing.T) {
 		}
 	}
 }
+
+// Supersampling draws the scene larger than the window and shrinks it: the
+// plugin is loaded for it without an upscaler. An upscaler chosen or software
+// rendering leaves it out (they draw smaller, or on the CPU).
+func TestDesktopSupersampling(t *testing.T) {
+	t.Setenv("REINCOMP_FSR31", "")
+	t.Setenv("REINCOMP_SUPERSAMPLE", "")
+	mode := func() (int, int, int) { return 1920, 1080, 60 }
+	for _, tc := range []struct {
+		conf string
+		want string // REINCOMP_SUPERSAMPLE, "" when it is off
+	}{
+		{"supersample=150", "150"}, {"supersample=200", "200"}, {"supersample=off", ""}, {"", ""}, {"supersample=300", ""},
+		{"supersample=200\nupscale=dlss", ""}, {"supersample=200\nrenderer=software", ""},
+	} {
+		display := desktopDisplay(tc.conf, "", "", mode)
+		cmd, err := desktopCommand("player.exe", ".", ".", display, "1200x700")
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := "\n" + strings.Join(cmd.Env, "\n") + "\n"
+		if got := strings.Contains(env, "\nREINCOMP_SUPERSAMPLE="+tc.want+"\n"); tc.want != "" && !got {
+			t.Errorf("%q: no REINCOMP_SUPERSAMPLE=%s in %q", tc.conf, tc.want, env)
+		}
+		if tc.want == "" && strings.Contains(env, "\nREINCOMP_SUPERSAMPLE=1") || tc.want == "" && strings.Contains(env, "\nREINCOMP_SUPERSAMPLE=2") {
+			t.Errorf("%q: supersampling set in %q", tc.conf, env)
+		}
+		if tc.want != "" && (!strings.Contains(env, "\nREINCOMP_FSR31=1\n") || strings.Contains(env, "\nREINCOMP_UPSCALER=")) {
+			t.Errorf("%q: the plugin must load with no upscaler named: %q", tc.conf, env)
+		}
+	}
+}
