@@ -429,6 +429,18 @@ func prepareLinuxPlayer(root string, report func(string)) (string, error) {
 // The socket the window helper listens on and the game's in-game view talks to.
 func linuxViewSocket(data string) string { return filepath.Join(data, "view.sock") }
 
+// A D3D12 Gallium driver can be selected explicitly or by Mesa on WSL.
+// Do not change the default on other Linux graphics stacks.
+func linuxMesaD3D12() bool {
+	for _, key := range []string{"GALLIUM_DRIVER", "MESA_LOADER_DRIVER_OVERRIDE"} {
+		if driver := os.Getenv(key); driver != "" {
+			return driver == "d3d12"
+		}
+	}
+	_, err := os.Stat("/dev/dxg")
+	return err == nil
+}
+
 func linuxCommand(game, root, data, view, home string, window bool, display displaySettings) *exec.Cmd {
 	args := []string{"-force-glcore"}
 	named, sized, moded := false, false, false
@@ -466,6 +478,10 @@ func linuxCommand(game, root, data, view, home string, window bool, display disp
 	}
 	if display.software {
 		cmd.Env = append(cmd.Env, softwareEnvironment(true)...)
+	} else if _, set := os.LookupEnv("GALLIUM_THREAD"); !set && linuxMesaD3D12() {
+		// Mesa's threaded context on D3D12 can flash black or overbright
+		// frames in Unity. Keep the GPU, but submit on the calling thread.
+		cmd.Env = append(cmd.Env, "GALLIUM_THREAD=0")
 	}
 	return cmd
 }

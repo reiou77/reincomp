@@ -22,6 +22,48 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+func TestLinuxGalliumThread(t *testing.T) {
+	t.Setenv("GALLIUM_THREAD", "")
+	if err := os.Unsetenv("GALLIUM_THREAD"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		driver, override string
+		software         bool
+		want             string
+	}{
+		{"d3d12", "", false, "0"},
+		{"", "d3d12", false, "0"},
+		{"radeonsi", "", false, ""},
+		{"", "iris", false, ""},
+		{"zink", "d3d12", false, ""},
+		{"d3d12", "", true, ""},
+	} {
+		t.Setenv("GALLIUM_DRIVER", tc.driver)
+		t.Setenv("MESA_LOADER_DRIVER_OVERRIDE", tc.override)
+		cmd := linuxCommand("/player/game", "root", "data", "", "", false, displaySettings{software: tc.software})
+		var got string
+		for _, entry := range cmd.Env {
+			if value, ok := strings.CutPrefix(entry, "GALLIUM_THREAD="); ok {
+				got += value
+			}
+		}
+		if got != tc.want {
+			t.Errorf("%+v: GALLIUM_THREAD = %q", tc, got)
+		}
+	}
+	if _, changed := os.LookupEnv("GALLIUM_THREAD"); changed {
+		t.Fatal("the player setting leaked into the launcher")
+	}
+	t.Setenv("GALLIUM_DRIVER", "d3d12")
+	t.Setenv("GALLIUM_THREAD", "1")
+	cmd := linuxCommand("/player/game", "root", "data", "", "", true, displaySettings{})
+	env := strings.Join(cmd.Env, "\n") + "\n"
+	if !strings.Contains(env, "GALLIUM_THREAD=1\n") || strings.Contains(env, "GALLIUM_THREAD=0\n") {
+		t.Fatal("the player ignored the user's Gallium setting")
+	}
+}
+
 // linuxInstall is an installation folder as Play.sh leaves it, with an empty runtime.
 func linuxInstall(t *testing.T) (root, runtimeDir string) {
 	t.Helper()

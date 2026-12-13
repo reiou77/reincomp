@@ -70,6 +70,13 @@ automatic buffer selection on the new build, set the same variable to `0`.
 For graphics drivers that cannot render Archive 3D previews, launch with
 `BUNKER_WINDOW_GPU=0 ./Play.sh` to disable WebGL in Bunker.
 
+If the game flashes between light and dark frames on WSL with Mesa D3D12,
+try `GALLIUM_THREAD=0 ./Play.sh` on an older build. The new launcher sets this
+for the GPU player when D3D12 is selected or WSL exposes `/dev/dxg` and no
+other driver was selected. The game still uses the GPU. An explicit
+`GALLIUM_THREAD` setting takes precedence. To compare with threaded rendering,
+use `GALLIUM_THREAD=1 ./Play.sh`.
+
 The tested configuration is Ubuntu 24.04 x86-64 with OpenGL, OpenSSL 3 and
 `libsecret-1-0`. Story and Archive movies use FFmpeg with the VP8 and Vorbis encoders
 (`sudo apt install ffmpeg` on Ubuntu). The first play converts each movie
