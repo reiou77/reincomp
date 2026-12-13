@@ -177,6 +177,9 @@ func (s *playerSession) play(makePlayer func() (*exec.Cmd, error), menu *resourc
 				if menu.update != nil {
 					menu.update = nil
 					menu.status = "Update failed: " + stopErr.Error() + ". Try again."
+				} else if menu.exiting {
+					menu.exiting = false
+					menu.status = "Could not exit: " + stopErr.Error() + ". Try again."
 				} else {
 					menu.status = "Could not stop Lunar Tear: " + stopErr.Error() + ". Try again."
 				}

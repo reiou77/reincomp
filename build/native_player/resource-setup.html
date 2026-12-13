@@ -60,7 +60,7 @@ setTimeout(reveal,3500);
 {% set design_label = t('launcher.menu.new_design', default='') %}
 {% if design_label %}
 <div class="design-setting">
-  <button class="option" type="button" id="new-design" role="switch" aria-checked="false" aria-labelledby="design-label" aria-describedby="design-note" disabled>
+  <button class="option" type="button" id="new-design" role="switch" autofocus aria-checked="false" aria-labelledby="design-label" aria-describedby="design-note" disabled>
     <span id="design-label">{{ design_label }}</span><i aria-hidden="true"></i>
   </button>
   {{ info('launcher.menu.new_design','launcher.menu.new_design_info') }}
@@ -77,7 +77,26 @@ setTimeout(reveal,3500);
 <button class="option" id="auto-install" hidden></button>
 <a class="option" href="/display" data-program aria-disabled="true">{{ t('launcher.menu.app_settings') }}</a>
 <button class="option" data-dialog="help-dialog">{{ t('launcher.menu.help') }}</button><button class="option" data-dialog="about-dialog">{{ t('launcher.menu.about') }}</button>
-</div></div></dialog>
+</div>
+<div class="options-actions">
+  <button type="button" class="outline" data-close>
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19"/></svg>
+    {{ t('common.close') }}
+  </button>
+  <button type="button" class="outline" id="exit" disabled>
+    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 2v10M7 5.5a9 9 0 1 0 10 0"/></svg>
+    {{ t('launcher.menu.exit', default='Exit') }}
+  </button>
+</div>
+</div></dialog>
+<dialog id="exit-dialog" aria-labelledby="exit-title" aria-describedby="exit-message"><div class="panel">
+<h2 id="exit-title">{{ t('launcher.exit.title', default='Exit Bunker?') }}</h2>
+<p id="exit-message"></p>
+<div class="options-actions">
+  <button type="button" class="outline" data-close autofocus>{{ t('common.cancel') }}</button>
+  <button type="button" class="solid" id="confirm-exit">{{ t('launcher.menu.exit', default='Exit') }}</button>
+</div>
+</div></dialog>
 {% macro close_button() -%}<button class="outline" data-close>{{ t('common.close') }}</button>{%- endmacro %}
 <dialog id="port-conflict" aria-labelledby="conflict-title" aria-describedby="conflict-info">
 <div class="panel"><div class="scroll">
@@ -139,7 +158,7 @@ if(inGame){
 }
 const systemDark=matchMedia('(prefers-color-scheme: dark)');
 let settings, latest='', postponed=false;
-let pendingAuto=false, activeSession=inGame;
+let pendingAuto=false, activeSession=inGame, exitScope=inGame?'game':'';
 const words={
 {% for key in ['chip.ready','chip.no_files','chip.importing','chip.running','chip.starting','chip.standing_by','chip.waiting_for_files','main.no_save','main.change','main.choose','index.not_built','index.ready','main.choose_files_hint','main.keep_open','menu.auto_deploy_on','menu.auto_deploy_off','menu.updates_on','menu.updates_off','display.light','display.dark','display.system','menu.check_updates'] %}
   '{{ key }}':{{ t('launcher.'+key)|tojson }},
@@ -243,6 +262,14 @@ async function showOverview(s){
 }
 window.addEventListener('focus',()=>{refreshOnReturn=true});
 window.addEventListener('keydown',e=>{
+  // The overview frame handles its own keys. Also handle Escape in the
+  // original layout or when the parent still owns focus after a dialog.
+  if(e.key==='Escape'&&inGame&&!e.repeat&&!e.defaultPrevented&&!e.isComposing&&
+     !e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!document.querySelector('dialog[open]')){
+    e.preventDefault();
+    el('deploy').click();
+    return;
+  }
   if(!loaded||overview.hidden||e.key!=='Enter'||e.target!==document.body||e.repeat||
      e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||document.querySelector('dialog[open]'))return;
   e.preventDefault();
@@ -308,6 +335,8 @@ async function update(){
   el('service-options').hidden=!s.running;el('stop-first').hidden=!s.services&&!s.busy;
   el('check').disabled=s.busy||s.deployed;
   el('stop').disabled=s.busy;
+  exitScope=s.deployed?'game':s.services?'server':'';
+  el('exit').disabled=el('confirm-exit').disabled=s.busy||(s.services&&!s.running);
   el('auto-deploy').textContent=words[s.autoDeploy?'menu.auto_deploy_on':'menu.auto_deploy_off'];
   el('auto-deploy').disabled=s.busy||s.deployed;
   activeSession=s.services||s.deployed;
@@ -434,6 +463,19 @@ el('link-form').onsubmit=async e=>{
 };
 el('deploy').onclick=()=>{if(inGame)location.assign('/bunker/desktop-toggle');else act('deploy')};
 for(const id of ['auto-deploy','export-save','import-master','check'])el(id).onclick=()=>{closeOptions();act(id)};
+el('exit').onclick=()=>{
+  const scope=exitScope;
+  if(!scope){closeOptions();act('exit');return}
+  const dialog=el('exit-dialog');
+  el('exit-message').textContent=scope==='game'
+    ?{{ t('launcher.exit.game', default='This closes the game and launcher. Unsaved progress may be lost.')|tojson }}
+    :{{ t('launcher.exit.services', default='This stops Lunar Tear and closes the launcher.')|tojson }};
+  el('confirm-exit').onclick=()=>{
+    dialog.close();closeOptions();
+    act('exit','exit?confirm='+scope);
+  };
+  dialog.showModal();
+};
 el('stop').onclick=()=>{
   if(inGame&&!confirm('Close the game and stop Lunar Tear? You can import a save or deploy again from the launcher.'))return;
   closeOptions();act('stop');

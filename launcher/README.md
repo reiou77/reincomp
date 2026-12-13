@@ -44,11 +44,16 @@ With auto-deploy off, it opens the launcher and waits for Deploy. Use
 row opens the shared dashboard with Display, Summon Rates and the save editors.
 The Archive has its own row on the launcher.
 
-The original layout is the default. With a matching Bunker build, open
-**⋮ → Use new design** to switch the launcher, Pod Programs and Archive.
-The setting also applies before file setup and before sign-in. Open
-**Options** in the new header to switch back. The `newDesign` preference
-in `launcher.json` is independent of the theme and auto-deploy settings.
+The overview is the default for the launcher, Pod Programs and Archive.
+It also works before file setup and before sign-in. Clear **Options →
+Use new design** to return to the original layout. To switch back, choose
+**⋮ → Use new design**. The `newDesign` preference in `launcher.json`
+survives updates and is independent of theme and auto-deploy.
+
+**Esc** closes an image or dialog, steps back through a program and
+returns to play from the in-game overview. At startup it leaves Bunker
+open. Use **Options → Exit** to quit. Bunker asks for confirmation if
+the game or Lunar Tear is running.
 
 Choose game files on first launch. Once files are installed the guest
 overview offers Deploy, Pod Programs and Archive. A local player adds

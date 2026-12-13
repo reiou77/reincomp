@@ -28,8 +28,9 @@ def new_design(data):
     try:
         settings = json.loads((data / 'launcher.json').read_bytes())
     except (OSError, ValueError):
-        return False
-    return isinstance(settings, dict) and settings.get('newDesign') is True
+        return True
+    # Match readLauncherPreferences on new installs and older settings files.
+    return not isinstance(settings, dict) or settings.get('newDesign') is not False
 
 
 # Same positive list as ArchiveLinks.java and LunarTools.m. Treat the full

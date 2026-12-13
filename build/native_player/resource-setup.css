@@ -102,6 +102,24 @@ dialog h2 {font-size:17px}
 #ports-form .scroll {overflow-x:hidden}
 #ports-form .note {white-space:pre-line;overflow-wrap:anywhere}
 #ports-form [hidden] {display:none}
+/* Keep both ways out in reach, including short landscape windows. */
+#options .panel {display:flex;flex-direction:column;max-height:calc(100dvh - 40px)}
+#options .scroll {min-height:0;scrollbar-color:var(--mid) transparent}
+@media (pointer:fine) {
+  #options .option {min-height:clamp(38px,4.6dvh,44px)}
+}
+.options-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px;flex:none}
+.options-actions button {display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:6px;
+  font:600 13px/1.2 var(--mono);letter-spacing:.12em;transition:background .15s,color .15s}
+.options-actions .outline:hover:enabled {background:var(--button);color:var(--on-button)}
+.options-actions .solid:hover:enabled {box-shadow:inset 0 0 0 3px var(--button),inset 0 0 0 4px var(--on-button)}
+.options-actions button:active:enabled {transform:translateY(1px)}
+#exit-title {margin:4px 0 0;letter-spacing:.05em}
+#exit-message {margin:10px 0 16px}
+@media(prefers-reduced-motion:reduce) {
+  .options-actions button {transition:none}
+  .options-actions button:active:enabled {transform:none}
+}
 #options .section-title {margin:14px 0 4px}
 #options .scroll > .section-title:first-child {margin-top:4px}
 #options .option:has(+ .section-title) {border-bottom:0}

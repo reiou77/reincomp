@@ -21,8 +21,17 @@ func calendarChild(dir string) func() (*exec.Cmd, error) {
 }
 
 func TestStopLunarTearClosesPlayerAndReturnsToLauncher(t *testing.T) {
+	checkPlayerShutdown(t, false, errReturnToLauncher)
+}
+
+func TestExitClosesPlayerWithoutReopeningLauncher(t *testing.T) {
+	checkPlayerShutdown(t, true, nil)
+}
+
+func checkPlayerShutdown(t *testing.T, exiting bool, want error) {
+	t.Helper()
 	dir := t.TempDir()
-	menu := &resourceWindow{stopServices: make(chan struct{}, 1)}
+	menu := &resourceWindow{exiting: exiting, stopServices: make(chan struct{}, 1)}
 	started := make(chan int, 1)
 	session := &playerSession{started: func(pid int) { started <- pid }}
 	oldClose := closePlayerWindow
@@ -40,8 +49,8 @@ func TestStopLunarTearClosesPlayerAndReturnsToLauncher(t *testing.T) {
 	}
 	select {
 	case err := <-done:
-		if !errors.Is(err, errReturnToLauncher) {
-			t.Fatalf("Stop returned %v", err)
+		if !errors.Is(err, want) {
+			t.Fatalf("shutdown returned %v, want %v", err, want)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Stop did not finish the game session")

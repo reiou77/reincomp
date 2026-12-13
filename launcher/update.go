@@ -205,6 +205,9 @@ func (w *resourceWindow) stopped(reason, playerExit error) error {
 		w.update.playerExit = playerExit
 		return w.update
 	}
+	if w.exiting {
+		return nil // End the session loop instead of reopening the launcher.
+	}
 	return reason
 }
 

@@ -23,8 +23,8 @@ func TestLauncherOverviewFallback(t *testing.T) {
 	}
 	master := filepath.Join(root, masterName)
 	put(master, "fixture")
-	if readLauncherPreferences(l.data).NewDesign {
-		t.Fatal("fresh installs must start on the original launcher")
+	if !readLauncherPreferences(l.data).NewDesign {
+		t.Fatal("fresh installs must start on the visual launcher")
 	}
 	put(filepath.Join(l.data, "launcher.json"), `{"theme":"dark","updates":false}`)
 	w, err := startLauncher(root, "", l.assets, master, "", true, true, nil)
@@ -89,12 +89,8 @@ func TestLauncherOverviewFallback(t *testing.T) {
 	}
 	check(http.MethodPost, http.StatusMethodNotAllowed)
 	check(http.MethodGet, http.StatusNoContent)
-	if revision() != "" {
-		t.Fatal("missing player has a revision")
-	}
-	change("{\"newDesign\":true}", http.StatusOK, true)
-	if !strings.Contains(revision(), "guest") {
-		t.Fatal("opted-in launcher needs a guest view before sign-in")
+	if !readLauncherPreferences(l.data).NewDesign || !strings.Contains(revision(), "guest") {
+		t.Fatal("preferences from before the design switch should open the guest overview")
 	}
 	change("{\"newDesign\":false}", http.StatusOK, false)
 	db := filepath.Join(l.serverData(), "game.db")
@@ -104,7 +100,7 @@ func TestLauncherOverviewFallback(t *testing.T) {
 	}
 	put(db, "fixture")
 	if revision() != "" {
-		t.Fatal("an existing profile must not opt into the new design on upgrade")
+		t.Fatal("an existing profile must keep the explicit choice of the classic launcher")
 	}
 	change(`{"newDesign":"true"}`, http.StatusBadRequest, false)
 	change(`{"newDesign":true}`, http.StatusOK, true)

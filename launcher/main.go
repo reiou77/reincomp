@@ -231,6 +231,9 @@ func playSessions(root, data, assets, game, server, view, native, apk, fps, rend
 				return nil
 			case <-setup.restart:
 				return nil
+			case <-setup.stopServices:
+				// Only Exit can request a stop before Lunar Tear has started.
+				return nil
 			case <-setup.startServices:
 				setup.mu.Lock()
 				assets = setup.assetRoot

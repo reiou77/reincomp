@@ -41,7 +41,7 @@ type launcherPreferences struct {
 }
 
 func readLauncherPreferences(data string) launcherPreferences {
-	p := launcherPreferences{Theme: "system", Updates: true, AssetPort: defaultAssetPort()}
+	p := launcherPreferences{Theme: "system", NewDesign: true, Updates: true, AssetPort: defaultAssetPort()}
 	b, err := os.ReadFile(filepath.Join(data, "launcher.json"))
 	if err == nil {
 		// Config editors can write JSON numbers or their decimal strings.
@@ -151,6 +151,7 @@ type resourceWindow struct {
 	busy, verified, deployed, services, running bool
 	deploy                                      chan struct{}
 	restart                                     chan struct{}
+	exiting                                     bool
 	update                                      *launcherUpdate
 	startServices, stopServices                 chan struct{}
 	checkURL, checkToken                        string
@@ -210,7 +211,7 @@ func (w *resourceWindow) servicesStarted() {
 // The session loop has stopped waiting on the old deploy channel. A failed
 // Deploy already closed it, so a retry must have a fresh one.
 func (w *resourceWindow) resetServices() {
-	w.services, w.running, w.busy, w.deployed = false, false, false, false
+	w.services, w.running, w.busy, w.deployed, w.exiting = false, false, false, false, false
 	w.checkURL, w.checkToken, w.checkHost, w.checkPort = "", "", "", 0
 	w.pendingProgram, w.blocked = "", nil
 	w.deploy = make(chan struct{})
@@ -643,14 +644,14 @@ func startLauncher(root, server, assets, master, dump string, ready, inGameOnly 
 			if previous, e := os.ReadFile(lastLink); e == nil {
 				out.Write(previous)
 			}
-		case "install-update", "choose", "choose-folder", "choose-in-place", "resource-link", "deploy", "program", "auto-deploy", "import-save", "export-save", "import-master", "stop", "check":
+		case "install-update", "choose", "choose-folder", "choose-in-place", "resource-link", "deploy", "program", "auto-deploy", "import-save", "export-save", "import-master", "stop", "exit", "check":
 			if r.Method != http.MethodPost || r.Header.Get("Origin") != "http://"+addr {
 				http.Error(out, "Forbidden", 403)
 				return
 			}
 			w.mu.Lock()
 			defer w.mu.Unlock()
-			if w.busy || (w.deployed && action != "stop" && action != "install-update") {
+			if w.busy || (w.deployed && action != "stop" && action != "exit" && action != "install-update") {
 				http.Error(out, "Busy", 409)
 				return
 			}
@@ -681,6 +682,22 @@ func startLauncher(root, server, assets, master, dump string, ready, inGameOnly 
 				} else {
 					go w.installUpdate(ctx, root, exe, w.update)
 				}
+			case "exit":
+				// A confirmation for the server alone cannot close a game
+				// that was deployed while the dialog was open.
+				scope := ""
+				if w.deployed {
+					scope = "game"
+				} else if w.services {
+					scope = "server"
+				}
+				if (w.services && !w.running) || r.URL.Query().Get("confirm") != scope {
+					http.Error(out, "The session changed. Open Options and try Exit again.", 409)
+					return
+				}
+				w.busy, w.exiting = true, true
+				w.status = "Closing Bunker…"
+				w.stopServices <- struct{}{}
 			case "stop":
 				if !w.running {
 					http.Error(out, "Lunar Tear is not running.", 409)

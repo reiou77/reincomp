@@ -141,7 +141,8 @@ func TestSavedAssetPortFormats(t *testing.T) {
 	}
 }
 
-func TestDirectGameHasRunningLauncher(t *testing.T) {
+func directTestLauncher(t *testing.T) *resourceWindow {
+	t.Helper()
 	root := t.TempDir()
 	master := filepath.Join(root, masterName)
 	if err := os.WriteFile(master, nil, 0600); err != nil {
@@ -152,6 +153,11 @@ func TestDirectGameHasRunningLauncher(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(menu.close)
+	return menu
+}
+
+func TestDirectGameHasRunningLauncher(t *testing.T) {
+	menu := directTestLauncher(t)
 	resp, err := http.Get(menu.homeURL + "state")
 	if err != nil {
 		t.Fatal(err)
@@ -194,5 +200,59 @@ func TestDirectGameHasRunningLauncher(t *testing.T) {
 		if resp.StatusCode != test.want || len(menu.stopServices) != 1 {
 			t.Fatalf("%s after Deploy returned HTTP %d, queued stops %d", test.action, resp.StatusCode, len(menu.stopServices))
 		}
+	}
+}
+
+func TestLauncherExitRespectsSessionAndConfirmation(t *testing.T) {
+	for _, tc := range []struct {
+		name                              string
+		services, running, deployed, busy bool
+		confirm                           string
+		status                            int
+	}{
+		{"idle", false, false, false, false, "", 204},
+		{"importing", false, false, false, true, "", 409},
+		{"starting", true, false, false, false, "server", 409},
+		{"server without confirmation", true, true, false, false, "", 409},
+		{"server", true, true, false, false, "server", 204},
+		{"game without confirmation", true, true, true, false, "", 409},
+		{"game started during confirmation", true, true, true, false, "server", 409},
+		{"game", true, true, true, false, "game", 204},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			menu := directTestLauncher(t)
+			menu.mu.Lock()
+			menu.services, menu.running, menu.deployed, menu.busy = tc.services, tc.running, tc.deployed, tc.busy
+			menu.mu.Unlock()
+			exit := func(method string, sameOrigin bool, want int) {
+				t.Helper()
+				req, err := http.NewRequest(method, menu.homeURL+"exit?confirm="+tc.confirm, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if sameOrigin {
+					req.Header.Set("Origin", "http://"+req.URL.Host)
+				}
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp.Body.Close()
+				if resp.StatusCode != want {
+					t.Fatalf("Exit returned HTTP %d, want %d", resp.StatusCode, want)
+				}
+			}
+			exit(http.MethodGet, true, http.StatusForbidden)
+			exit(http.MethodPost, false, http.StatusForbidden)
+			exit(http.MethodPost, true, tc.status)
+			if tc.status == http.StatusNoContent {
+				exit(http.MethodPost, true, http.StatusConflict)
+				if len(menu.stopServices) != 1 || menu.stopped(errReturnToLauncher, nil) != nil {
+					t.Fatal("Exit must shut down exactly once without returning to the launcher")
+				}
+			} else if len(menu.stopServices) != 0 || menu.stopped(errReturnToLauncher, nil) != errReturnToLauncher {
+				t.Fatal("rejected Exit changed the session")
+			}
+		})
 	}
 }

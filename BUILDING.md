@@ -334,8 +334,8 @@ building, set `BUNKER_CHECKOUT` to the prepared release checkout and run
 The test applies the patch in a temporary folder and checks that the
 source checkout is unchanged.
 
-To verify the local build, use the original launcher's **⋮** menu to turn
-on **Use new design**. Check the first-run or signed-out overview, then
+To verify the local build, start without a saved design preference.
+Check the first-run or signed-out overview, then
 open Content and follow a book link into Archive. Switch back under
 **Options** and check the original tabs. Windows uses `-launcher` and Linux
 uses `./Play.sh --launcher` to show the menu even with auto-deploy enabled.
