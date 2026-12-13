@@ -286,16 +286,20 @@ SOFTWARE_RENDERER = ('opengl32.dll', 'libgallium_wgl.dll')
 
 def software_renderer(folder, downloads, given=None, offline=False):
     """Put Mesa's llvmpipe OpenGL (opengl32.dll and libgallium_wgl.dll) in FOLDER/game/software and
-    its licence in FOLDER/licenses. They come from the Mesa MSVC build that release.lock.json pins
-    (mesa_llvmpipe), or from GIVEN, a folder holding the two pinned DLLs. The launcher places them
+    its licence in FOLDER/licenses. Accept only complete pairs pinned in release.lock.json.
+    An explicit input overrides the previous kit's DLLs, including on a rebuild. The launcher places them
     beside the player only when Pod Programs > Display > Renderer is Software (launcher/renderer.go)."""
     pin = json.loads((ROOT/'release.lock.json').read_text())['mesa_llvmpipe']
     wanted = {Path(member).name: sha for member, sha in pin['files'].items()}
-    def pinned(source):
-        return source is not None and all((source/name).is_file() and digest(source/name) == sha
-                                          for name, sha in wanted.items())
+    def hashes(source):
+        return {name: digest(source/name) for name in SOFTWARE_RENDERER if (source/name).is_file()}
+
     game = folder/'game'/'software'
-    source = next((place for place in (game, given) if pinned(place)), None)
+    source = given if given is not None else game
+    if hashes(source) not in (wanted, pin['srgb']['files']):
+        if given is not None:
+            raise ValueError(f'{given} does not contain a pinned Mesa DLL pair (--software-renderer)')
+        source = None
     if source is None:
         if offline:
             raise ValueError('Software rendering needs the pinned '+', '.join(wanted)+' (--software-renderer)')
@@ -317,9 +321,9 @@ def software_renderer(folder, downloads, given=None, offline=False):
         unpacked.mkdir(parents=True)
         run('tar', '-xf', archive, '-C', unpacked, *pin['files'])
         source = unpacked/Path(next(iter(pin['files']))).parent
-        if not pinned(source):
+        if hashes(source) != wanted:
             raise ValueError('The Mesa archive does not hold the pinned '+', '.join(wanted))
-    if source != game:
+    if source.resolve() != game.resolve():
         game.mkdir(parents=True, exist_ok=True)
         for name in wanted:
             shutil.copy2(source/name, game/name)

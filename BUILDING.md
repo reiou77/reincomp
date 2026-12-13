@@ -322,6 +322,14 @@ takes from it (`opengl32.dll`, `libgallium_wgl.dll`), and puts them in
 and later and on macOS reads 7-Zip. `--software-renderer <folder>` supplies
 the two pinned DLLs instead (required with `--no-download`).
 
+For correct sRGB output on Windows, supply the tested Mesa 26.3.2 pair from
+the [software renderer package](third_party/mesa/README.md). Pass its
+`game/software` folder to `--software-renderer`, or set `software_renderer`
+in the desktop release machine JSON to that folder. This overrides the
+previous kit's DLLs. Both hashes must match one build in `mesa_llvmpipe`.
+Without an override, builds reuse a pinned pair from the previous kit or
+download the older 26.3.1 archive.
+
 A pack is made from the game's own code. Keep it, and anything built from it,
 out of this repository.
 

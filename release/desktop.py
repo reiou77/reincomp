@@ -109,6 +109,8 @@ def machine(path, tools_needed=TOOLS):
             raise SystemExit(f'{name} not found: {value}')
         tools[name] = value.resolve()
     tools['work'] = Path(config.get('work', 'build-output/releases')).resolve()
+    if config.get('software_renderer'):
+        tools['software_renderer'] = Path(config['software_renderer']).resolve()
     # Compiled shards of the native EXE build, shared by every release built here.
     tools['shards'] = Path(config.get('shards') or tools['work']/'native-shards').resolve()
     tools['jobs'] = int(config.get('jobs', min(8, os.cpu_count() or 2)))
@@ -203,8 +205,8 @@ def build(version, tools, native=None, check_shards=0, resume=False):
     bunker = public_bunker(work)
     release = work/'release'
     dependencies(windows, release)
-    # The previous kit's Mesa, or the pinned one when that kit has none or another.
-    software_renderer(release, work/'downloads')
+    # An explicit pinned pair takes precedence over the previous kit's Mesa.
+    software_renderer(release, work/'downloads', tools.get('software_renderer'))
     log('Go: Bunker server, archive helper, launcher')
     build_go(bunker, work, a.go, release/'game')
     check_windowed((work/'launcher.exe').read_bytes())

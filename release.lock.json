@@ -169,6 +169,14 @@
     "files": {
       "x64/opengl32.dll": "2ae2472a335b400bbc0d16b99981feacb3a7653eb4add6f694ac0e6d6351bbb3",
       "x64/libgallium_wgl.dll": "8f6a0670aaf73604ea0ad8241af583a4ebc21d8a0c112102fafe2bf7695ef6c4"
+    },
+    "srgb": {
+      "source": "https://archive.mesa3d.org/mesa-26.3.2.tar.xz",
+      "sha256": "a517285df253e605b5f5cb3ed600c2b2d44540e32ce46aa118d244bec89b103d",
+      "files": {
+        "opengl32.dll": "23c24242f5d1b3890a1eef388a7ebf4c322f1f70aaee2a814b50d3981c4d163a",
+        "libgallium_wgl.dll": "35e98631eedf682cc716584b3c68f161b7ac2566c164e3a723fc91a1fd2d44dc"
+      }
     }
   },
   "dlss_sdk": {

@@ -58,11 +58,13 @@ repository.
 
 Pod Programs > Display > Renderer: Software draws the game with Mesa's
 llvmpipe on the CPU. The Windows release ships `opengl32.dll` and
-`libgallium_wgl.dll` unchanged in `game/software/`, from the Mesa 26.3.1 MSVC
-build of the mesa-dist-win project, pinned with its archive's digest in
-`release.lock.json` (`mesa_llvmpipe`). Mesa is MIT-licensed (some files carry
+`libgallium_wgl.dll` in `game/software/`. The two supported pairs are the
+mesa-dist-win MSVC build of Mesa 26.3.1 and a [local build of Mesa
+26.3.2](third_party/mesa/README.md) with sRGB window support. Both pairs are
+pinned in `release.lock.json` (`mesa_llvmpipe`). Mesa is MIT-licensed (some files carry
 other permissive licences), mesa-dist-win is MIT, and `libgallium_wgl.dll`
-links LLVM 23.1.6 (Apache-2.0 WITH LLVM-exception) and zlib. The texts are in
+links LLVM 23.1.6 (Apache-2.0 WITH LLVM-exception) and zlib. The 26.3.2
+build also links Zstandard 1.5.7 (BSD-3-Clause). The texts are in
 `third_party/mesa/LICENSE.txt`. The Linux player uses the system's Mesa.
 
 These licence texts ship in the Windows release's licenses directory.

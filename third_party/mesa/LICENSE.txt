@@ -1,9 +1,10 @@
 Software rendering: Mesa's llvmpipe for Windows (opengl32.dll, libgallium_wgl.dll)
 
-The two DLLs in game/software come unchanged from the Mesa 26.3.1 MSVC release
-build of the mesa-dist-win project (mesa3d-26.3.1-release-msvc.7z, pinned in
-release.lock.json as mesa_llvmpipe). libgallium_wgl.dll includes LLVM 23.1.6
-and zlib, linked statically.
+The DLL pair in game/software is either the Mesa 26.3.1 MSVC build from
+mesa-dist-win (mesa3d-26.3.1-release-msvc.7z) or a local build of Mesa 26.3.2
+from archive.mesa3d.org. The hashes in release.lock.json (mesa_llvmpipe)
+identify each pair. Both link LLVM 23.1.6 and zlib statically. The local
+build also links Zstandard 1.5.7 and omits LLVM's optional rpmalloc object.
 
 ==============================================================================
 Mesa 3D (https://mesa3d.org)
@@ -13,7 +14,7 @@ The core Mesa library is licensed according to the terms of the MIT license.
 Most of the Mesa code is licensed under the MIT license, but individual files
 may have their own licenses; each source file's SPDX identifier gives its
 terms (MIT, BSD, Apache-2.0, BSL-1.0, SGI-B-2.0). The licence texts are in the
-licenses/ directory of the Mesa source at the tag mesa-26.3.1.
+licenses/ directory of the corresponding Mesa source release.
 
 MIT License
 
@@ -368,3 +369,38 @@ freely, subject to the following restrictions:
 2. Altered source versions must be plainly marked as such, and must not be
    misrepresented as being the original software.
 3. This notice may not be removed or altered from any source distribution.
+
+==============================================================================
+Zstandard 1.5.7 (Mesa 26.3.2 build only)
+==============================================================================
+
+BSD License
+
+For Zstandard software
+
+Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+ * Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+ * Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+ * Neither the name Facebook, nor Meta, nor the names of its contributors may
+   be used to endorse or promote products derived from this software without
+   specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
