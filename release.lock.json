@@ -1,9 +1,9 @@
 {
   "portable": {
-    "bunkerVersion": "2.0.4",
-    "runtimeManifestSHA256": "e5489407db7db35b1a09a3f65ac0ce4a59d0b57f755987dc73f2ecd7f37702c0",
-    "sha256": "e163fbf8660b26fef359d8ed1415df8e9038dea57918b93c1114ff1265d9fcc8",
-    "size": 1230855925,
+    "bunkerVersion": "2.0.5",
+    "runtimeManifestSHA256": "e2aec427b70ff40470a0952436ba7ceae8790e8cb82a39de84fb2e53b9c4edb2",
+    "sha256": "78492ad74ffade9c1f38894b5d7ebeef21541397851122038684429a92b2ba3e",
+    "size": 1230858485,
     "playerMembers": {
       "game/DlssBridge.dll": "b2dfcdf8628755c7a7460a18053c2743e7d18bec2190931ea3b6f8af135390e0",
       "game/EngineCalls.dll": "a1c3542305e3ca4ecde8dbbefc81f68382b341faff7532392b03173c9f0eaef2",
@@ -12,7 +12,7 @@
       "game/WindowsPlayer.exe": "21229e542e7f404cbfdeb16f7a0ac28785bde248f7210f24f754b5a810ada576",
       "game/amd_fidelityfx_loader_vk.dll": "38a56a01fb3565c0757d9f5c1e4e69de4b65e5f2e5769b323b200dc1f142bab9",
       "game/amd_fidelityfx_upscaler_vk.dll": "4a7e895af6e0b615d40a84d59eb8c2b1054ad91cdd0c739567940270d51bdab7",
-      "game/archive-media.exe": "7310aa941d011b08828c37b0708f210e2d612bc9404efaf14e86726d159eedc4",
+      "game/archive-media.exe": "3218a46b0abf350e540c9da86beca06280b1eeec7915bf8b4d860d3ebaa0cd53",
       "game/bunker_icon.py": "cc881470a8c2573943345eb50d03314de1d0c5ee205b4e2964a3df5ec6020b63",
       "game/desktop_bundles.py": "ef98531476491b31c111f474bd67dbcdec6f090cffd94cb8b56518e2fbfc51b6",
       "game/desktop_display.py": "fd5e81efe7b66754d5d764fd1742a0a5ee9ef838504755e9a7ad8147e1d1030b",
@@ -29,7 +29,7 @@
       "game/software/libgallium_wgl.dll": "8f6a0670aaf73604ea0ad8241af583a4ebc21d8a0c112102fafe2bf7695ef6c4",
       "game/software/opengl32.dll": "2ae2472a335b400bbc0d16b99981feacb3a7653eb4add6f694ac0e6d6351bbb3",
       "game/unity-common-strings.json": "95e341b96c4980f351359cd2cf93321a26a7547c138de6621e0d3317c894cec0",
-      "launcher.exe": "6c255e825c0a5d89892b614bdc40273412ab6b4359a4afcf597fd40c84c0414d",
+      "launcher.exe": "01bad155f82586ec510619bcefc1e5a1b9e4ade273d48d18cff540cd07c4e94a",
       "licenses/LICENSE.fidelityfx-api.txt": "82cf74fc23885107c7f69249ac3f1dac55898ff68320eb2c753984cae6b2d78a",
       "licenses/LICENSE.fidelityfx-runtime.txt": "f13474151393423cc5bd8c2c63355878bca9a42b66d90503066350b03763af30",
       "licenses/LICENSE.mesa.txt": "cdf8a3e6292f1a83ed82309e606d9052aa3d5bc4f6c51664748bb94c43d7bd51",
@@ -37,7 +37,7 @@
       "licenses/LICENSE.vulkan-headers.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
       "licenses/THIRD-PARTY.md": "e3bc84e58a9546d3ba558c5a60a0eed5763cc293f4b4b2e46e9b799c88987fea",
       "pods/MicrosoftEdgeWebview2Setup.exe": "aa0d34bc63ae42c4f6164c2ee6ecfdf573004a2d073234ef23394a8d8ada2577",
-      "pods/VERSION": "bc26f1abde6d77d8a6bab37bbe6e17363caf2af75b842910779f687d46fd4238",
+      "pods/VERSION": "793b58dae3f58c045b7f81711d605644a4894d4febb1944d31743bd9b59cf2e5",
       "pods/app/android_archive.py": "7b8c85c8e900eab34e3fd20deeae6d51e578b5cf085c3592a58f7b9797d67a52",
       "pods/app/android_arena.py": "a2968a8c79918fb8cc7918fffcd60598db46049d29241a487a9d40b497fa5be2",
       "pods/app/android_calendar.py": "d0b61bd3bf628b8d0cffa7ac8b65f36160132e83103aff1a69cf6950f0992182",
@@ -249,15 +249,15 @@
       "pods/app/web/templates/user_items.html": "189227383c870e1fdc8f1b4b84fffad076cc7049eaabead371a7e0d4f4ece95c",
       "pods/app/web/templates/user_weapons.html": "246b65833a2b215e3059ed667b013ebe23ad88ed0f74d9b620e71ec7ba5f169e",
       "pods/app/web/templates/users.html": "b6b69fdc7dcfe22dcdbdee194a3443365f7c062acdb1ed2c8d6e2eec754c7743",
-      "server/bunker-server.exe": "6b1815e079f2cfc65b3935ba1fe472d89b7f38b512ac55998616f54a9fd4dc7d"
+      "server/bunker-server.exe": "52129a2980b908d98aea4aede261344d5db9794a7c778dbbcf698cdaf2b76086"
     },
     "hostObjects": {}
   },
   "linuxRuntime": {
-    "bunkerVersion": "2.0.4",
-    "asset": "reincomp-linux-x86_64-1.0.3.tar.gz",
-    "sha256": "90a14e55cb2f6b6f138ebe0242da737492ffc1bf8537a2f226afcd4294b5ce77",
-    "size": 451855972
+    "bunkerVersion": "2.0.5",
+    "asset": "reincomp-linux-x86_64-1.0.4.tar.gz",
+    "sha256": "0b04732670effb2f8b97f67c792667ed409832fab620047567171283124bf0db",
+    "size": 451864632
   },
   "toolchain": {
     "url": "https://github.com/veritr1x/reincomp/releases/download/v0.1.0/reincomp-toolchain-0.1.0-windows-x86_64.zip",

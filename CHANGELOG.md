@@ -3,6 +3,18 @@
 What changed, newest first, by date and area. A release's heading comes
 above the dated sections it holds.
 
+## 1.0.4 (2026-12-14)
+
+- **Chapter missions.** Bunker 2.0.5 now awards chapter completion
+  after the final quest on the required difficulty. It also fixes the
+  Quest 4 mission in Chapter 12.
+- **Main quest totals.** The opening scene no longer counts as a win.
+  Clearing three quests, quitting the fourth and then beating it gives
+  you four clears. A successful replay still counts.
+- **Existing saves.** On Global and Japanese saves, Bunker corrects
+  excess unclaimed progress that it can verify from your quest history.
+  You keep any rewards you already claimed.
+
 ## 1.0.3 (2026-12-14)
 
 - **Smoother 3D menus on Windows.** With NVIDIA DLSS (including
