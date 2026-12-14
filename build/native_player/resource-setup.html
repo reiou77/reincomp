@@ -9,7 +9,16 @@
 // Paint the saved palette while preferences and the initial state arrive.
 const shellRoot=document.documentElement;
 shellRoot.classList.add('starting');
-try{shellRoot.dataset.theme=sessionStorage.getItem('launcher-theme')||''}catch{}
+// Pod Programs and Archive run on other loopback ports. A pick represents
+// a click, not the last resolved light/dark value of a System preference.
+function programTheme(){
+  try{
+    const cookies=document.cookie;
+    const pick=cookies.match(/(?:^|;\s*)lunar_theme_pick=(light|dark)(?:;|$)/)?.[1];
+    if(pick&&pick===cookies.match(/(?:^|;\s*)lunar_theme=(light|dark)(?:;|$)/)?.[1])return pick;
+  }catch{}
+}
+try{shellRoot.dataset.theme=programTheme()||sessionStorage.getItem('launcher-theme')||''}catch{}
 if(!shellRoot.dataset.theme)shellRoot.dataset.theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
 const reveal=()=>shellRoot.classList.remove('starting');
 setTimeout(reveal,3500);
@@ -260,7 +269,12 @@ async function showOverview(s){
     overview.after(next);
   }catch{fallback()}
 }
-window.addEventListener('focus',()=>{refreshOnReturn=true});
+function onReturn(){
+  refreshOnReturn=true;
+  if(settings)syncTheme().catch(e=>detail(e.message));
+}
+window.addEventListener('focus',onReturn);
+window.addEventListener('pageshow',onReturn);
 window.addEventListener('keydown',e=>{
   // The overview frame handles its own keys. Also handle Escape in the
   // original layout or when the parent still owns focus after a dialog.
@@ -275,7 +289,7 @@ window.addEventListener('keydown',e=>{
   e.preventDefault();
   el(filesReady?'deploy':'choose').click();
 });
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshOnReturn=true});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)onReturn()});
 window.addEventListener('message',e=>{
   if(e.data?.type!=='bunker-home'||!revision)return;
   const name=e.data.action;
@@ -293,7 +307,7 @@ window.addEventListener('message',e=>{
     const button=el(hostButtons.get(name));
     if(!button.hidden&&!button.disabled)button.click();
   }else if(name==='theme'){
-    prefs({theme:document.documentElement.dataset.theme==='dark'?'light':'dark'}).catch(e=>detail(e.message));
+    syncTheme({choice:shellRoot.dataset.theme==='dark'?'light':'dark'}).catch(e=>detail(e.message));
   }
 });
 function detail(text){el('message').textContent=text;el('message').hidden=!text;syncOverview()}
@@ -317,6 +331,7 @@ async function update(){
   const response=await fetch('state',{cache:'no-store'});if(!response.ok)throw Error('Unable to read the launcher state.');
   const s=await response.json();
   await initialPreferences;
+  await syncTheme({current:s.theme});
   const frame=el('update-worker');
   if(!inGame&&s.updatePage){
     if(frame.getAttribute('src')!==s.updatePage)frame.src=s.updatePage;
@@ -482,22 +497,45 @@ el('stop').onclick=()=>{
 };
 el('import-save').onclick=()=>{closeOptions();if(confirm({{ t('launcher.save_import.message')|tojson }}))act('import-save')};
 el('export-log').onclick=closeOptions;
-function openProgram(path){
+async function openProgram(path){
   if(programLinks[0].getAttribute('aria-disabled')!=='false')return;
   closeOptions();
+  // The native view seeds the next page from the saved launcher settings.
+  try{await syncTheme()}catch(e){detail(e.message);return}
   if(inGame)location.assign('open'+path);
   else act(null,'program?path='+encodeURIComponent(path));
 }
 for(const a of programLinks)a.onclick=e=>{e.preventDefault();openProgram(a.pathname)};
 el('show-log').onclick=async()=>{closeOptions();try{el('log-dialog').querySelector('pre').textContent=await(await fetch('log')).text();el('log-dialog').showModal()}catch(e){detail(e.message)}};
-function setTheme(){
-  if(!settings)return;
-  const mode=settings.theme||'system';
+function setTheme(mode=settings?.theme){
+  if(!mode)return;
   shellRoot.dataset.theme=mode==='system'?(systemDark.matches?'dark':'light'):mode;
   try{sessionStorage.setItem('launcher-theme',shellRoot.dataset.theme)}catch{}
   syncOverview();
 }
-systemDark.addEventListener('change',setTheme);
+systemDark.addEventListener('change',()=>setTheme());
+// Serialize picks with the main switch. The setup and in-game windows use
+// different browser profiles, so an idle window also follows the server.
+let themeReady=Promise.resolve();
+function syncTheme({choice,current}={}){
+  async function sync(){
+    const pick=programTheme();
+    const mode=choice||pick;
+    if(!mode&&settings&&(!current||settings.theme===current))return;
+    if(mode&&settings)setTheme(mode);
+    try{await prefs(mode?{theme:mode}:undefined)}
+    catch(e){setTheme();throw e}
+    // A later click in the other view must still be collected.
+    if(mode&&programTheme()===pick){
+      try{
+        document.cookie='lunar_theme_pick=; Max-Age=0; Path=/; SameSite=Strict';
+        document.cookie='lunar_theme='+settings.theme+'; Path=/; SameSite=Strict';
+      }catch{}
+    }
+  }
+  themeReady=themeReady.then(sync,sync);
+  return themeReady;
+}
 async function prefs(changes){
   const init=changes?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(changes)}:{};
   const r=await fetch('preferences',init);if(!r.ok)throw Error(await r.text());
@@ -529,7 +567,7 @@ if(design)design.onclick=async()=>{
   }
 };
 el('display-theme').onclick=()=>{closeOptions();el('theme-dialog').showModal()};
-for(const b of document.querySelectorAll('[data-theme-choice]'))b.onclick=()=>{el('theme-dialog').close();prefs({theme:b.dataset.themeChoice}).catch(e=>detail(e.message))};
+for(const b of document.querySelectorAll('[data-theme-choice]'))b.onclick=()=>{el('theme-dialog').close();syncTheme({choice:b.dataset.themeChoice}).catch(e=>detail(e.message))};
 el('updates').onclick=async()=>{closeOptions();try{await prefs({updates:!settings.updates});if(settings.updates)await checkUpdate(false);else el('release').hidden=true}catch(e){detail(e.message)}};
 async function checkUpdate(manual){
   try{
@@ -560,7 +598,7 @@ el('install-update').onclick=()=>{
 el('auto-install').onclick=async()=>{try{await prefs({autoInstall:!settings.autoInstall})}catch(error){detail(error.message)}};
 el('later').onclick=()=>{pendingAuto=false;postponed=true;el('release').hidden=true};
 el('skip').onclick=async()=>{try{await prefs({skipped:latest});el('release').hidden=true}catch(e){detail(e.message)}};
-const initialPreferences=prefs().then(()=>{if(settings.updates)checkUpdate(false)}).catch(e=>{reveal();detail(e.message)});
+const initialPreferences=syncTheme().then(()=>{if(settings.updates)checkUpdate(false)}).catch(e=>{reveal();detail(e.message)});
 (async function poll(){try{await update()}catch(e){reveal();detail(e.message)}finally{setTimeout(poll,650)}})();
 </script>
 </body></html>

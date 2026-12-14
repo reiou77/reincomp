@@ -210,6 +210,18 @@ func TestOpenProgramFollowsAppearance(t *testing.T) {
 		if got["url"] != "http://127.0.0.1:39000" || got["token"] != "fixture" || len(got) != 3 || got["theme"] != want {
 			t.Fatalf("expected %s appearance with the original editor endpoint", want)
 		}
+		resp, err := http.Get(w.homeURL + "state")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var state struct{ Theme string }
+		if err := json.NewDecoder(resp.Body).Decode(&state); err != nil {
+			t.Fatal(err)
+		}
+		if state.Theme != want || readLauncherPreferences(l.data).Theme != want {
+			t.Fatalf("launcher, saved preference and editor should all use %s", want)
+		}
 	}
 	change("system", http.StatusOK)
 	if err := w.publishProgram(l.data, file, "http://127.0.0.1:39000", "fixture"); err != nil {

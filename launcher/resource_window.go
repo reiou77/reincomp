@@ -366,7 +366,7 @@ func startLauncher(root, server, assets, master, dump string, ready, inGameOnly 
 	save := filepath.Join(l.serverData(), "game.db")
 	// State is polled often. Keep classic launches off the overview path
 	// without rereading the preferences or inspecting the artwork each tick.
-	newDesign := readLauncherPreferences(l.data).NewDesign
+	appearance := readLauncherPreferences(l.data)
 	opened := make(chan string, 1)
 	managed := l.assets
 	lastLink := filepath.Join(l.data, "resource-link.txt")
@@ -526,7 +526,7 @@ func startLauncher(root, server, assets, master, dump string, ready, inGameOnly 
 				http.Error(out, "Method", 405)
 				return
 			}
-			newDesign = p.NewDesign
+			appearance = p
 			out.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(out).Encode(p)
 		case "check-server":
@@ -602,7 +602,7 @@ func startLauncher(root, server, assets, master, dump string, ready, inGameOnly 
 			if s != nil {
 				size = s.Size()
 			}
-			if newDesign && !w.busy && w.checkHost == "" {
+			if appearance.NewDesign && !w.busy && w.checkHost == "" {
 				revision = l.overviewRevision(w.assetRoot, s)
 				if !w.verified {
 					revision = "setup." + revision
@@ -614,7 +614,7 @@ func startLauncher(root, server, assets, master, dump string, ready, inGameOnly 
 			}
 			json.NewEncoder(out).Encode(map[string]any{"message": w.status, "ready": w.verified, "busy": w.busy, "deployed": w.deployed,
 				"services": w.services, "running": w.running, "saveBytes": size, "overview": revision, "blocked": w.blocked,
-				"archiveBytes": archiveSize(root), "autoDeploy": !regularFile(manual),
+				"archiveBytes": archiveSize(root), "autoDeploy": !regularFile(manual), "theme": appearance.Theme,
 				"portableUpdate": portableUpdate, "updating": w.update != nil, "updatePage": updatePage})
 		case "logs.zip":
 			serveLogArchive(out, r, root)
