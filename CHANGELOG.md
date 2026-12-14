@@ -3,6 +3,27 @@
 What changed, newest first, by date and area. A release's heading comes
 above the dated sections it holds.
 
+## 1.0.3 (2026-12-14)
+
+- **Smoother 3D menus on Windows.** With NVIDIA DLSS (including
+  DLAA) or AMD FSR 3.1 enabled, the game smooths 3D scenes in menus at
+  full resolution before drawing text, icons and banners. Your gameplay
+  quality setting stays the same.
+- **Choose banners.** Open **Pod Programs → Content patcher → Custom
+  banners**. Tap a picture for details and use the checkbox to change
+  what opens. Filter the list, edit matching banners together, then
+  review your changes before applying.
+- **Summons and events.** Check featured rewards, draw costs, guarantees
+  and exchanges. Record, Variation and Bonus cards show the whole cover
+  and list quest counts, recommended Force, stamina and first-clear
+  rewards where available. If you only see **Exchange** after updating,
+  launch the game once and reopen Content.
+- **Missing banners.** Bunker 2.0.4 lets you close the paid Abyssal
+  Weapon and Abyssal Prisoner summons independently. The regular banner
+  can stay open. Use **Closed** to find banners hidden by older edits.
+
+[Open the builder](https://veritr1x.github.io/bunker/) · [Bunker 2.0.4](https://github.com/veritr1x/bunker/releases/tag/v2.0.4)
+
 ## 1.0.2 (2026-12-14)
 
 - **Summons.** Fast mouse wheel scrolling now moves through the banners
