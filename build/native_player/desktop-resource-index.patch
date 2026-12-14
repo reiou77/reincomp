@@ -173,12 +173,3 @@
  	})
  	kept := idx.records[:0]
  	for i, r := range idx.records {
-@@ -355,7 +360,7 @@
- 	listBinCacheMu.Unlock()
- 
- 	filePath := filepath.Join(baseDir, "assets", "revisions", revision, platform, "list.bin")
--	f, err := os.Open(filePath)
-+	f, err := openDesktopAssetFile(filePath)
- 	if err == nil {
- 		if idx, err = indexListBin(f); err != nil {
- 			f.Close()

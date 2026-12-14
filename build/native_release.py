@@ -185,24 +185,8 @@ def cage_exit_overlay(source, work):
 
 
 def build_windows_server(go, source, work, destination, env):
-    # The pinned server keeps a file handle for lazy table reads. Windows cannot
-    # replace that master while the calendar is changing, even after /pause.
-    # Keep the encrypted snapshot Init already reads and decrypt the same slices.
-    original = (source/'internal/masterdata/memorydb/memorydb.go').resolve()
-    code = original.read_text(encoding='utf-8')
-    replacements = (
-        # The server owns a memory snapshot, while the launcher briefly
-        # opens its own file. The shared table decoder only needs ReadAt.
-        ('file *os.File', 'file io.ReaderAt'),
-        ('defer func() {\n\t\tif err != nil {\n\t\t\tf.Close()\n\t\t}\n\t}()', 'defer f.Close()'),
-        ('file: f, base:', 'file: bytes.NewReader(encrypted), base:'),
-    )
-    for before, after in replacements:
-        if code.count(before) != 1:
-            raise ValueError('The pinned Bunker master data reader changed')
-        code = code.replace(before, after)
-    patched = (work/'windows-memorydb.go').resolve()
-    patched.write_text(code, encoding='utf-8')
+    # Bunker 2.0.5 handles Windows master snapshots, replaceable asset
+    # handles, and notice pack paths in the shared server.
     web = (source/'internal/service/bunker_panel_web.go').resolve()
     pages = web.read_text(encoding='utf-8')
     category = 'panel_mission|thumbnail|banner|character|weapon'
@@ -214,21 +198,18 @@ def build_windows_server(go, source, work, destination, env):
     summon_details = patched_go_file(details, NATIVE/'desktop-consumables.patch', work/'summons-overlay')
     octo = (source/'internal/service/octo.go').resolve()
     static_pages = patched_go_file(octo, NATIVE/'desktop-static-pages.patch', work/'web-overlay')
-    notices = web.with_name('bunker_notices.go')
-    notice_pack = patched_go_file(notices, NATIVE/'notice-pack-path.patch', work/'web-overlay')
     list_bin = web.with_name('listbin.go')
     resource_index = patched_go_file(list_bin, NATIVE/'desktop-resource-index.patch', work/'web-overlay')
     mobile = (source/'mobile/server.go').resolve()
     notice_delivery = patched_go_file(mobile, NATIVE/'notice-delivery.patch', work/'web-overlay')
     overlay = windows_archive_overlay(source, work, {
         **cage_exit_overlay(source, work),
-        original: patched, web: portraits,
+        web: portraits,
         details: summon_details, web.with_name('desktop_consumables.go'): NATIVE/'server/desktop_consumables.go',
         web.with_name('desktop_consumables_test.go'): NATIVE/'tests/desktop_consumables_test.go',
         octo: static_pages, octo.with_name('desktop_pages.go'): NATIVE/'server/desktop_pages.go',
         octo.with_name('desktop_pages_test.go'): NATIVE/'tests/desktop_pages_test.go',
-        notices: notice_pack, notices.with_name('notice_pack_path_test.go'): NATIVE/'tests/notice_pack_path_test.go',
-        list_bin: resource_index, web.with_name('desktop_asset_file.go'): NATIVE/'server/desktop_asset_file.go',
+        list_bin: resource_index,
         web.with_name('asset_index_test.go'): NATIVE/'tests/asset_index_test.go',
         mobile: notice_delivery,
     })
@@ -264,7 +245,7 @@ def windows_archive_overlay(source, work, extra=None):
     archive = (source/'mobile/archive.go').resolve()
     checked = checked_archive_import(archive, work)
     replacements = {archive: checked, archive.with_name('resource_workers_windows.go'): NATIVE/'resource_workers.go',
-                    archive.with_name('resource_memory_windows.go'): NATIVE/'resource_memory_windows.go', **(extra or {})}
+                    **(extra or {})}
     overlay = (work/('windows-server-overlay.json' if extra else 'windows-archive-overlay.json')).resolve()
     overlay.write_text(json.dumps({'Replace': {str(k): str(v) for k,v in replacements.items()}}), encoding='utf-8')
     return overlay

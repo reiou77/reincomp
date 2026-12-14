@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"lunar-tear/server/internal/testlinks"
 )
 
 func TestDesktopOptionalCatalogAppears(t *testing.T) {
@@ -17,7 +19,7 @@ func TestDesktopOptionalCatalogAppears(t *testing.T) {
 	dir := filepath.Join(root, "assets", "revisions", "0", "android")
 	path := filepath.Join(dir, "list.bin")
 	for _, stage := range []string{"missing directory", "missing file"} {
-		if f, err := openDesktopAssetFile(path); !os.IsNotExist(err) || f != nil {
+		if f, err := openAssetFile(path); !os.IsNotExist(err) || f != nil {
 			t.Fatalf("%s: file %v, error %v", stage, f, err)
 		}
 		if _, ok := loadListBinIndex(root, "0", "android"); ok {
@@ -44,10 +46,14 @@ func TestDesktopAssetFileOutsideLink(t *testing.T) {
 	if err := os.WriteFile(target, []byte("asset"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(target, name); err != nil {
-		t.Skipf("symlinks unavailable: %v", err)
+	link := os.Symlink
+	if !testlinks.Symbolic(t) {
+		link = os.Link
 	}
-	f, err := openDesktopAssetFile(name)
+	if err := link(target, name); err != nil {
+		t.Fatal(err)
+	}
+	f, err := openAssetFile(name)
 	if err != nil {
 		t.Fatal(err)
 	}
