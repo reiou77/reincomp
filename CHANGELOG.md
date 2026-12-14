@@ -3,6 +3,21 @@
 What changed, newest first, by date and area. A release's heading comes
 above the dated sections it holds.
 
+## 1.0.2 (2026-12-14)
+
+- **Summons.** Fast mouse wheel scrolling now moves through the banners
+  one step at a time on Windows and Linux. Reverse direction to cancel
+  any remaining steps. This works in Premium, Chapter and Event.
+- **Windows.** The game can pick up wheel input again when you return
+  from Bunker, even if keyboard focus takes a moment to return.
+- **Theme.** Choose Light or Dark in Pod Programs or Archive and the
+  launcher remembers it when you go back or restart.
+- **Bunker 2.0.3.** Long banner names wrap, the Content popup keeps its
+  Close button in reach, and the controller guide and second screen
+  are easier to read.
+
+[Open the builder](https://veritr1x.github.io/bunker/) · [Bunker 2.0.3](https://github.com/veritr1x/bunker/releases/tag/v2.0.3)
+
 ## 1.0.1 (2026-12-14)
 
 - **Linux launcher.** Fixed a blank Bunker window when WebKit could not
