@@ -62,6 +62,30 @@ bool asked(int button) {
     return false;
 }
 
+void wheel() {
+    Rig r;
+    shown={};shown.screen=desktop_pad::Menus;
+    scrolls.clear();across.clear();
+    // X11 wheel buttons produce half a Unity unit per click. Even a quick
+    // sequence must clear the snap list's threshold for a discrete step.
+    r.f.wheel=-.5f;r.f.mouseUsed=true;
+    for(int i=0;i<5;++i)r.step();
+    CHECK(scrolls==std::vector<float>(5,.25f));
+    // Three detents delivered in one frame must result in three banner moves.
+    r.f.wheel=1.5f;r.step();r.f.wheel=0;r.f.mouseUsed=false;
+    r.step();r.step();r.step();
+    CHECK(scrolls.size()==8 && scrolls[5]==-.25f && scrolls[6]==-.25f && scrolls[7]==-.25f);
+    r.f.wheel=2;r.step();r.f.wheel=-.5f;r.step();r.f.wheel=0;r.step();
+    CHECK(scrolls.size()==10 && scrolls.back()==.25f);
+    r.f.wheel=2;r.step();r.f.covered=true;r.step();
+    r.f.covered=false;r.f.wheel=0;r.step();r.step();
+    CHECK(scrolls.size()==11);
+    r.f.focused=false;r.f.wheel=-.5f;r.step();r.f.focused=true;r.f.flying=true;r.step();
+    r.f.wheel=0;r.f.flying=false;r.step();
+    CHECK(scrolls.size()==11);
+    scrolls.clear();across.clear();
+}
+
 void joystick() {
     using namespace linux_pad;
     auto xbox=layout("Microsoft X-Box 360 pad"), sony=layout("Sony Interactive Entertainment DualSense Wireless Controller");
@@ -419,6 +443,7 @@ int main() {
     covered();
     screens();
     realTime();
+    wheel();
     if (failures) { std::fprintf(stderr,"%d checks failed\n",failures); return 1; }
     std::puts("play controller: all checks passed");
 }

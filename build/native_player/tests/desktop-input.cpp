@@ -33,7 +33,12 @@ static int windowsKey=0;
 static BOOL keyboardInfo(DWORD,GUITHREADINFO *info){info->hwndFocus=keyboardFocus;return TRUE;}
 static SHORT heldWindowsKey(int key){return key==windowsKey?SHORT(0x8000):0;}
 static bool walkTurnEnabled=false;
+static bool dashboardOpen=false;
 static FARPROC playerExport(HMODULE module,LPCSTR name){
+    if(!std::strcmp(name,"DesktopWebTargetAt"))
+        return reinterpret_cast<FARPROC>(+[](HWND,POINT,uint32_t *dashboard)->uint32_t{
+            return *dashboard=dashboardOpen?1:0;
+        });
     if(!std::strcmp(name,"SetDesktopWalkTurn"))
         return reinterpret_cast<FARPROC>(+[](bool enabled){walkTurnEnabled=enabled;});
     return GetProcAddress(module,name);
@@ -625,7 +630,41 @@ int main(){
     windowsKey=VK_NEXT;next();assert(scrolls.size()==2 && scrolls.back()[3]==.9f);
     next();assert(scrolls.size()==2);windowsKey=0;next();
     windowsKey=VK_PRIOR;next();assert(scrolls.size()==3 && scrolls.back()[3]==-.9f);
-    windowsKey=0;next();mouseScroll=nullptr;
+    windowsKey=0;next();
+    // Summons: the native wheel still works when Unity reports zero, including
+    // during a keyboard focus handoff. Use the event location, not the later cursor.
+    scrolls.clear();shown=desktop_pad::Menus;
+    keyboardFocus=HWND(3);mouseWheel(.125f,.625f,-WHEEL_DELTA);next();
+    assert(!cover && scrolls.size()==1 && scrolls.back()[0]==.125f && scrolls.back()[1]==.625f && scrolls.back()[3]==.25f);
+    next();assert(cover && scrolls.size()==1);
+    keyboardFocus=HWND(1);next();assert(scrolls.size()==1);
+    // A high-resolution wheel can report several partial steps in one frame.
+    // A simultaneous Unity sample is the same motion, not a second scroll.
+    mouseWheel(.5f,.5f,WHEEL_DELTA/4);mouseWheel(.5f,.5f,3*WHEEL_DELTA/4);
+    wheelY=1;next();assert(scrolls.size()==2 && scrolls.back()[3]==-.25f);
+    wheelY=0;next();assert(scrolls.size()==2);
+    // Scrolling in Bunker or when another app owns focus must never reach a
+    // banner, even on the first frame back in the game.
+    dashboardOpen=true;mouseWheel(.5f,.5f,WHEEL_DELTA);next();dashboardOpen=false;next();
+    focus=false;mouseWheel(.5f,.5f,-WHEEL_DELTA);next();focus=true;next();
+    assert(scrolls.size()==2);
+    static float cameraSpeed;
+    freeCam.toggle=[]{};freeCam.active=[]{return 1;};
+    freeCam.input=[](const float *values){cameraSpeed=values[free_cam_controls::Speed];};
+    mouseWheel(.5f,.5f,WHEEL_DELTA);next();assert(cameraSpeed==1 && scrolls.size()==2);
+    freeCam.active=nullptr;next();assert(scrolls.size()==2);
+    mouseScroll=nullptr;mouseWheel(.5f,.5f,-WHEEL_DELTA/2);next();
+    assert(scrolls.size()==3 && scrolls.back()[3]==.125f);
+    // A single fast message or several messages between frames may carry
+    // multiple notches. Do not collapse them into one snap or lose their target.
+    scrolls.clear();
+    mouseWheel(.125f,.625f,-2*WHEEL_DELTA);mouseWheel(.125f,.625f,-WHEEL_DELTA);
+    next();next();next();next();
+    assert(scrolls.size()==3);
+    for(auto &s:scrolls)assert(s[0]==.125f && s[1]==.625f && s[3]==.25f);
+    mouseWheel(.5f,.5f,WHEEL_DELTA*3);next();dashboardOpen=true;next();dashboardOpen=false;next();
+    assert(scrolls.size()==4 && scrolls.back()[3]==-.25f);
+    shown=desktop_pad::Field;next();
     // "Direct buttons" is the game side's to apply (it tells a controller it is in the field): a key
     // stands for its button whatever the screen, and in the field X keeps its own meaning.
     fired=requests.size();

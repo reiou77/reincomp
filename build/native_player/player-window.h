@@ -149,6 +149,19 @@ static LRESULT CALLBACK events(HWND window,UINT message,WPARAM w,LPARAM l,UINT_P
         for(auto &[name,page]:game_pages::pages)if(page.view->Message(window,message,w,l))return 0;
     }
     bool handled=bunker && bunker->Message(window,message,w,l);
+    if(!handled && message==WM_MOUSEWHEEL && !(bunker && bunker->IsVisible())){
+        static auto wheel=reinterpret_cast<void(*)(float,float,int)>(GetProcAddress(GetModuleHandleW(L"EngineCalls.dll"),"DesktopMouseWheel"));
+        // Unlike the button messages, wheel coordinates are signed screen pixels.
+        POINT point{short(LOWORD(l)),short(HIWORD(l))};
+        RECT bounds{};
+        uint32_t dashboard=0;
+        using bunker::windows::BunkerView;
+        if(wheel && ScreenToClient(window,&point) && GetClientRect(window,&bounds) && PtInRect(&bounds,point) &&
+           !(BunkerView::HasControllerArea() && (BunkerView::ControllerTarget(window,point.x,point.y,&dashboard) || dashboard))){
+            wheel(float(point.x)/bounds.right,float(bounds.bottom-1-point.y)/bounds.bottom,GET_WHEEL_DELTA_WPARAM(w));
+            return 0;
+        }
+    }
     const bool drag=message==WM_MOUSEMOVE && (w&MK_LBUTTON);
     if(!handled && (message==WM_LBUTTONDOWN || message==WM_LBUTTONDBLCLK || message==WM_LBUTTONUP || drag) &&
        !(bunker && bunker->IsVisible())){

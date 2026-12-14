@@ -177,6 +177,7 @@ struct Cursor {
 
 class Controller {
     Cursor cursor;
+    bunker::desktop_touch::ListWheel listWheel;
     desktop_pad::Tuning tuning;
     Shortcut skip, autoRun, walkToggle, enterKey, pageUp, pageDown, leftSkill;
     unsigned consumedKeys=0, consumedPad=0;
@@ -347,7 +348,10 @@ public:
             Point place{f.mouse.x/std::max(f.w,1),f.mouse.y/std::max(f.h,1)};
             if (pageDown.sample(game,false,key(PageDown),false)) downward+=.9f;
             if (pageUp.sample(game,false,key(PageUp),false)) downward-=.9f;
-            if (game) downward-=f.wheel*.25f;
+            // This Unity Linux player reports half a unit per wheel notch.
+            // Passing it through unchanged makes a quick spin look like a held stick.
+            const bool wheelEnabled=game && !f.flying && !downward && (!f.mouseUsed || f.wheel);
+            downward+=listWheel.sample(wheelEnabled,f.wheel*2.f,place);
             if (game && screen==desktop_pad::Menus) {
                 Point axis=left_stick;
                 if (up) axis.y=1;

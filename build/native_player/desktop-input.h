@@ -230,6 +230,24 @@ struct MouseEdge { MouseAction action; Point client; };
 static std::mutex edgeMutex;
 static std::deque<MouseEdge> edges;
 static std::atomic<bool> hasEdges{};
+// WM_MOUSEWHEEL can reach the player while Unity reports an empty mouseScrollDelta.
+// Keep the pointer from the message, even if polling has already moved on.
+struct WheelMotion {
+    Point at{};
+    float steps=0;
+};
+static WheelMotion pendingWheel;
+static void mouseWheel(float x,float y,int delta){
+    std::lock_guard lock(edgeMutex);
+    pendingWheel.at={x,y};
+    pendingWheel.steps+=float(delta)/WHEEL_DELTA;
+}
+static WheelMotion takeWheel(){
+    std::lock_guard lock(edgeMutex);
+    const auto result=pendingWheel;
+    pendingWheel={};
+    return result;
+}
 // Keep at most two positions between Unity samples: the farthest excursion
 // and the endpoint. A fast drag can return to the pressed button in one frame.
 struct MousePath {
@@ -550,6 +568,10 @@ static void advance(){
     bool button=mouseHeld(0)!=0;
     float wheel[2]{};
     if(mouseScroll)mouseScroll(wheel);
+    const auto nativeWheel=takeWheel();
+    // Both sources can describe the same notch. Give free camera and lists
+    // the same single sample, and always drain it when focus is lost.
+    if(nativeWheel.steps)wheel[1]=focused?nativeWheel.steps:0;
     const bool mouseAction=button || mouseDown(0) || mouseUp(0) ||
                            mouseHeld(1) || mouseDown(1) || mouseUp(1) ||
                            mouseHeld(2) || mouseDown(2) || mouseUp(2) || wheel[0] || wheel[1];
@@ -810,7 +832,15 @@ static void advance(){
         Point place{mouse[0]/std::max(w,1),mouse[1]/std::max(h,1)};
         if(pageDown.sample(fieldInput,false,heldKey(VK_NEXT),false))down+=.9f;
         if(pageUp.sample(fieldInput,false,heldKey(VK_PRIOR),false))down-=.9f;
-        if(fieldInput)down-=wheel[1]*.25f;
+        // Wheel messages can reach the foreground game before a hidden
+        // WebView gives back keyboard focus. Keep shortcuts gated.
+        static bunker::desktop_touch::ListWheel listWheel;
+        if(nativeWheel.steps)place=nativeWheel.at;
+        const float steps=(gameKeys || nativeWheel.steps)?wheel[1]:0;
+        const float wheelDown=listWheel.sample(focused && !dashboard && !flying && !button && !down,steps,place);
+        down+=wheelDown;
+        // The game discards queued scrolls on a covered frame as well as buttons.
+        if(padLink.covered)padLink.covered(!fieldInput && !wheelDown);
         if(fieldInput && screen==desktop_pad::Menus){
             auto axis=thumb(pad.sThumbLX,pad.sThumbLY,int(XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE*tuning.dead));
             if(pad.wButtons&XINPUT_GAMEPAD_DPAD_UP)axis.y=1;
@@ -834,7 +864,6 @@ static void advance(){
             }
         }
     }
-    if(padLink.covered)padLink.covered(!fieldInput);
     // In a battle the D-pad switches Auto and double speed; it is not also a push on the movement stick.
     if(screen==desktop_pad::Battle)
         pad.wButtons&=~(XINPUT_GAMEPAD_DPAD_UP|XINPUT_GAMEPAD_DPAD_DOWN|XINPUT_GAMEPAD_DPAD_LEFT|XINPUT_GAMEPAD_DPAD_RIGHT);
