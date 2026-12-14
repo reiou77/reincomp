@@ -136,10 +136,11 @@ bool resizing(uint32_t width,uint32_t height) {
     // the Vulkan device for every intermediate WM_SIZE stalls the render queue.
     return now-since<160;
 }
-void prepareTargets(const SceneFrame& data) {
+void prepareTargets(const SceneFrame& data,bool inPlace=false) {
     std::array<uint32_t,4> next={data.renderWidth,data.renderHeight,data.width,data.height};
-    if(next==dimensions)return;
-    externalOutput.retire();
+    if(next==dimensions && (inPlace || targets[0].texture))return;
+    const bool changed=next!=dimensions;
+    if(changed)externalOutput.retire();
     static const auto create=icall<Object(*)(const Descriptor*)>("UnityEngine.RenderTexture::GetTemporary_Internal_Injected");
     static const auto release=icall<void(*)(Object)>("UnityEngine.RenderTexture::ReleaseTemporary");
     static const auto idOffset=icall<int(*)()>("UnityEngine.Object::GetOffsetOfInstanceIDInCPlusPlusObject")();
@@ -151,6 +152,9 @@ void prepareTargets(const SceneFrame& data) {
     for (unsigned i=0;i<3;++i){
         auto& t=targets[i];
         if(t.texture){release(t.texture);free(t.handle);t=Surface{};}
+        // In the menu the current color and depth attachments are available
+        // to the render thread and no staging textures are needed.
+        if(inPlace)continue;
         Descriptor d{int(i==2?data.width:data.renderWidth),int(i==2?data.height:data.renderHeight)};
         d.format=i==1?49:48;
         t.texture=create(&d);
@@ -166,7 +170,7 @@ void prepareTargets(const SceneFrame& data) {
         if(!t.name)throw std::runtime_error("Unity did not expose the OpenGL texture for target "+std::to_string(i));
     }
     dimensions=next;
-    ++generation;
+    if(changed)++generation;
 }
 std::atomic<bool> failed{};
 Object camera{}, command{};
@@ -176,6 +180,8 @@ SceneFrame frame{};
 // choice of output while recording, before ExecuteCommandBuffer submits it.
 SceneFrame *recording{};
 bool needsCopiedOutput=false;
+bool menuCamera=false;
+unsigned uiCommands=0;
 Matrix originalProjection{};
 float originalCameraRect[4]{};
 bool internalRect=false;
@@ -241,6 +247,7 @@ void restore() {
         modified=false;
     }
     camera=nullptr;command=nullptr;recording=nullptr;
+    menuCamera=false;uiCommands=0;
 }
 void prepare(Object cam) {
     restore();
@@ -255,9 +262,9 @@ void prepare(Object cam) {
         // Mama's room and the out-of-game tabs share the "default" scene.
         // Their text and banners are drawn by the perspective scene camera.
         menu=text(sceneName(frame.scene))==L"default";
-        if(menu)status("Rendering menu scene at native resolution");
+        if(menu)status("Rendering menu at native resolution%s",supersample()?"":" with scene AA before UI");
     }
-    if(menu)return;
+    if(menu && supersample())return;
     static const auto target=icall<Object(*)(Object)>("UnityEngine.Camera::get_targetTexture");
     static const auto ortho=icall<uint8_t(*)(Object)>("UnityEngine.Camera::get_orthographic");
     static const auto stereo=icall<uint8_t(*)(Object)>("UnityEngine.Camera::get_stereoEnabled");
@@ -313,9 +320,11 @@ void prepare(Object cam) {
         if(!told){status("Supersampling: scene drawn at %d%% of %dx%d",supersample(),width,height);told=true;}
         return;
     }
-    camera=cam;
+    camera=cam;menuCamera=menu;
     frame.index=count(); frame.width=width; frame.height=height; frame.camera=reinterpret_cast<uintptr_t>(cam);
-    Upscaler::renderSize(quality,width,height,frame.renderWidth,frame.renderHeight);
+    // UI shares the scene target here. Reducing it would reduce text and
+    // banner resolution as well, so use the upscaler's native AA mode.
+    Upscaler::renderSize(menu?0:quality,width,height,frame.renderWidth,frame.renderHeight);
     std::memcpy(&originalScale,static_cast<char*>(asset)+0x48,sizeof(float));
     originalDepth=*(static_cast<uint8_t*>(asset)+0x38);
     // The camera rect sizes both the LWRP attachments and the scene
@@ -329,10 +338,14 @@ void prepare(Object cam) {
     frame.clipFromWorld=multiply(clipFromView,worldToView);
     inverse(frame.clipFromWorld.data(),frame.worldFromClip.data());
     unsigned phase=frame.index%std::max(1u,unsigned(8.f*width/float(frame.renderWidth)*width/float(frame.renderWidth)))+1;
-    frame.jitterX=halton(phase,2);frame.jitterY=halton(phase,3);
-    auto jitter=originalProjection;
-    jitter[8] += 2*frame.jitterX/frame.renderWidth; jitter[9] += 2*frame.jitterY/frame.renderHeight;
-    setProjection(cam,jitter.data()); jittered=true;
+    // Do not jitter menus until the render thread has seen a compatible
+    // color/depth pair. Some transition screens have no 3D pass at all.
+    if(!menu || menuReady(frame.index)){
+        frame.jitterX=halton(phase,2);frame.jitterY=halton(phase,3);
+        auto jitter=originalProjection;
+        jitter[8] += 2*frame.jitterX/frame.renderWidth; jitter[9] += 2*frame.jitterY/frame.renderHeight;
+        setProjection(cam,jitter.data()); jittered=true;
+    }else frame.jitterX=frame.jitterY=0;
     frame.nearClip=nearClip(cam);frame.farClip=farClip(cam);frame.verticalFov=fov(cam)*.01745329252f;
     frame.sharpness=sharpness*.01f;frame.reversed=false; // Desktop OpenGL uses forward Z.
     if(frame.renderWidth != frame.width || frame.renderHeight != frame.height){
@@ -431,7 +444,7 @@ extern "C" __declspec(dllexport) void FsrBeforeCull(Object cam) {
     try {prepare(cam);} catch(const std::exception& error){disable(error.what());}
 }
 extern "C" __declspec(dllexport) const Target* FsrSetTexture(Object cmd,int id,const Target *target) {
-    if(!camera || failed.load(std::memory_order_relaxed) || !target)return target;
+    if(!camera || menuCamera || failed.load(std::memory_order_relaxed) || !target)return target;
     try {
         static const int blit=property(L"_BlitTex");
         static const auto name=icall<Object(*)(Object)>("UnityEngine.Rendering.CommandBuffer::get_name");
@@ -504,7 +517,30 @@ extern "C" __declspec(dllexport) Object FsrDrawProperties(Object cmd,Object bloc
     recording->copyOutput=true;
     return block;
 }
+// LWRP brackets the perspective menu pass with two commands named UI,
+// then draws the flat interface on the same target. Resolve the room here.
+// Reset the command buffer projection *before* text is drawn. Waiting for
+// camera restore at Submit would still make the lettering move each frame.
+static void menuCommand(Object cmd) {
+    static const auto name=icall<Object(*)(Object)>("UnityEngine.Rendering.CommandBuffer::get_name");
+    if(text(name(cmd))!=L"UI" || ++uiCommands!=2)return;
+    static const auto issue=icall<void(*)(Object,decltype(&renderEvent),int,void*)>(
+        "UnityEngine.Rendering.CommandBuffer::IssuePluginEventAndDataInternal");
+    static const auto setProjection=icall<void(*)(Object,const float*)>(
+        "UnityEngine.Rendering.CommandBuffer::SetProjectionMatrix_Injected");
+    prepareTargets(frame,true);
+    auto pending=std::make_unique<SceneFrame>(frame);
+    pending->generation=generation;
+    pending->copyOutput=false;
+    pending->directOutput=0;
+    issue(cmd,renderEvent,MenuScene,pending.get());
+    pending.release();
+    if(jittered)setProjection(cmd,originalProjection.data());
+}
 extern "C" __declspec(dllexport) void FsrExecute(Object cmd) {
+    if(cmd && menuCamera && uiCommands<2 && !failed.load(std::memory_order_relaxed)){
+        try {menuCommand(cmd);} catch(const std::exception& error){disable(error.what());}
+    }
     // A submit also closes the camera scope when a renderer skips its final blit.
     if(supersample())supersampleExecuted(cmd);
     if(camera && (!cmd || cmd==command))restore();

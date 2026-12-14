@@ -26,6 +26,8 @@ struct Commands {
     FSR_GL(PFNGLCOPYIMAGESUBDATAPROC,copy,glCopyImageSubData);
     FSR_GL(PFNGLBLITNAMEDFRAMEBUFFERPROC,blit,glBlitNamedFramebuffer);
     FSR_GL(PFNGLGETTEXTURELEVELPARAMETERIVPROC,level,glGetTextureLevelParameteriv);
+    FSR_GL(PFNGLGETNAMEDFRAMEBUFFERATTACHMENTPARAMETERIVPROC,attachment,glGetNamedFramebufferAttachmentParameteriv);
+    FSR_GL(PFNGLGETTEXTUREPARAMETERIVPROC,parameter,glGetTextureParameteriv);
     FSR_GL(PFNGLGETTEXTURESUBIMAGEPROC,sample,glGetTextureSubImage);
     FSR_GL(PFNGLCREATESHADERPROC,createShader,glCreateShader);
     FSR_GL(PFNGLSHADERSOURCEPROC,source,glShaderSource);
@@ -161,8 +163,8 @@ struct Pass {
 // Preserve its GL state so screen-space UI can render immediately afterward.
 struct DrawState {
     GLint fbo{},program{},vao{},viewport[4]{},activeTexture{},textures[2]{},samplers[2]{};
-    GLboolean mask[4]{},enabled[5]{};
-    const GLenum caps[5]={GL_DEPTH_TEST,GL_BLEND,GL_SCISSOR_TEST,GL_CULL_FACE,GL_FRAMEBUFFER_SRGB};
+    GLboolean mask[4]{},enabled[6]{};
+    const GLenum caps[6]={GL_DEPTH_TEST,GL_BLEND,GL_SCISSOR_TEST,GL_CULL_FACE,GL_FRAMEBUFFER_SRGB,GL_STENCIL_TEST};
     DrawState() {
         glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&fbo);glGetIntegerv(GL_CURRENT_PROGRAM,&program);
         glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&vao);glGetIntegerv(GL_VIEWPORT,viewport);
@@ -172,7 +174,7 @@ struct DrawState {
             gl().integer(GL_SAMPLER_BINDING,14+i,&samplers[i]);
         }
         glGetBooleanv(GL_COLOR_WRITEMASK,mask);
-        for(unsigned i=0;i<5;++i){enabled[i]=glIsEnabled(caps[i]);glDisable(caps[i]);}
+        for(unsigned i=0;i<std::size(caps);++i){enabled[i]=glIsEnabled(caps[i]);glDisable(caps[i]);}
         glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
     }
     ~DrawState(){
@@ -186,7 +188,7 @@ struct DrawState {
         gl().activeTexture(activeTexture);
         glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);
         glColorMask(mask[0],mask[1],mask[2],mask[3]);
-        for(unsigned i=0;i<5;++i)if(enabled[i])glEnable(caps[i]);
+        for(unsigned i=0;i<std::size(caps);++i)if(enabled[i])glEnable(caps[i]);
     }
 };
 // The render thread alone owns these resources. Unity may destroy its GL
@@ -195,6 +197,7 @@ Pass *active{};
 // Publish the GL name with its target generation. Drivers can recycle names
 // on resize, including when the window returns to an earlier size.
 std::atomic<uint64_t> publishedOutput{};
+std::atomic<uint32_t> lastMenuFrame{};
 SceneFrame previous{};
 bool haveHistory=false, stopped=false;
 auto lastFrame=std::chrono::steady_clock::time_point{};
@@ -212,6 +215,37 @@ void fallback(const SceneFrame& f) {
     if(f.copyOutput)fallback(f,f.destination);
     if(f.directOutput)fallback(f,f.directOutput);
 }
+
+// LWRP exposes the menu color and depth only during the render pass. Never
+// write to a backbuffer, a reduced-size surface or a multisampled target.
+bool menuInputs(SceneFrame& frame) {
+    auto& g=gl();
+    GLint fbo=0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&fbo);
+    if(!fbo || frame.renderWidth!=frame.width || frame.renderHeight!=frame.height)return false;
+    auto texture=[&](GLenum attachment,GLint format)->GLuint{
+        GLint type=0,id=0,target=0,level=0,internal=0,w=0,h=0;
+        g.attachment(fbo,attachment,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE,&type);
+        if(type!=GL_TEXTURE)return 0;
+        g.attachment(fbo,attachment,GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME,&id);
+        g.attachment(fbo,attachment,GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_LEVEL,&level);
+        if(!id || level!=0)return 0;
+        g.parameter(id,GL_TEXTURE_TARGET,&target);
+        if(target!=GL_TEXTURE_2D)return 0;
+        g.level(id,0,GL_TEXTURE_INTERNAL_FORMAT,&internal);
+        g.level(id,0,GL_TEXTURE_WIDTH,&w);
+        g.level(id,0,GL_TEXTURE_HEIGHT,&h);
+        return internal==format && w==int(frame.width) && h==int(frame.height) ? id : 0;
+    };
+    frame.sceneColor=texture(GL_COLOR_ATTACHMENT0,GL_RGBA16F);
+    frame.sceneDepth=texture(GL_DEPTH_ATTACHMENT,GL_DEPTH24_STENCIL8);
+    return frame.sceneColor && frame.sceneDepth;
+}
+}
+bool menuReady(uint32_t index) {
+    const auto last=lastMenuFrame.load(std::memory_order_relaxed);
+    // Allow Unity's render thread to trail the camera by a couple of frames.
+    return last && index-last<=3;
 }
 uint32_t sharedOutput(uint32_t generation) {
     const auto value=publishedOutput.load(std::memory_order_acquire);
@@ -222,7 +256,7 @@ void __stdcall releasePass(int) {
     delete active;
     active=nullptr;
 }
-void __stdcall renderEvent(int,void *data){
+void __stdcall renderEvent(int event,void *data){
     std::unique_ptr<SceneFrame> owner(static_cast<SceneFrame*>(data));
     auto& frame=*owner;
     if(stopped){fallback(frame);return;}
@@ -238,6 +272,11 @@ void __stdcall renderEvent(int,void *data){
         }
         auto& g=gl();
         const auto w=frame.renderWidth,h=frame.renderHeight;
+        const bool menu=event==MenuScene;
+        if(menu && !menuInputs(frame)){
+            lastMenuFrame.store(0,std::memory_order_relaxed);
+            return;
+        }
         if(!sharedOutput(frame.generation)){
             GLint textureWidth=0,textureHeight=0;
             g.level(frame.sceneColor,0,GL_TEXTURE_WIDTH,&textureWidth);g.level(frame.sceneColor,0,GL_TEXTURE_HEIGHT,&textureHeight);
@@ -267,11 +306,18 @@ void __stdcall renderEvent(int,void *data){
         bool reset=!haveHistory || previous.scene!=frame.scene || previous.camera!=frame.camera || frame.index!=previous.index+1 || ms>200 || matrixChange>3;
         active->bridge.dispatch(frame.jitterX,frame.jitterY,reset?8.f:ms,frame.nearClip,frame.farClip,frame.verticalFov,frame.sharpness,reset);
         const auto output=active->bridge.texture(Interop::Output);
-        if(frame.copyOutput)
-            g.copy(output,GL_TEXTURE_2D,0,0,0,0,frame.destination,GL_TEXTURE_2D,0,0,0,0,frame.width,frame.height,1);
+        if(menu || frame.copyOutput)
+            g.copy(output,GL_TEXTURE_2D,0,0,0,0,menu?frame.sceneColor:frame.destination,GL_TEXTURE_2D,0,0,0,0,frame.width,frame.height,1);
         static const bool trace=std::getenv("REINCOMP_TRACE_FSR")!=nullptr;
-        static uint32_t sampled=0;
-        if(trace && (sampled==0 || frame.index-sampled>380)){
+        static uint32_t sampled=0,menuSampled=0;
+        if(menu){
+            if(trace && (!menuSampled || frame.index-menuSampled>380 || !haveHistory || previous.scene!=frame.scene)){
+                status("Frame %u camera=%p %ux%u jitter %.4f %.4f output=menu",
+                    frame.index,reinterpret_cast<void*>(frame.camera),w,h,frame.jitterX,frame.jitterY);
+                menuSampled=frame.index;
+            }
+            lastMenuFrame.store(frame.index,std::memory_order_relaxed);
+        }else if(trace && (sampled==0 || frame.index-sampled>380)){
             float color[4],out[4],depth;
             g.sample(frame.sceneColor,0,w/2,h/2,0,1,1,1,GL_RGBA,GL_FLOAT,sizeof(color),color);
             g.sample(frame.sceneDepth,0,w/2,h/2,0,1,1,1,GL_RED,GL_FLOAT,sizeof(depth),&depth);
