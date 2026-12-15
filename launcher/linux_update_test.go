@@ -35,8 +35,15 @@ func (f *fakeRelease) serve(t *testing.T) {
 		f.lockDigest = f.digest
 	}
 	pin := func(digest string) map[string]any {
-		return map[string]any{"reincompVersion": "99.0.0", "bunkerVersion": "9.9.9", "asset": "reincomp-linux-x86_64-99.0.0.tar.gz",
+		return map[string]any{"reincompVersion": "99.0.0", "bunkerVersion": "9.9.9", "asset": linuxPrefix + "99.0.0.tar.gz",
 			"sha256": digest, "size": len(f.archive)}
+	}
+	channel := func(key, digest string) map[string]any {
+		data := map[string]any{key: pin(digest)}
+		if gameRegion == "jp" {
+			return map[string]any{"jp": data}
+		}
+		return data
 	}
 	answer := func(w http.ResponseWriter, value any) { json.NewEncoder(w).Encode(value) }
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -44,10 +51,10 @@ func (f *fakeRelease) serve(t *testing.T) {
 		case "/latest":
 			answer(w, map[string]any{"tag_name": "v99.0.0"})
 		case "/site/version.json":
-			answer(w, map[string]any{"linuxRelease": pin(f.digest)})
+			answer(w, channel("linuxRelease", f.digest))
 		case "/tagged/v99.0.0/release.lock.json":
-			answer(w, map[string]any{"linuxRuntime": pin(f.lockDigest)})
-		case "/download/v99.0.0/reincomp-linux-x86_64-99.0.0.tar.gz":
+			answer(w, channel("linuxRuntime", f.lockDigest))
+		case "/download/v99.0.0/" + linuxPrefix + "99.0.0.tar.gz":
 			body := f.archive
 			w.Header().Set("Content-Length", fmt.Sprint(len(body)))
 			if f.truncate {
@@ -76,8 +83,8 @@ func fakeRuntime(t *testing.T, metadata []byte, tables string) ([]byte, string) 
 	t.Helper()
 	patched := append([]byte(nil), metadata...)
 	patched[1] = 'X'
-	plan := fmt.Sprintf(`{"metadata":{"path":"assets/metadata","sourceSHA256":"%x","patchedSHA256":"%x","edits":[{"offset":1,"bytes":"58"}]},"masterTablesSHA256":"%s"}`,
-		sha256.Sum256(metadata), sha256.Sum256(patched), strings.Repeat("a", 64))
+	plan := fmt.Sprintf(`{"region":"%s","metadata":{"path":"assets/metadata","sourceSHA256":"%x","patchedSHA256":"%x","edits":[{"offset":1,"bytes":"58"}]},"masterTablesSHA256":"%s"}`,
+		gameRegion, sha256.Sum256(metadata), sha256.Sum256(patched), strings.Repeat("a", 64))
 	var packed bytes.Buffer
 	zipped := gzip.NewWriter(&packed)
 	archive := tar.NewWriter(zipped)
@@ -107,7 +114,7 @@ func updatableInstall(t *testing.T) (root string, metadata []byte) {
 	member.Write(metadata)
 	z.Close()
 	write(t, filepath.Join(root, "game.apk"), apk.String(), 0644)
-	for name, content := range map[string]string{"original-master.bin.e": "original master", masterName: "old master",
+	for name, content := range map[string]string{"original-master.bin.e": "original master", inputMasterName: "old master",
 		"global-metadata.dat": "old metadata", "notices.zip": "old", "Play.sh": "old play"} {
 		write(t, filepath.Join(root, name), content, 0644)
 	}
@@ -137,12 +144,12 @@ func TestLinuxUpdateReplacesTheInstallation(t *testing.T) {
 	}
 	state := at(root).data
 	for name, want := range map[string]string{
-		"global-metadata.dat": "mXtadata of the game", masterName: "new master", "notices.zip": "new notice pack",
+		"global-metadata.dat": "mXtadata of the game", inputMasterName: "new master", "notices.zip": "new notice pack",
 		"Play.sh":               strings.NewReplacer("@ASSET@", found.Asset, "@SHA256@", release.digest, "@VERSION@", "99.0.0").Replace(testPlayScript),
 		"original-master.bin.e": "original master",
-		filepath.Join(".reincomp", release.digest, "launcher"): "new launcher",
-		filepath.Join(".reincomp", "save", "game.db"):          "save",
-		filepath.Join(".reincomp", "launcher.json"):            `{"theme":"dark"}`,
+		filepath.Join(linuxState, release.digest, "launcher"): "new launcher",
+		filepath.Join(linuxState, "save", "game.db"):          "save",
+		filepath.Join(linuxState, "launcher.json"):            `{"theme":"dark"}`,
 	} {
 		if got, _ := os.ReadFile(filepath.Join(root, name)); string(got) != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
@@ -179,7 +186,7 @@ func TestLinuxUpdateFailuresKeepTheInstallation(t *testing.T) {
 			release := &fakeRelease{notices: []byte("new notice pack")}
 			release.archive, release.digest = fakeRuntime(t, metadata, tables)
 			found := windowsRelease{Version: "99.0.0", Bunker: "9.9.9", Runtime: release.digest, Executable: release.digest,
-				Asset: "reincomp-linux-x86_64-99.0.0.tar.gz", Size: int64(len(release.archive))}
+				Asset: linuxPrefix + "99.0.0.tar.gz", Size: int64(len(release.archive))}
 			if spoil != nil {
 				spoil(release, &found)
 			}
@@ -190,8 +197,8 @@ func TestLinuxUpdateFailuresKeepTheInstallation(t *testing.T) {
 			}
 			t.Log(err)
 			state := at(root).data
-			for name, want := range map[string]string{"Play.sh": "old play", masterName: "old master", "global-metadata.dat": "old metadata",
-				"notices.zip": "old", filepath.Join(".reincomp", strings.Repeat("0", 64), "launcher"): "old launcher"} {
+			for name, want := range map[string]string{"Play.sh": "old play", inputMasterName: "old master", "global-metadata.dat": "old metadata",
+				"notices.zip": "old", filepath.Join(linuxState, strings.Repeat("0", 64), "launcher"): "old launcher"} {
 				if got, _ := os.ReadFile(filepath.Join(root, name)); string(got) != want {
 					t.Errorf("%s = %q after a failed update", name, got)
 				}
@@ -224,13 +231,13 @@ func TestLinuxUpdateIsFinishedAfterAnInterruption(t *testing.T) {
 	write(t, filepath.Join(stage, "files", "Play.sh"), "new play", 0755)
 	// The metadata had been moved already.
 	write(t, filepath.Join(root, "global-metadata.dat"), "new metadata", 0644)
-	write(t, filepath.Join(stage, "files", masterName), "new master", 0644)
+	write(t, filepath.Join(stage, "files", inputMasterName), "new master", 0644)
 	write(t, filepath.Join(stage, "ready.json"), `{"runtime":"`+digest+`","version":"99.0.0"}`, 0644)
 	if err := finishLinuxUpdate(root); err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]string{"Play.sh": "new play", masterName: "new master", "global-metadata.dat": "new metadata",
-		"notices.zip": "old", filepath.Join(".reincomp", digest, "launcher"): "new launcher"} {
+	for name, want := range map[string]string{"Play.sh": "new play", inputMasterName: "new master", "global-metadata.dat": "new metadata",
+		"notices.zip": "old", filepath.Join(linuxState, digest, "launcher"): "new launcher"} {
 		if got, _ := os.ReadFile(filepath.Join(root, name)); string(got) != want {
 			t.Errorf("%s = %q", name, got)
 		}

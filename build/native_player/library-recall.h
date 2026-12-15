@@ -1,3 +1,4 @@
+#include "../../game/guest.h"
 // Recollection closes the Library and rebuilds its history on return. The
 // rebuilt Library entry has the right screen but lacks the tab and season
 // parameter that an ordinary Back receives.
@@ -6,7 +7,7 @@ using field_metadata::read;
 static uint32_t savedTransition;
 
 static addr_t topTransition() {
-    const auto stack = threads->Run(0x82aab838, {0}); // TransitionStack.get__transitionStack
+    const auto stack = threads->Run(GAME_PC(82aab838), {0}); // TransitionStack.get__transitionStack
     if (!stack) return 0;
     const auto entries = read<addr_t>(stack + 0x10);
     const auto count = read<int32_t>(stack + 0x18);
@@ -21,23 +22,23 @@ static void release() {
     }
 }
 
-extern "C" Memory *__real_sub_82aadaa0(State &, addr_t, Memory *);
-extern "C" Memory *__wrap_sub_82aadaa0(State &s, addr_t pc, Memory *memory) {
+extern "C" Memory *GAME_REAL(82aadaa0)(State &, addr_t, Memory *);
+extern "C" Memory *GAME_WRAP(82aadaa0)(State &s, addr_t pc, Memory *memory) {
     // Calls from the event and main story readers' OnTapRecollectionButton.
-    if (s.gpr.x30.qword == 0x828bc1f4 || s.gpr.x30.qword == 0x82dc268c) {
+    if (s.gpr.x30.qword == GAME_PC(828bc1f4) || s.gpr.x30.qword == GAME_PC(82dc268c)) {
         release();
         const auto entry = topTransition();
         if (entry && read<addr_t>(entry + 0x20))
             savedTransition = threads->Run(modules->Symbol(handle, "il2cpp_gchandle_new"), {entry, 0});
     }
-    return __real_sub_82aadaa0(s, pc, memory);
+    return GAME_REAL(82aadaa0)(s, pc, memory);
 }
 
-extern "C" Memory *__real_sub_82b7b294(State &, addr_t, Memory *);
-extern "C" Memory *__wrap_sub_82b7b294(State &s, addr_t pc, Memory *memory) {
+extern "C" Memory *GAME_REAL(82b7b294)(State &, addr_t, Memory *);
+extern "C" Memory *GAME_WRAP(82b7b294)(State &s, addr_t pc, Memory *memory) {
     const auto caller = s.gpr.x30.qword;
     const auto sp = s.gpr.sp.qword;
-    memory = __real_sub_82b7b294(s, pc, memory); // SetupLibraryJumpHistory
+    memory = GAME_REAL(82b7b294)(s, pc, memory); // SetupLibraryJumpHistory
     if (!savedTransition) return memory;
     if (s.gpr.pc.qword == caller && s.gpr.sp.qword == sp) {
         const auto entry = topTransition();

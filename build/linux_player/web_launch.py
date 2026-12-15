@@ -23,7 +23,8 @@ def prepare_player(root, state):
     print("Preparing the Linux game data from your APK…", flush=True)
     with tempfile.TemporaryDirectory(dir=state) as tmp:
         work = Path(tmp)
-        stage(root / "game.apk", work, (root / "global-metadata.dat").read_bytes(), linux=True)
+        stage(root / "game.apk", work, (root / "global-metadata.dat").read_bytes(),
+              linux=True, japanese=state.name == ".reincomp-jp")
         data = work / "Reincarnation_Data"
         for src in (RUNTIME / "Reincarnation_Data").rglob("*"):
             if src.is_file():
@@ -40,10 +41,13 @@ def prepare_player(root, state):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] != ["prepare-player"] or len(sys.argv) != 3:
+    if sys.argv[1:2] != ["prepare-player"] or len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
     try:
         install = Path(sys.argv[2])
-        prepare_player(install, install / ".reincomp")
+        state = sys.argv[3] if len(sys.argv) == 4 else ".reincomp"
+        if state not in (".reincomp", ".reincomp-jp"):
+            raise ValueError("Unexpected player state folder")
+        prepare_player(install, install / state)
     except (OSError, ValueError, RuntimeError) as error:
         sys.exit(str(error))

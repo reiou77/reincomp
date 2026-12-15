@@ -8,8 +8,10 @@ const http = require("node:http");
 const crypto = require("node:crypto");
 const {spawn} = require("node:child_process");
 const {pipeline} = require("node:stream/promises");
+const portableKit = require("./portable_kit.cjs");
 
 async function build(site, apk, master, output, edge, jobs, expected) {
+  const kit = portableKit(site, apk);
   const token = crypto.randomBytes(24).toString("hex");
   const prefix = "/" + token + "/";
   const profile = await fs.promises.mkdtemp(path.join(path.dirname(output), "edge-"));
@@ -19,7 +21,7 @@ async function build(site, apk, master, output, edge, jobs, expected) {
   const inputs = new Map([["apk", apk], ["master", master]]);
   const types = {".js":"application/javascript", ".mjs":"application/javascript", ".wasm":"application/wasm", ".json":"application/json"};
   const worker = `
-    import {compileWindows} from "./windows/compiler.mjs";
+    import {compileWindows} from "./${kit}/compiler.mjs";
     const read = async name => {
       const response = await fetch(name);
       if (!response.ok) throw Error("Unable to read " + name);
@@ -41,7 +43,7 @@ async function build(site, apk, master, output, edge, jobs, expected) {
       } else if (req.method === "GET" && name === "build.mjs") {
         res.writeHead(200, {"Content-Type":"application/javascript"}).end(worker);
       } else if (req.method === "GET") {
-        if (!inputs.has(name) && (!/^(windows|bundles)\/[a-zA-Z0-9_./+-]+$/.test(name) || name.split("/").some(p=>p===".." || !p) || name.startsWith("windows/runtime/"))) {
+        if (!inputs.has(name) && (!/^(windows(-jp)?|bundles)\/[a-zA-Z0-9_./+-]+$/.test(name) || name.split("/").some(p=>p===".." || !p) || /^windows(-jp)?\/runtime\//.test(name))) {
           res.writeHead(404).end(); return;
         }
         const file = inputs.get(name) || path.join(site,name);

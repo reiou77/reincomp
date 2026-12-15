@@ -32,12 +32,12 @@ type layout struct {
 
 func at(root string) layout {
 	if linuxPlayer {
-		data, tools := filepath.Join(root, ".reincomp"), filepath.Join(linuxRuntime, "tools")
+		data, tools := filepath.Join(root, linuxState), filepath.Join(linuxRuntime, "tools")
 		return layout{linux: true, data: data, serverLeaf: "save", assets: filepath.Join(data, "resources"),
 			server: filepath.Join(linuxRuntime, "bunker-server"), pods: filepath.Join(linuxRuntime, "pods"),
 			python: filepath.Join(linuxRuntime, "python", "bin", "python3"), scripts: tools,
 			window: filepath.Join(linuxRuntime, "bunker-window"), archive: filepath.Join(tools, "archive-media"),
-			packagedMaster: filepath.Join(root, masterName)}
+			packagedMaster: filepath.Join(root, inputMasterName)}
 	}
 	data, game := filepath.Join(root, "data"), filepath.Join(root, "game")
 	return layout{data: data, serverLeaf: "server", assets: filepath.Join(data, "assets"),

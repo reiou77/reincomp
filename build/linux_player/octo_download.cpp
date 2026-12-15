@@ -1,3 +1,4 @@
+#include "../../game/guest.h"
 #include "octo_http.h"
 #include <future>
 #include <map>
@@ -125,26 +126,26 @@ addr_t text(const std::optional<std::string> &value) {
 
 void installLinuxOctoDownloads(const unsigned &portOffset) {
     // Leave Storage.CheckDownloadFileSize in charge of the required byte count.
-    recomp::AddGuestOverride(0x8328fffc, [](State &s){
+    recomp::AddGuestOverride(GAME_PC(8328fffc), [](State &s){
         std::error_code error;
         const auto info = fs::space(storagePath(), error);
         s.gpr.x0.qword = error ? 0 : std::min<uintmax_t>(info.available, std::numeric_limits<int64_t>::max());
     });
-    recomp::AddGuestOverride(0x84c2dcc4, [](State &) {}); // Bridge initializes AndroidJavaClass.
-    recomp::AddGuestOverride(0x84c2d6d8, [&portOffset](State &s){ start(s, 8080 + portOffset); });
-    property(0x84c2d138, [](auto &d){ return d.content_length; });
-    property(0x84c2d194, [](auto &d){ return d.written; });
-    property(0x84c2d8b0, [](auto &d){ return d.complete; });
-    property(0x84c2d90c, [](auto &d){ return d.status; });
-    property(0x84c2d968, [](auto &d){ return text(d.error_message); });
-    property(0x84c2d9c4, [](auto &d){ return d.io_error; });
-    property(0x84c2da90, [](auto &d){ return d.io_error || d.error_code.has_value(); });
-    property(0x84c2daec, [](auto &d){ return text(d.error_code); });
-    property(0x84c2db48, [](auto &d){ return d.md5.empty() ? 0 : text(d.md5); });
-    recomp::AddGuestOverride(0x84c2cfec, [](State &s){
+    recomp::AddGuestOverride(GAME_PC(84c2dcc4), [](State &) {}); // Bridge initializes AndroidJavaClass.
+    recomp::AddGuestOverride(GAME_PC(84c2d6d8), [&portOffset](State &s){ start(s, 8080 + portOffset); });
+    property(GAME_PC(84c2d138), [](auto &d){ return d.content_length; });
+    property(GAME_PC(84c2d194), [](auto &d){ return d.written; });
+    property(GAME_PC(84c2d8b0), [](auto &d){ return d.complete; });
+    property(GAME_PC(84c2d90c), [](auto &d){ return d.status; });
+    property(GAME_PC(84c2d968), [](auto &d){ return text(d.error_message); });
+    property(GAME_PC(84c2d9c4), [](auto &d){ return d.io_error; });
+    property(GAME_PC(84c2da90), [](auto &d){ return d.io_error || d.error_code.has_value(); });
+    property(GAME_PC(84c2daec), [](auto &d){ return text(d.error_code); });
+    property(GAME_PC(84c2db48), [](auto &d){ return d.md5.empty() ? 0 : text(d.md5); });
+    recomp::AddGuestOverride(GAME_PC(84c2cfec), [](State &s){
         if (auto op = find(*resultField(reinterpret_cast<P>(s.gpr.x0.qword)))) op->download.abort = true;
     });
-    recomp::AddGuestOverride(0x84c2decc, [](State &s){
+    recomp::AddGuestOverride(GAME_PC(84c2decc), [](State &s){
         auto result = *resultField(reinterpret_cast<P>(s.gpr.x0.qword));
         std::shared_ptr<Operation> op;
         {

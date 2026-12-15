@@ -48,7 +48,7 @@ async function digest(blob) {
 
 export async function patchedMember(read, specification) {
   const source = await read(specification.path);
-  if (await digest(source) !== specification.sourceSHA256) throw new Error("Unexpected Global " + specification.path);
+  if (await digest(source) !== specification.sourceSHA256) throw new Error("Unexpected game file " + specification.path);
   if (!specification.edits.length && specification.sourceSHA256 === specification.patchedSHA256) return source;
   const result = applyPatches(source, specification.edits);
   if (await digest(result) !== specification.patchedSHA256) throw new Error("Patched game input differs from the native build");

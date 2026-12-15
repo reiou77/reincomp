@@ -2,11 +2,51 @@ package main
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
+
+func TestExplicitLibraryKeepsTheRightMaster(t *testing.T) {
+	root := t.TempDir()
+	external := filepath.Join(t.TempDir(), "Global user's assets 日本")
+	library(t, external)
+	master := func(folder string) string { return filepath.Join(folder, "assets", "release", masterName) }
+	write(t, master(external), "global", 0644)
+	write(t, at(root).packagedMaster, "jp", 0644)
+	get := func() string {
+		p, err := windowsAssets(root, root, external)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	view := get()
+	if gameRegion == "global" {
+		if view != external {
+			t.Fatal("Global -assets no longer uses the selected folder")
+		}
+		return
+	}
+	if view == external || !resourcesReady(view) {
+		t.Fatal("Expected a private master and the shared resource catalog")
+	}
+	read := func(file, want string) {
+		if b, err := os.ReadFile(file); err != nil || string(b) != want {
+			t.Fatalf("%s: got %q (%v), want %q", file, b, err, want)
+		}
+	}
+	read(master(view), "jp")
+	write(t, master(view), "custom JP", 0644)
+	read(master(get()), "custom JP")
+	read(master(external), "global")
+	read(at(root).packagedMaster, "jp")
+	if _, err := windowsAssets(root, root, t.TempDir()); err == nil {
+		t.Fatal("Missing external catalog accepted")
+	}
+	if local, err := windowsAssets(root, root, at(root).assets); err != nil || local != at(root).assets {
+		t.Fatal("The player's own assets should stay local", err)
+	}
+}
 
 func TestFailedResourceReplacementKeepsPlayableRevision(t *testing.T) {
 	root := t.TempDir()
@@ -45,14 +85,7 @@ func TestReplacingMountedRevisionPreservesSource(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(current), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if runtime.GOOS == "windows" {
-		cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-			"$ErrorActionPreference = 'Stop'; New-Item -ItemType Junction -Path $env:TEST_MOUNT -Target $env:TEST_SOURCE | Out-Null")
-		cmd.Env = append(os.Environ(), "TEST_MOUNT="+current, "TEST_SOURCE="+source)
-		if output, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("mounting test revision: %v (%s)", err, output)
-		}
-	} else if err := os.Symlink(source, current); err != nil {
+	if err := mountRevision(current, source); err != nil {
 		t.Fatal(err)
 	}
 	newRevision := filepath.Join(root, "candidate")

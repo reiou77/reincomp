@@ -1,13 +1,16 @@
+#include "../../game/guest.h"
 // The bulk download button checks every localized bundle before it can show
 // the size. Octo's cache supports worker reads (its own warmup uses them).
 // Prepare the private download queue there as well. Unity publishes the result.
-extern "C" Memory *sub_82bc85b8(State &,addr_t,Memory *);
-extern "C" Memory *sub_8328d8f8(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(82bc85b8)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(8328d8f8)(State &,addr_t,Memory *);
+#ifndef REINCOMP_JP
 extern "C" Memory *sub_8328e50c(State &,addr_t,Memory *);
-extern "C" Memory *sub_83d95984(State &,addr_t,Memory *);
-extern "C" Memory *sub_84c2c130(State &,addr_t,Memory *);
-extern "C" Memory *sub_84c2c644(State &,addr_t,Memory *);
-extern "C" Memory *sub_84c2c76c(State &,addr_t,Memory *);
+#endif
+extern "C" Memory *GAME_SUB(83d95984)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(84c2c130)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(84c2c644)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(84c2c76c)(State &,addr_t,Memory *);
 static native_gc::Thread &enterPlayerCallback(const char *);
 
 namespace download_menu {
@@ -46,8 +49,8 @@ static void releaseHandles() {
 static void showConnecting(bool visible) {
     // HeadUpDisplayRequestParameter.GetConnecting[In/Out]Parameter and
     // HeadUpDisplayRequester.Send are the game's normal modal input blocker.
-    auto request=threads->Run(visible?0x82c49420:0x82c49484,{0});
-    if(request)threads->Run(0x82f94c74,{request,0});
+    auto request=threads->Run(visible?GAME_PC(82c49420):GAME_PC(82c49484),{0});
+    if(request)threads->Run(GAME_PC(82f94c74),{request,0});
 }
 static void prepareQueue(addr_t names) {
     const auto queue=target(queueHandle);
@@ -67,7 +70,7 @@ static void prepareQueue(addr_t names) {
 }
 static void allocateQueue() {
     prepared=false;
-    auto queue=threads->Run(0x83d95984,{0}); // BulkDownloaderFactory.CreateMix
+    auto queue=threads->Run(GAME_PC(83d95984),{0}); // BulkDownloaderFactory.CreateMix
     if(!queue)return;
     queueHandle=uint32_t(api("il2cpp_gchandle_new",{queue,0}));
     if(!queueHandle)return;
@@ -78,9 +81,9 @@ static void allocateQueue() {
     while(auto method=api("il2cpp_class_get_methods",{type,addr_t(&iter)})) {
         addr_t entry=0;
         std::memcpy(&entry,reinterpret_cast<const void *>(method),sizeof(entry));
-        if(entry==0x84c2c130)addMethod=method;
-        if(entry==0x84c2c644)pruneMethod=method;
-        if(entry==0x84c2c76c)bytesMethod=method;
+        if(entry==GAME_PC(84c2c130))addMethod=method;
+        if(entry==GAME_PC(84c2c644))pruneMethod=method;
+        if(entry==GAME_PC(84c2c76c))bytesMethod=method;
     }
 }
 static void scan() {
@@ -137,7 +140,7 @@ static bool start(addr_t menu) {
     downloaderHandle=uint32_t(api("il2cpp_gchandle_new",{downloader,0}));
     menuHandle=uint32_t(api("il2cpp_gchandle_new_weakref",{menu,0}));
     if(downloaderHandle && menuHandle) {
-        threads->Run(0x8328ea80,{downloader,0}); // AssetDownloader constructor
+        threads->Run(GAME_PC(8328ea80),{downloader,0}); // AssetDownloader constructor
         allocateQueue();
         if(queueScan()) {
             showConnecting(true);
@@ -149,7 +152,7 @@ static bool start(addr_t menu) {
 }
 static Memory *tap(State &s,addr_t pc,Memory *memory) {
     if(GetCurrentThreadId()!=owner || resuming || (!menuHandle && !start(s.gpr.x0.qword)))
-        return sub_82bc85b8(s,pc,memory);
+        return GAME_SUB(82bc85b8)(s,pc,memory);
     s.gpr.pc.qword=s.gpr.x30.qword;
     return memory;
 }
@@ -161,8 +164,9 @@ static Memory *bundleNames(State &s,addr_t pc,Memory *memory) {
             return memory;
         }
     }
-    return sub_8328d8f8(s,pc,memory);
+    return GAME_SUB(8328d8f8)(s,pc,memory);
 }
+#ifndef REINCOMP_JP // Only Global checks the optional localized asset catalog.
 static Memory *localizedAsset(State &s,addr_t pc,Memory *memory) {
     // On shutdown let the private, discarded query leave its catalog loop
     // without starting more disk operations. Other callers keep their filter.
@@ -173,6 +177,7 @@ static Memory *localizedAsset(State &s,addr_t pc,Memory *memory) {
     }
     return sub_8328e50c(s,pc,memory);
 }
+#endif
 static Memory *returnValue(State &s,Memory *memory,addr_t value) {
     s.gpr.x0.qword=value;
     s.gpr.pc.qword=s.gpr.x30.qword;
@@ -181,27 +186,27 @@ static Memory *returnValue(State &s,Memory *memory,addr_t value) {
 // Initialize still installs its original completion callbacks. Substitute the ready
 // queue only for the factory call inside that method during this menu replay.
 static Memory *createQueue(State &s,addr_t pc,Memory *memory) {
-    if(GetCurrentThreadId()==owner && replayQueue && s.gpr.x30.qword==0x8328d79c)
+    if(GetCurrentThreadId()==owner && replayQueue && s.gpr.x30.qword==GAME_PC(8328d79c))
         return returnValue(s,memory,replayQueue);
-    return sub_83d95984(s,pc,memory);
+    return GAME_SUB(83d95984)(s,pc,memory);
 }
 static bool isReplayQueue(State &s) {
     return GetCurrentThreadId()==owner && replayQueue && s.gpr.x0.qword==replayQueue;
 }
 static Memory *addNames(State &s,addr_t pc,Memory *memory) {
-    if(isReplayQueue(s) && s.gpr.x30.qword==0x8328d744 &&
+    if(isReplayQueue(s) && s.gpr.x30.qword==GAME_PC(8328d744) &&
        s.gpr.x1.qword==replayNames && s.gpr.x2.dword==1)
         return returnValue(s,memory,0);
-    return sub_84c2c130(s,pc,memory);
+    return GAME_SUB(84c2c130)(s,pc,memory);
 }
 static Memory *pruneQueue(State &s,addr_t pc,Memory *memory) {
-    if(isReplayQueue(s) && s.gpr.x30.qword==0x8328dc3c)
+    if(isReplayQueue(s) && s.gpr.x30.qword==GAME_PC(8328dc3c))
         return returnValue(s,memory,0);
-    return sub_84c2c644(s,pc,memory);
+    return GAME_SUB(84c2c644)(s,pc,memory);
 }
 static Memory *totalBytes(State &s,addr_t pc,Memory *memory) {
     if(isReplayQueue(s))return returnValue(s,memory,bytes);
-    return sub_84c2c76c(s,pc,memory);
+    return GAME_SUB(84c2c76c)(s,pc,memory);
 }
 static void poll() {
     if(GetCurrentThreadId()!=owner || !menuHandle || resuming || !ready.load(std::memory_order_acquire))return;
@@ -215,7 +220,7 @@ static void poll() {
     if(nativeUnityObjectAlive(reinterpret_cast<void *>(menu))) {
         // The original button runs its usual Yes/No flow with the completed
         // list. A failed worker query follows the original synchronous path.
-        threads->Run(0x82bc85b8,{menu,0});
+        threads->Run(GAME_PC(82bc85b8),{menu,0});
     }
     resuming=false;
     replayQueue=replayNames=0;

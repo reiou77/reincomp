@@ -78,7 +78,7 @@ func TestPortableStartupCleansUpdateStages(t *testing.T) {
 	}
 	stage := func(files ...string) string {
 		t.Helper()
-		dir, err := os.MkdirTemp(outer, ".bunker-update-")
+		dir, err := os.MkdirTemp(outer, updatePrefix)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -102,6 +102,8 @@ func TestPortableStartupCleansUpdateStages(t *testing.T) {
 	locked := stage("old.exe")
 	unrelated := stage("notes.txt")
 	recovery := stage("player.exe", "old.exe")
+	splitRecovery := stage("old.exe", "player.pak")
+	discarded := stage("player.exe", "player.pak")
 	handle, err := os.Open(filepath.Join(active, ".active"))
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +117,10 @@ func TestPortableStartupCleansUpdateStages(t *testing.T) {
 	start()
 	absent(legacy)
 	absent(retired)
-	for _, file := range []string{filepath.Join(active, "player.exe"), filepath.Join(locked, "old.exe"), filepath.Join(unrelated, "notes.txt"), filepath.Join(recovery, "old.exe")} {
+	absent(discarded)
+	for _, file := range []string{filepath.Join(active, "player.exe"), filepath.Join(locked, "old.exe"),
+		filepath.Join(unrelated, "notes.txt"), filepath.Join(recovery, "old.exe"),
+		filepath.Join(splitRecovery, "old.exe"), filepath.Join(splitRecovery, "player.pak")} {
 		if !regularFile(file) {
 			t.Fatalf("startup removed %s", file)
 		}
@@ -183,7 +188,7 @@ func TestPortableInstallClearsAbandonedStaging(t *testing.T) {
 	exe := filepath.Join(outer, "Nier Reincarnation.exe")
 	makePortable(t, exe, "v1", "", false)
 	// A launcher that was closed mid-install leaves its staging folder behind.
-	install := filepath.Join(outer, ".bunker-player")
+	install := filepath.Join(outer, playerDirectory)
 	abandoned := filepath.Join(install, ".install-3287437195", "game")
 	if err := os.MkdirAll(abandoned, 0755); err != nil {
 		t.Fatal(err)
@@ -250,7 +255,7 @@ func TestPortableDataFileBesideTheExecutable(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer inst.close()
-	if inst.root != filepath.Join(outer, ".bunker-player") {
+	if inst.root != filepath.Join(outer, playerDirectory) {
 		t.Fatalf("installed into %s", inst.root)
 	}
 	for _, name := range []string{"game/WindowsPlayer.exe", "game/GuestRuntime.dll"} {
@@ -323,7 +328,7 @@ func TestSplitPackage(t *testing.T) {
 	inst.close()
 	items, _ := os.ReadDir(outer)
 	for _, item := range items {
-		if strings.HasPrefix(item.Name(), ".bunker-update-") {
+		if strings.HasPrefix(item.Name(), updatePrefix) {
 			t.Fatalf("%s was left behind", item.Name())
 		}
 	}

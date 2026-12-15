@@ -23,3 +23,5 @@ build/native_player/resource-setup.html -text
 *.def text eol=lf
 recompiler/web/*.mjs text eol=lf
 recompiler/web/*.js text eol=lf
+game/jp/* text eol=lf
+game/regions.json text eol=lf

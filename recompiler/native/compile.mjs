@@ -12,9 +12,10 @@ import {Readable} from "node:stream";
 import {pipeline} from "node:stream/promises";
 import {fileURLToPath, pathToFileURL} from "node:url";
 import {DiskFile, NativeTools, WasmTools} from "./tools.mjs";
+import {profiles, verifyDigests} from "../web/build-objects.mjs";
+import {hasLivenessCall} from "../web/liveness-edge.mjs";
 
 export const POLL_FLAGS = ["--speed", "--inline-poll=teb", "--direct-calls"];
-const MASTER_SHA256 = "60555788242de9a0580b0d86f6d109d67bd9cabd16d7bcda9b9a99745f270778";
 
 // The kit's modules read their files with fetch(new URL(name, import.meta.url)).
 // Node's fetch has no file: URLs; serve them from disk as the loopback server does.
@@ -149,7 +150,8 @@ export async function compileLibrary({name, image, address, valid, heads, semant
 
 // master-worker.js: Bunker's master data patch in the kit's Pyodide, so the
 // patched master is the browser's to the byte.
-export async function patchMaster(kit, master) {
+export async function patchMaster(kit, master, region="global") {
+  const profile = profiles[region];
   const require = createRequire(import.meta.url);
   const {loadPyodide} = require(path.join(kit, "pyodide", "pyodide.js"));
   const py = await loadPyodide({indexURL:path.join(kit, "pyodide") + path.sep, stdout:() => {}, stderr:() => {}});
@@ -158,10 +160,10 @@ export async function patchMaster(kit, master) {
   py.FS.writeFile("/original.bin.e", await fs.promises.readFile(master));
   py.runPython('import runpy, sys\nsys.argv = ["/patch_masterdata.py", "--input", "/original.bin.e", "--output", "/patched.bin.e"]\nrunpy.run_path(sys.argv[0], run_name="__main__")');
   const bytes = py.FS.readFile("/patched.bin.e");
-  if (sha256(bytes) !== "6cd8c5e65e0ba6ec720596904d95b32da82960c07c097b38378ae9f0158f4fc1") {
+  if (sha256(bytes) !== profile.patchedMasterSHA256) {
     py.FS.writeFile("/master_digest.py", await fs.promises.readFile(path.join(kit, "master_digest.py"), "utf8"));
     const tables = py.runPython('sys.path.insert(0,"/")\nfrom master_digest import table_digest\ntable_digest(open("/patched.bin.e","rb").read())');
-    if (tables !== "b73f602bf08c80f0ee8daa4889ec833d427165f65fdf10bfde17da3dad5d2eb6") throw Error("The master data tables differ from the release (" + tables + ").");
+    if (tables !== profile.masterTablesSHA256) throw Error("The master data tables differ from the release (" + tables + ").");
   }
   return bytes;
 }
@@ -252,8 +254,9 @@ export async function compileWindows({kit, apk, master, output, toolsDir, work, 
   const recipe = JSON.parse(await fs.promises.readFile(path.join(kit, "link", "runtime-link.json"), "utf8"));
   const kitFiles = JSON.parse(await fs.promises.readFile(path.join(kit, "kit.json"), "utf8")).files;
   log("Checking the APK and master data…");
-  if (await fileSHA256(apk) !== plan.apkSHA256 || await fileSHA256(master) !== MASTER_SHA256)
-    throw Error("Choose the original Global APK and April 2024 master data.");
+  verifyDigests(await fileSHA256(apk), await fileSHA256(master), plan);
+  if ((recipe.region ?? "global") !== (plan.region ?? "global"))
+    throw Error("The linker and game plan target different game regions.");
   const scratch = path.join(work, "scratch");
   await fs.promises.rm(scratch, {recursive:true, force:true});
   await fs.promises.mkdir(scratch, {recursive:true});
@@ -294,12 +297,12 @@ export async function compileWindows({kit, apk, master, output, toolsDir, work, 
     await checkShards({sample:check, wasm, libraries:checked, log});
   }
   log("Applying Bunker’s master data patch…");
-  const patchedMaster = new Blob([await patchMaster(kit, master)]);
+  const patchedMaster = new Blob([await patchMaster(kit, master, plan.region)]);
   const il2cpp = plan.libraries.find(l => l.name === "il2cpp");
   log("Compiling the Windows navigation, animation and garbage collection methods…");
   const methodInputs = async () => [await read(il2cpp.path), await k.patchedMember(read, il2cpp),
     await fs.openAsBlob((await kitFile(kit, il2cpp.heads, kitFiles[il2cpp.heads])).path),
-    await readNumbers(path.join(kit, "spring_group.entries")), await fs.openAsBlob(path.join(kit, "aarch64.bc"))];
+    await readNumbers(path.join(kit, "spring_group.entries")), await fs.openAsBlob(path.join(kit, "aarch64.bc")), plan.region];
   const methods = await k.playerMethods(tools, ...await methodInputs());
   if (check) {
     const reference = await k.playerMethods(wasm, ...await methodInputs());
@@ -321,9 +324,9 @@ export async function compileWindows({kit, apk, master, output, toolsDir, work, 
     const entry = await cache.get(key);
     if (!entry) throw Error("Missing compiled object " + key);
     const name = key + ".o";
-    if (/^defined 825b208c$/m.test(entry.targets)) {
+    if (hasLivenessCall(entry.targets, plan.region)) {
       const routed = path.join(scratch, name);
-      await fs.promises.writeFile(routed, Buffer.from(await (await k.routeLiveness(await fs.openAsBlob(entry.object))).arrayBuffer()));
+      await fs.promises.writeFile(routed, Buffer.from(await (await k.routeLiveness(await fs.openAsBlob(entry.object), plan.region)).arrayBuffer()));
       files[name] = new DiskFile(routed);
     } else files[name] = new DiskFile(entry.object);
     objects.push("/src/" + name);

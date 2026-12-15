@@ -1,17 +1,18 @@
 #pragma once
+#include "../../game/guest.h"
 #include "../../runtime/cooperative_poll.h"
 #include <array>
 #include <cstdint>
 #include <cstring>
 
-extern "C" Memory *sub_84a94978(State &, addr_t, Memory *);
+extern "C" Memory *GAME_SUB(84a94978)(State &, addr_t, Memory *);
 
 namespace startup_block {
 // Global 3.7.1 processes startup data one block at a time. This
 // leaf uses two private stack buffers and makes no calls. Keep intermediate
 // rounds in registers and use the game's own tables and schedule on every call.
-constexpr addr_t entry = 0x84a94978;
-constexpr addr_t caller = 0x84a93fec;
+constexpr addr_t entry = GAME_PC(84a94978);
+constexpr addr_t caller = GAME_PC(84a93fec);
 using Block = std::array<uint32_t, 4>;
 
 inline uint32_t word(addr_t base, unsigned index) {
@@ -52,7 +53,7 @@ inline Memory *run(State &s, addr_t pc, Memory *memory) {
         !separate(table, 4096) || !separate(finalTable, 4096) ||
         word(object, 16) != 10 || word(object, 17) != 4 ||
         std::memcmp(reinterpret_cast<const void *>(indices), shifts, sizeof(shifts)))
-        return sub_84a94978(s, pc, memory);
+        return GAME_SUB(84a94978)(s, pc, memory);
 
     Block block;
     for (unsigned i = 0; i < 4; ++i)

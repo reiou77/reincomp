@@ -1,0 +1,68 @@
+[
+  {
+    "address": "0x82839ccc",
+    "bytes": "1f2003d5",
+    "why": "Purchases: do not leave for the purchasing-unavailable path when the store was never initialized.",
+    "original": "e8160034"
+  },
+  {
+    "address": "0x8283c04c",
+    "bytes": "751600b4",
+    "why": "Purchases: with no store controller, take the cancelled-return path instead of faulting.",
+    "original": "f51a00b4"
+  },
+  {
+    "address": "0x82839cd0",
+    "bytes": "19000014",
+    "why": "Purchases: skip the purchasing alert and its dialog.",
+    "original": "610a43a9"
+  },
+  {
+    "address": "0x82838858",
+    "bytes": "1f2003d5",
+    "why": "Purchases: store initialization answers at once instead of waiting about 8 s for Google Play.",
+    "original": "68000034"
+  },
+  {
+    "address": "0x82c2f9e4",
+    "bytes": "b802140b",
+    "why": "UserDataBasicView.UpdateExp: keep current plus selected EXP in w24 as the baseline at the level cap.",
+    "original": "b81340b9"
+  },
+  {
+    "address": "0x82c2f9f0",
+    "bytes": "38c3981a",
+    "why": "Below the cap, use the projected level's starting EXP in w25 for the numerator. At the cap the preview has zero EXP remaining in the level.",
+    "original": "5903194b"
+  },
+  {
+    "address": "0x82c2fa20",
+    "bytes": "4403194b",
+    "why": "Pass the difference between the next and projected level thresholds as the denominator now that w25 retains the projected threshold.",
+    "original": "e403192a"
+  },
+  {
+    "address": "0x8303f438",
+    "bytes": "f503bda9",
+    "why": "FriendDialogPresenter.OnAddRecommendedUserId: save the presenter alongside x21 in the existing stack frame while the original method updates recommendations.",
+    "original": "f50f1df8"
+  },
+  {
+    "address": "0x8303f4b0",
+    "bytes": "f503c3a883ffff17",
+    "why": "Restore the presenter in x0 and tail-call OnRefreshApproveListAccept. Offline friends accept immediately, so refresh the parent list and count after a successful request.",
+    "original": "f50743f8c0035fd6"
+  },
+  {
+    "address": "0x82ccafd0",
+    "bytes": "00102e1e",
+    "why": "DarkScrollRect.UpdateSnapPosition: a snapping list (the summon banners) counts as arrived within 1 unit instead of 0.01 (fmov s0, #1.0 replaces the load of kScrollBorder). Above 30 fps the last SmoothDamp steps fall below float precision far down a long list, so it stops just short, keeps a small speed, and IsScrolling stays true: the Summon buttons ignore clicks. Patched here because SnapPosition and ForceSnapFocus reach the method by a tail branch, which does not consult guest overrides. Bunker display_patch.c, kSnapArrive.",
+    "original": "001940bd"
+  },
+  {
+    "address": "0x83021b5c",
+    "bytes": "4f000014",
+    "why": "FollowPathController.StartFollowPath: branch over the block that formats an unused diagnostic string (b 0x83021c98). The path, threshold and IsFollowing flag are already committed and its result in x0 is overwritten at once. Patched here because RecalculatePath and ObeliskOnAccessPresenter.InternalReset reach the method by a tail branch, which does not consult guest overrides. Same edit as build/native_player/follow_path.py.",
+    "original": "c90d0290"
+  }
+]

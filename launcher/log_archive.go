@@ -96,7 +96,7 @@ func writeLogArchive(out io.Writer, root string) error {
 	dirs := []string{".", "logs", "data", "data/" + previousRun, "data/logs", "data/server", "data/pods", "data/pods/patcher",
 		"game", "game/" + previousRun, "game/logs", "game/Crashes"}
 	if linuxPlayer {
-		dirs = []string{".reincomp", ".reincomp/" + previousRun, ".reincomp/logs", ".reincomp/save", ".reincomp/pods", ".reincomp/pods/patcher"}
+		dirs = []string{linuxState, linuxState + "/" + previousRun, linuxState + "/logs", linuxState + "/save", linuxState + "/pods", linuxState + "/pods/patcher"}
 	}
 	for _, dir := range dirs {
 		stat, err := install.Lstat(dir)
@@ -109,7 +109,7 @@ func writeLogArchive(out io.Writer, root string) error {
 		if !stat.IsDir() {
 			continue
 		}
-		nested := dir == "logs" || dir == "data/logs" || dir == "game/logs" || dir == "game/Crashes" || dir == ".reincomp/logs"
+		nested := dir == "logs" || dir == "data/logs" || dir == "game/logs" || dir == "game/Crashes" || dir == linuxState+"/logs"
 		err = fs.WalkDir(install.FS(), dir, func(name string, entry fs.DirEntry, err error) error {
 			if os.IsNotExist(err) {
 				return nil

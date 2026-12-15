@@ -95,6 +95,8 @@ refuses files that were not tested and writes `<work>/<version>/publish`:
 - `release.json`, everything publish needs to know.
 
 It also writes the new pins into `release.lock.json` and `bunker.lock.json`.
+For a release with Japanese support, [attach the JP files](#japanese-desktop-files)
+after `pack` and before committing. Each pack needs its own tested JP binaries.
 Commit them with the changelog's `## <version>` section, which becomes the
 GitHub release notes. Nothing else may change after the build: publish refuses
 a commit that ships code the build did not.
@@ -114,6 +116,68 @@ reincomp release exists, commits the web builder's pins to Bunker, deploys the
 site, and waits until the live site serves the new release. A step that is
 already done is skipped, so after a failure fix the cause and run it again.
 A release asset of the same name with another digest stops it.
+
+## Japanese desktop files
+
+The JP build uses the same version and Bunker commit as Global. Build
+and test the [JP player and Linux runtime](../docs/japanese-desktop.md#building-from-source)
+before packaging. Use a Bunker release that contains the desktop JP workers
+and site checks. Follow the normal Global process through `desktop.py pack`.
+Run the commands below in the re[in]comp checkout. Paths are examples.
+
+1. Set `$kit` to the JP build's `work-jp/site/windows-jp`, `$player` and
+   `$tested_sha` to the tested one-file JP player and digest, `$bunker` to the
+   matching checkout, and `$linux` to the directory with the JP Linux
+   runtime archive and its JSON pin. Choose a new candidate directory.
+
+   ```sh
+   python release/jp.py --kit "$kit" --exe "$player" --exe-sha256 "$tested_sha" \
+     --linux-release "$linux/linux-jp-release.json" --web "$bunker/web" --out candidate
+   ```
+
+2. Stage the normal Bunker site with the Global files plus
+   `--windows-jp-kit "$kit" --windows-jp-runtime candidate/runtime`,
+   `--linux-jp-release "$linux/linux-jp-release.json"` and
+   `--jp-output preview/reincomp --output preview/bunker`. Serve the common
+   parent and test both input pairs on both desktop tabs. Use the JP-only
+   offline package for release. The combined package (`--regions both`)
+   is useful for local tests and exceeds the single release asset limit.
+
+   ```sh
+   python build/offline_builder/package.py --regions jp --cache cache --out offline \
+     --jp-lock candidate/jp.lock.json --jp-kit candidate/bunker-windows-jp-browser-*.zip \
+     --jp-linux-runtime "$linux"/reincomp-linux-jp-x86_64-*.tar.gz --site preview/bunker
+   ```
+
+   For an offline build host also supply `--notices` with the pinned notice pack.
+   Test both platforms without network access. Compare the combined EXE and
+   PAK hash against the tested source EXE. The Linux TAR should include the
+   verified runtime in addition to the web build's six files. For local
+   RecompLauncher builds use `build/recomplauncher/package.py` with
+   `--region jp --jp-lock candidate/jp.lock.json`, the JP `--kit`,
+   `--site preview/bunker` and JP `--linux-runtime`.
+
+3. Reconstruct the companion site from the verified offline package and
+   attach the JP release files to the local Global pack. Omit `--publish-dir`
+   for a check that leaves the source pins untouched.
+
+   ```sh
+   python release/jp_pages.py offline/reincomp-builder-jp-*.zip --bunker "$bunker" \
+     --jp-lock candidate/jp.lock.json --out staged/reincomp \
+     --linux-runtime "$linux"/reincomp-linux-jp-x86_64-*.tar.gz --publish-dir "$publish"
+   ```
+
+   The three added assets are the JP browser kit, Linux runtime and JP-only
+   offline builder. Keep the player EXE, PAK, game TAR, originals, test
+   profiles and resource library private. Restage Bunker with
+   `--jp-companion staged/reincomp/desktop-jp.json --output staged/bunker`
+   in place of the local JP flags. Serve `staged` to check both sites together.
+
+4. Include the updated `release.lock.json` in the normal release commit.
+   For the first deployment configure the re[in]comp repository's Pages
+   source for GitHub Actions. The public `publish` stage uploads the JP assets,
+   deploys the companion at `/reincomp/` and checks it before enabling the
+   Japanese option at `/bunker/`. The two sites must share an origin.
 
 ## Still by hand
 

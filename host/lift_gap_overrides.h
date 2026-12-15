@@ -1,4 +1,5 @@
 #pragma once
+#include "../game/guest.h"
 // Host implementations of guest functions whose lifted bodies stop at an
 // instruction the cohort lifter left unsupported (__remill_error). Each one
 // replaces the whole guest function through recomp::AddGuestOverride and
@@ -72,7 +73,7 @@ inline float QuadDistance(addr_t quad,addr_t point){
 // Register before recomp::PublishGuestOverrides().
 inline void AddOverrides(){
   static const bool trace=[]{const char *v=std::getenv("BUNKER_LIFT_GAP_TRACE");return v&&std::strcmp(v,"0");}();
-  recomp::AddGuestOverride(0x7016047c,[](State &s){
+  recomp::AddGuestOverride(GAME_PC(7016047c),[](State &s){
     const addr_t quad=s.gpr.x0.qword,point=s.gpr.x1.qword;const float result=detail::QuadDistance(quad,point);
     if(trace){static std::atomic<uint64_t> last{0};static std::atomic<int> n{0};uint64_t key;std::memcpy(&key,reinterpret_cast<const void*>(point),8);
       if(last.exchange(key)!=key)n=0;if(n.fetch_add(1)<20){using detail::LoadF32;

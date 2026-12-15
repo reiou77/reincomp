@@ -1,3 +1,4 @@
+#include "../game/guest.h"
 #pragma once
 #include "../runtime/runtime.h"
 #include "game_frame_rate.h"
@@ -42,11 +43,11 @@ class SceneRoute {
     const auto *path = std::getenv("REINCOMP_SCENE_CAPTURE");
     if (!path || !(evidence = std::filesystem::u8path(path)).is_absolute() ||
         std::filesystem::exists(evidence)) throw std::invalid_argument("scene capture requires a new absolute PNG path");
-    recomp::AddGuestProbe(0x82f102e4, [this](State &) { title_wait = true; }); // TitleScreen.WaitTapScreen
-    recomp::AddGuestProbe(0x82f1038c, [this](State &) { title_leaving = true; }); // TitleScreen.PlayTitleOut
-    recomp::AddGuestProbe(0x8306e628, [this](State &) { loading = true; }); // LoadingPresenter.PlayInAsync
-    recomp::AddGuestProbe(0x8306e6d4, [this](State &) { loading = false; }); // LoadingPresenter.PlayOutAsync
-    recomp::AddGuestProbe(0x82d62444, [this](State &state) { // Dark.Animation.Actor.ActorController.Update
+    recomp::AddGuestProbe(GAME_PC(82f102e4), [this](State &) { title_wait = true; }); // TitleScreen.WaitTapScreen
+    recomp::AddGuestProbe(GAME_PC(82f1038c), [this](State &) { title_leaving = true; }); // TitleScreen.PlayTitleOut
+    recomp::AddGuestProbe(GAME_PC(8306e628), [this](State &) { loading = true; }); // LoadingPresenter.PlayInAsync
+    recomp::AddGuestProbe(GAME_PC(8306e6d4), [this](State &) { loading = false; }); // LoadingPresenter.PlayOutAsync
+    recomp::AddGuestProbe(GAME_PC(82d62444), [this](State &state) { // Dark.Animation.Actor.ActorController.Update
       if (captured.load(std::memory_order_relaxed) || target == "title") return;
       // ActorController.IsInPictureBook in the pinned global player.
       uint8_t picturebook = 0;

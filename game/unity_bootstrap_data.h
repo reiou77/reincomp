@@ -2,11 +2,20 @@
 static constexpr addr_t kUnityBase=0x70000000;
 static constexpr size_t kUnityImageSpan=20316160;
 static constexpr size_t kExpectedConstructors=417;
+#ifdef REINCOMP_JP
+static constexpr const char *kUnitySha256="34470d5afd6b8ea78bbae2bd2c41c3d571b8fe74372fa75d57eeef97ce1360a6";
+static constexpr const char *kApkSha256="25b6326c610290dd1f581fc3b41e60efb1126172aae45804d5345caa0b653609";
+#else
 static constexpr const char *kUnitySha256="3bc0bb2434171854839f9e4da00504f4ff413e0237ecea80b8a1cbbf6c8d3c9f";
 static constexpr const char *kApkSha256="36e15676053734a225f55bdf89acd375adaf298872d4d1dfc06c140e5a0ed394";
+#endif
 static constexpr bool kExploratory=true;
 static constexpr size_t kUnsupportedTraces=866;
+#ifdef REINCOMP_JP
+static constexpr const char16_t *kPackageName=u"com.square_enix.android_googleplay.nierspjp";
+#else
 static constexpr const char16_t *kPackageName=u"com.square_enix.android_googleplay.nierspww";
+#endif
 static constexpr int32_t kTargetSdk=33;
 static constexpr const char *kLaunchActivity="com/google/firebase/MessagingUnityPlayerActivity";
 struct UnityImport {const char *name;bool is_object;};
@@ -359,9 +368,23 @@ static const UnityImport kUnityImports[]={
 struct UnityCodeRange {addr_t low,high;};
 static constexpr UnityCodeRange kUnityExecutableRanges[]={
   {0x700b8050,0x700b95f0},
+#ifdef REINCOMP_JP
+  {0x700b95f0,0x70e782ec},
+#else
   {0x700b95f0,0x70e77d80},
+#endif
 };
 struct UnityExport {const char *name;addr_t address;};
+#ifdef REINCOMP_JP
+static const UnityExport kUnityExports[]={
+  {"JNI_OnLoad",0x70439a14},
+  {"JNI_OnUnload",0x70439bf8},
+  {"UnitySendMessage",0x7022c85c},
+  {"UnitySwappy_injectTracer",0x704141c8},
+  {"UnitySwappy_version",0x704141bc},
+  {"libunity",0x0},
+};
+#else
 static const UnityExport kUnityExports[]={
   {"JNI_OnLoad",0x7043a950},
   {"JNI_OnUnload",0x7043ab34},
@@ -370,11 +393,58 @@ static const UnityExport kUnityExports[]={
   {"UnitySwappy_version",0x704130f8},
   {"libunity",0x0},
 };
+#endif
 static const addr_t kUnityFinalizers[]={
   0x700dd2ec,
   0x700dd2dc,
 };
 struct UnityRegistration {const char *class_name,*name,*signature;addr_t entry;};
+#ifdef REINCOMP_JP
+static const UnityRegistration kUnityRegistrations[]={
+  {"com/unity3d/player/UnityPlayer","initJni","(Landroid/content/Context;)V",0x70438e74},
+  {"com/unity3d/player/UnityPlayer","nativeDone","()Z",0x70438edc},
+  {"com/unity3d/player/UnityPlayer","nativePause","()Z",0x70438f5c},
+  {"com/unity3d/player/UnityPlayer","nativeRecreateGfxState","(ILandroid/view/Surface;)V",0x704390d8},
+  {"com/unity3d/player/UnityPlayer","nativeSendSurfaceChangedEvent","()V",0x7043913c},
+  {"com/unity3d/player/UnityPlayer","nativeRender","()Z",0x70439188},
+  {"com/unity3d/player/UnityPlayer","nativeResume","()V",0x70438fb4},
+  {"com/unity3d/player/UnityPlayer","nativeLowMemory","()V",0x70438ff0},
+  {"com/unity3d/player/UnityPlayer","nativeApplicationUnload","()V",0x7043902c},
+  {"com/unity3d/player/UnityPlayer","nativeFocusChanged","(Z)V",0x70439070},
+  {"com/unity3d/player/UnityPlayer","nativeSetInputArea","(IIII)V",0x70439338},
+  {"com/unity3d/player/UnityPlayer","nativeSetKeyboardIsVisible","(Z)V",0x704393ac},
+  {"com/unity3d/player/UnityPlayer","nativeSetInputString","(Ljava/lang/String;)V",0x70439400},
+  {"com/unity3d/player/UnityPlayer","nativeSetInputSelection","(II)V",0x704394b0},
+  {"com/unity3d/player/UnityPlayer","nativeSoftInputClosed","()V",0x704395d0},
+  {"com/unity3d/player/UnityPlayer","nativeSoftInputCanceled","()V",0x7043950c},
+  {"com/unity3d/player/UnityPlayer","nativeReportKeyboardConfigChanged","()V",0x70439594},
+  {"com/unity3d/player/UnityPlayer","nativeSoftInputLostFocus","()V",0x70439550},
+  {"com/unity3d/player/UnityPlayer","nativeInjectEvent","(Landroid/view/InputEvent;)Z",0x704391dc},
+  {"com/unity3d/player/UnityPlayer","nativeUnitySendMessage","(Ljava/lang/String;Ljava/lang/String;[B)V",0x70439614},
+  {"com/unity3d/player/UnityPlayer","nativeIsAutorotationOn","()Z",0x704397b8},
+  {"com/unity3d/player/UnityPlayer","nativeMuteMasterAudio","(Z)V",0x70439814},
+  {"com/unity3d/player/UnityPlayer","nativeRestartActivityIndicator","()V",0x7043986c},
+  {"com/unity3d/player/UnityPlayer","nativeSetLaunchURL","(Ljava/lang/String;)V",0x704398a8},
+  {"com/unity3d/player/UnityPlayer","nativeOrientationChanged","(II)V",0x704399c0},
+  {"com/google/androidgamesdk/ChoreographerCallback","nOnChoreographer","(JJ)V",0x708ef024},
+  {"com/google/androidgamesdk/SwappyDisplayManager","nOnRefreshRateChanged","(JJJJ)V",0x708f18b8},
+  {"com/google/androidgamesdk/SwappyDisplayManager","nSetSupportedRefreshRates","(J[J[I)V",0x708f16dc},
+  {"com/unity3d/player/GoogleARCoreApi","initializeARCore","(Landroid/app/Activity;)V",0x70438934},
+  {"com/unity3d/player/GoogleARCoreApi","pauseARCore","()V",0x70438998},
+  {"com/unity3d/player/GoogleARCoreApi","resumeARCore","()V",0x704389e0},
+  {"com/unity3d/player/GoogleVrProxy","initVrJni","()V",0x7040e27c},
+  {"com/unity3d/player/GoogleVrProxy","setVrVideoTransform","([[F)V",0x7040e03c},
+  {"com/unity3d/player/GoogleVrProxy","isQuiting","()Z",0x7040e2d0},
+  {"com/unity3d/player/Camera2Wrapper","initCamera2Jni","()V",0x7040db14},
+  {"com/unity3d/player/Camera2Wrapper","deinitCamera2Jni","()V",0x7040db60},
+  {"com/unity3d/player/Camera2Wrapper","nativeFrameReady","(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;III)V",0x70414c60},
+  {"com/unity3d/player/Camera2Wrapper","nativeSurfaceTextureReady","(Ljava/lang/Object;)V",0x70414afc},
+  {"com/unity3d/player/HFPStatus","initHFPStatusJni","()V",0x704333cc},
+  {"com/unity3d/player/HFPStatus","deinitHFPStatusJni","()V",0x70433418},
+  {"com/unity3d/player/AudioVolumeHandler","onAudioVolumeChanged","(I)V",0x70436ac0},
+  {"com/unity3d/player/UnityCoreAssetPacksStatusCallbacks","nativeStatusQueryResult","(Ljava/lang/String;II)V",0x70422df0},
+};
+#else
 static const UnityRegistration kUnityRegistrations[]={
   {"com/unity3d/player/UnityPlayer","initJni","(Landroid/content/Context;)V",0x70439db0},
   {"com/unity3d/player/UnityPlayer","nativeDone","()Z",0x70439e18},
@@ -419,6 +489,7 @@ static const UnityRegistration kUnityRegistrations[]={
   {"com/unity3d/player/AudioVolumeHandler","onAudioVolumeChanged","(I)V",0x704379fc},
   {"com/unity3d/player/UnityCoreAssetPacksStatusCallbacks","nativeStatusQueryResult","(Ljava/lang/String;II)V",0x70422d2c},
 };
+#endif
 static const char *const kUnityJavaClasses[]={
   "bitter/jnibridge/JNIBridge",
   "com/google/androidgamesdk/ChoreographerCallback",

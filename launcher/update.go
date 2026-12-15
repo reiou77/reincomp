@@ -27,6 +27,7 @@ var updatePageURL = regexp.MustCompile(`^http://127\.0\.0\.1:[0-9]{1,5}/[a-f0-9]
 
 type windowsRelease struct {
 	Version, Bunker, Runtime, Executable string
+	SeparateSite                         bool
 	// Linux: the runtime archive, whose digest is in both Runtime and Executable.
 	Asset string
 	Size  int64
@@ -106,30 +107,53 @@ func checkWindowsRelease(ctx context.Context, current string, client *http.Clien
 	}
 	// The Pages publisher and GitHub release can go live at different times.
 	// Keep the release notes available while a matching rebuild is unavailable.
-	var feed struct {
-		Version, ReincompVersion, WindowsRuntime string
-		Windows                                  bool
+	type runtimeFeed struct {
+		ReincompVersion, WindowsRuntime string
+		Windows                         bool
+		SeparateSite                    bool
 	}
-	if err := readReleaseJSON(ctx, client, "https://veritr1x.github.io/bunker/version.json", &feed, ""); err != nil ||
-		!feed.Windows || feed.ReincompVersion != release.Version || !updateHash.MatchString(feed.WindowsRuntime) {
+	var feed struct {
+		Version string
+		runtimeFeed
+		JP runtimeFeed
+	}
+	if err := readReleaseJSON(ctx, client, "https://veritr1x.github.io/bunker/version.json", &feed, ""); err != nil {
 		return release, nil
 	}
-	var lock struct {
-		Portable struct{ BunkerVersion, SHA256 string }
+	if gameRegion == "jp" {
+		feed.runtimeFeed = feed.JP
 	}
-	if err := readReleaseJSON(ctx, client, "https://raw.githubusercontent.com/veritr1x/reincomp/"+github.Tag+"/release.lock.json", &lock, ""); err != nil ||
-		!releaseTag.MatchString(feed.Version) || feed.Version != lock.Portable.BunkerVersion || !updateHash.MatchString(lock.Portable.SHA256) {
+	if !feed.Windows || feed.ReincompVersion != release.Version || !updateHash.MatchString(feed.WindowsRuntime) {
+		return release, nil
+	}
+	type portablePin struct{ BunkerVersion, SHA256 string }
+	var lock struct {
+		Portable portablePin
+		JP       struct{ Portable portablePin }
+	}
+	if err := readReleaseJSON(ctx, client, "https://raw.githubusercontent.com/veritr1x/reincomp/"+github.Tag+"/release.lock.json", &lock, ""); err != nil {
+		return release, nil
+	}
+	if gameRegion == "jp" {
+		lock.Portable = lock.JP.Portable
+	}
+	if !releaseTag.MatchString(feed.Version) || feed.Version != lock.Portable.BunkerVersion || !updateHash.MatchString(lock.Portable.SHA256) {
 		return release, nil
 	}
 	var manifest struct{ SourceExeSHA256 string }
-	if err := readReleaseJSON(ctx, client, "https://veritr1x.github.io/bunker/windows/runtime/runtime.json", &manifest, feed.WindowsRuntime); err == nil && manifest.SourceExeSHA256 == lock.Portable.SHA256 {
+	project := "bunker"
+	if gameRegion == "jp" && feed.SeparateSite {
+		project = "reincomp"
+		release.SeparateSite = true
+	}
+	if err := readReleaseJSON(ctx, client, "https://veritr1x.github.io/"+project+"/"+windowsKit+"/runtime/runtime.json", &manifest, feed.WindowsRuntime); err == nil && manifest.SourceExeSHA256 == lock.Portable.SHA256 {
 		release.Bunker, release.Runtime, release.Executable = feed.Version, feed.WindowsRuntime, lock.Portable.SHA256
 	}
 	return release, nil
 }
 
 func canUpdatePortable(root, exe string) bool {
-	return filepath.Clean(root) == filepath.Join(filepath.Dir(exe), ".bunker-player") &&
+	return filepath.Clean(root) == filepath.Join(filepath.Dir(exe), playerDirectory) &&
 		regularFile(filepath.Join(root, "data", "game-sound.apk")) && regularFile(filepath.Join(root, "data", "original-master.bin.e"))
 }
 
@@ -140,7 +164,7 @@ func canUpdatePortable(root, exe string) bool {
 func cleanUpdateStages(outer string) {
 	entries, _ := os.ReadDir(outer)
 	for _, entry := range entries {
-		id, ok := strings.CutPrefix(entry.Name(), ".bunker-update-")
+		id, ok := strings.CutPrefix(entry.Name(), updatePrefix)
 		if !ok || !entry.IsDir() || id == "" || strings.Trim(id, "0123456789") != "" {
 			continue
 		}
@@ -172,6 +196,11 @@ func cleanUpdateStage(stage string) {
 		default:
 			return
 		}
+	}
+	// A pending package beside old.exe can mean that restoring the launcher
+	// failed. Keep the executable that matches the data still in use.
+	if data != "" && filepath.Base(image) == "old.exe" {
+		return
 	}
 	if err := os.Remove(filepath.Join(stage, ".active")); err != nil && !os.IsNotExist(err) {
 		return
@@ -263,7 +292,7 @@ func (w *resourceWindow) startPlayerUpdate(ctx context.Context, root, exe string
 	if !canUpdatePortable(root, exe) || !newerVersion(release.Version, version) || !release.installable() {
 		return errors.New("No newer compatible Windows release is available.")
 	}
-	stage, err := os.MkdirTemp(filepath.Dir(exe), ".bunker-update-")
+	stage, err := os.MkdirTemp(filepath.Dir(exe), updatePrefix)
 	if err != nil {
 		return err
 	}
@@ -283,7 +312,11 @@ func (w *resourceWindow) startPlayerUpdate(ctx context.Context, root, exe string
 	python := filepath.Join(root, "pods", "python", "python.exe")
 	args := []string{"-I", "-B", "-u", "-X", "utf8", "-c", updateHelper}
 	origin := "http://" + w.server.Addr
-	cmd := exec.CommandContext(ctx, python, append(args, "build", root, candidate, release.Bunker, release.Runtime, release.Executable, origin)...)
+	buildArgs := append(args, "build", root, candidate, release.Bunker, release.Runtime, release.Executable, origin)
+	if gameRegion == "jp" && release.SeparateSite {
+		buildArgs = append(buildArgs, "jp-site")
+	}
+	cmd := exec.CommandContext(ctx, python, buildArgs...)
 	stop, err := cmd.StdinPipe()
 	if err != nil {
 		return err

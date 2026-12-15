@@ -41,10 +41,10 @@ def download(folder, item, base_url=RELEASE):
     return path
 
 
-def prepare(work):
+def prepare(work, region='global'):
     work.mkdir(parents=True, exist_ok=True)
     site = work/'site'
-    target = site/'windows'
+    target = site/('windows-jp' if region == 'jp' else 'windows')
     target.mkdir(parents=True, exist_ok=True)
     with ZipFile(download(work, KIT, KIT_RELEASE)) as z:
         info = json.loads(z.read('kit.json'))

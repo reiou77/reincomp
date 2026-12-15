@@ -18,7 +18,7 @@ def copy_asset(source, destination):
     return destination
 
 
-def stage(apk, folder, metadata, *, linux=False):
+def stage(apk, folder, metadata, *, linux=False, japanese=False):
     data = folder/'Reincarnation_Data' if linux else folder/'game/WindowsPlayer_Data'
     platform = 24 if linux else 19
     assets = folder/'data/apk-assets'
@@ -90,6 +90,14 @@ def stage(apk, folder, metadata, *, linux=False):
                 tree = obj.read_typetree()
                 tree.update(resizableWindow=True, allowFullscreenSwitch=True, productName='Nier Reincarnation',
                             defaultScreenWidth=1600, defaultScreenHeight=900, androidUseSwappy=False)
+                if japanese:
+                    # Unity keys PlayerPrefs by company and product, outside the
+                    # install. Keep the window title, but never inherit Global
+                    # language, login or tutorial settings. The native player
+                    # reads app.info before the serialized settings are loaded.
+                    tree['companyName'] += ' (JP)'
+                    (data/'app.info').write_text(
+                        tree['companyName'] + '\n' + tree['productName'], encoding='utf-8', newline='\n')
                 obj.save_typetree(tree)
                 changed = True
         if changed:
@@ -117,7 +125,7 @@ def stage(apk, folder, metadata, *, linux=False):
         recipe = json.loads(emblem.read_text())
         png = image_bytes(data)
         if len(png) != recipe['size'] or hashlib.sha256(png).hexdigest() != recipe['sha256']:
-            raise ValueError("The Bunker header sprite differs from the supported Global build")
+            raise ValueError("The Bunker header sprite differs from the selected game build")
         with (folder/'game/GameAssembly.dll').open('r+b') as dll:
             dll.seek(recipe['offset'])
             if dll.read(len(png)) != bytes(len(png)):
@@ -127,4 +135,6 @@ def stage(apk, folder, metadata, *, linux=False):
 
 
 if __name__ == '__main__':
-    stage(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]).read_bytes())
+    if len(sys.argv) < 4 or sys.argv[4:] not in ([], ['--jp']):
+        sys.exit('Usage: package_assets.py APK FOLDER METADATA [--jp]')
+    stage(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]).read_bytes(), japanese=sys.argv[4:] == ['--jp'])

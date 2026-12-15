@@ -1,3 +1,4 @@
+#include "../../game/guest.h"
 // Native Unity entry points backed by the original game's recompiled IL2CPP VM.
 #include <cfenv> // glibc declares its exception flags before Remill adds ARM flag macros.
 #include "absent_sdk_overrides.h"
@@ -49,6 +50,12 @@
 #include <string>
 #include <sys/mman.h>
 #include <unistd.h>
+
+#ifdef REINCOMP_JP
+// Let staging verify the guest ABI independently of the output filename.
+[[gnu::used]] static const char guestIdentity[] = "reincomp-guest:nierspjp:3.7.1";
+extern "C" { int bunker_game_japanese = 1; }
+#endif
 
 // The Windows player's VertexHelper.AddVert and Image.AddQuad fast paths
 // (native_player/ui-vertex.h): on the main thread, once Unity UI has
@@ -175,7 +182,7 @@ class Assembly {
         uint64_t mask;
         if (signals.Mask(GuestThread::tokenFor(pthread_self()),0,nullptr,&mask)) fail("guest signal mask unavailable for setjmp");
         return mask;
-    },[](addr_t pc){ return pc == 0x825b0580; }};
+    },[](addr_t pc){ return pc == GAME_PC(825b0580); }};
     linux_gc::NativeCollector collector{[this](addr_t pc,addr_t low,addr_t high){run(pc,{low,high,0});},
         [this](const std::function<void()> &park){
             recomp::WithGuestMemoryRead([&]{
@@ -360,7 +367,7 @@ public:
         master_table_queries::install();
         recomp::AddGuestDirectEntry(reflection_lookup::findBucket,reflection_lookup::find);
         recomp::AddGuestDirectEntry(startup_block::entry,startup_block::run);
-        recomp::AddGuestDirectEntry(0x825b0544,linux_gc::spill);
+        recomp::AddGuestDirectEntry(GAME_PC(825b0544),linux_gc::spill);
         collector.install();
         bunker::windows::server_profile::InstallEntryOverrides();
         bunker::windows::absent_sdks::Call()=[this](addr_t pc,const std::vector<addr_t> &args){return runCallback(pc,args);};
@@ -373,18 +380,18 @@ public:
         }
         installLinuxMoviePlayer(streamingAssets);
         // The original locale code obtains its IANA identifier via java.util.TimeZone.
-        recomp::AddGuestOverride(0x853f4d84, [](State &s){
+        recomp::AddGuestOverride(GAME_PC(853f4d84), [](State &s){
             s.gpr.x0.qword = reinterpret_cast<addr_t>(il2cpp_string_new(bunker::windows::HostTimeZoneId().c_str()));
         });
         // Octo's APK selects app storage through UnityPlayer.currentActivity.
         // Linux has one app-owned files directory and no Android external volume.
         // Keep Octo's original cache naming, database setup and migration logic.
-        recomp::AddGuestRedirect(0x84c33604,[](State &s)->addr_t {
+        recomp::AddGuestRedirect(GAME_PC(84c33604),[](State &s)->addr_t {
             s.gpr.x0.qword=0;
-            return 0x8491094c; // UnityEngine.Application.get_persistentDataPath
+            return GAME_PC(8491094c); // UnityEngine.Application.get_persistentDataPath
         });
-        recomp::AddGuestOverride(0x84c33910,[](State &s){s.gpr.x0.qword=0;}); // GetExternalFilesDir
-        recomp::AddGuestOverride(0x84c36d40,[](State &s){s.gpr.x0.qword=0;}); // IsExternalStorageWritable
+        recomp::AddGuestOverride(GAME_PC(84c33910),[](State &s){s.gpr.x0.qword=0;}); // GetExternalFilesDir
+        recomp::AddGuestOverride(GAME_PC(84c36d40),[](State &s){s.gpr.x0.qword=0;}); // IsExternalStorageWritable
         recomp::AddGuestDirectEntry(linux_ui::ui_vertex::addVert,linux_ui::ui_vertex::append);
         recomp::AddGuestDirectEntry(linux_ui::ui_vertex::addQuad,linux_ui::ui_vertex::appendQuad);
         // The Windows player's story and menu adaptations (native_player/bunker-events.h).
@@ -409,8 +416,8 @@ public:
             auto *state=recomp::CurrentExecutionState();
             if (!state) fail("guest signal outside a translated call");
             auto &thread=*static_cast<GuestThread *>(threads.local().execution.get());
-            bool stop=d.signal==30 && state->gpr.x30.qword==0x825505d8 && recomp::IsOnlyExecutionState(*state);
-            bool restart=d.signal==24 && state->gpr.x30.qword==0x825b2c24;
+            bool stop=d.signal==30 && state->gpr.x30.qword==GAME_PC(825505d8) && recomp::IsOnlyExecutionState(*state);
+            bool restart=d.signal==24 && state->gpr.x30.qword==GAME_PC(825b2c24);
             if (!stop && !restart) {
                 std::fprintf(stderr,"Linux GameAssembly: signal %d at guest LR=%#llx\n",d.signal,
                              (unsigned long long)state->gpr.x30.qword);
@@ -420,7 +427,7 @@ public:
                 using Frame=bunker::windows::SignalDelivery;
                 auto low=uintptr_t(thread.stack)+thread.guard;
                 thread.signalFrame=std::make_unique<Frame>(runtime,[this](addr_t pc){return runtime.HasGuestTrace(pc);},
-                    0x825aada0,Frame::Bounds{low,low+thread.stackSize},signals,thread.token);
+                    GAME_PC(825aada0),Frame::Bounds{low,low+thread.stackSize},signals,thread.token);
             }
             auto restoredMask=thread.signalFrame->Deliver(d);
             if (stop && firstCollectorCycle.exchange(false))
@@ -430,9 +437,9 @@ public:
         threads.setSignalWait([this,current]() -> std::shared_ptr<bunker::windows::SignalWake> {
             auto *state=recomp::CurrentExecutionState();
             auto &local=threads.local();
-            if (!local.guestCreated || !state || !recomp::IsOnlyExecutionState(*state) || state->gpr.x30.qword!=0x825505d8) return {};
+            if (!local.guestCreated || !state || !recomp::IsOnlyExecutionState(*state) || state->gpr.x30.qword!=GAME_PC(825505d8)) return {};
             addr_t event{};
-            recomp::ReadGuestMemory(&event,0x879a7a40,sizeof(event));
+            recomp::ReadGuestMemory(&event,GAME_PC(879a7a40),sizeof(event));
             if (!event || state->gpr.x0.qword!=event+0x2c || state->gpr.x1.qword!=event+4) return {};
             return signals.Wake(current());
         },[this,current]{return signals.NeedsPoll(signals.Lookup(current()));},[this,delivery,current]{

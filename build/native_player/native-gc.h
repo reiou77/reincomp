@@ -1,10 +1,11 @@
+#include "../../game/guest.h"
 // Driver for the native player's Windows threads, tied to the verified IL2CPP image.
 #include "guest-scope.h"
-extern "C" Memory *sub_825aad50(State &,addr_t,Memory *);
-extern "C" Memory *sub_825aae3c(State &,addr_t,Memory *);
-extern "C" Memory *sub_825b25d0(State &,addr_t,Memory *);
-extern "C" Memory *sub_825b25cc(State &,addr_t,Memory *);
-extern "C" Memory *sub_825b04a8(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(825aad50)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(825aae3c)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(825b25d0)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(825b25cc)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(825b04a8)(State &,addr_t,Memory *);
 namespace native_gc {
 constexpr unsigned limit=64;
 constexpr size_t capacity=4u<<20;
@@ -70,7 +71,7 @@ static Thread &attach(uint64_t token,bool guestOwned=false) {
 static void detach(){if(current){current->token.store(0,std::memory_order_release);current=nullptr;}}
 static addr_t findRecord(uint64_t token){
     auto h=uint32_t(token>>8)^uint32_t(token);h^=h>>16;
-    addr_t r=load<addr_t>(0x879a6b28+8*(h&255));
+    addr_t r=load<addr_t>(GAME_PC(879a6b28)+8*(h&255));
     for(unsigned i=0;r&&i<4096;++i){
         if(load<uint64_t>(r+8)==token && !(load<uint8_t>(r+0x20)&1))return r;
         r=load<addr_t>(r);
@@ -147,12 +148,12 @@ static Memory *stop(State &s,addr_t pc,Memory *m){
         bool self=t.id==GetCurrentThreadId();
         if(self){snapshotSelf(t);continue;}
         if(t.guestOwned)continue;
-        if(load<uint8_t>(0x879a62a8)!=1)fail("original collector has not enabled multithreaded locking");
+        if(load<uint8_t>(GAME_PC(879a62a8))!=1)fail("original collector has not enabled multithreaded locking");
         if(load<addr_t>(r+0x30)||load<addr_t>(r+0x38)||load<addr_t>(r+0x50))fail("unsupported split guest stack");
         bunker::windows::AndroidThreadAttr attr{};
         if(threads->GetAttr(token,&attr)||!attr.stack_base||!attr.stack_size)fail("missing guest stack allocation");
         const auto high=attr.stack_base+attr.stack_size;
-        const auto scanHigh=(load<uint8_t>(r+0x20)&4)?load<addr_t>(0x879a6ac0):load<addr_t>(r+0x28);
+        const auto scanHigh=(load<uint8_t>(r+0x20)&4)?load<addr_t>(GAME_PC(879a6ac0)):load<addr_t>(r+0x28);
         if(high!=scanHigh)fail("guest scanner high differs from registered stack");
         // The collector uses guest memory, signal dispatch and stderr while
         // workers are parked. Acquire those locks through suspension so a
@@ -178,7 +179,7 @@ static Memory *stop(State &s,addr_t pc,Memory *m){
         const auto guestLow=(t.depth.load()||t.previousBlocked)?attr.stack_base:high-16;
         store(r+0x18,guestLow);store<uint8_t>(r+0x21,1);t.published=true;
     }
-    auto result=sub_825aad50(s,pc,m);
+    auto result=GAME_SUB(825aad50)(s,pc,m);
     // Android-created workers have now parked with the original collector's
     // signal handler. Keep its guest stack record and add their Windows roots.
     for(auto &t:pool){
@@ -197,7 +198,7 @@ static void visit(){
     if(!stopped||scannedEpoch)return;
     scannedEpoch=true;
     if(sender.count){
-        auto push=[](const void *p,size_t bytes){if(bytes){auto low=reinterpret_cast<addr_t>(p);threads->Run(0x825b04a8,{low,low+bytes,0});}};
+        auto push=[](const void *p,size_t bytes){if(bytes){auto low=reinterpret_cast<addr_t>(p);threads->Run(GAME_PC(825b04a8),{low,low+bytes,0});}};
         push(sender.regs,sender.count*sizeof(State));
         push(sender.guest,sender.guestBytes);
         push(sender.native.snapshot,sender.native.bytes);
@@ -205,21 +206,21 @@ static void visit(){
     }
     for(auto &t:pool)if(t.bytes){
         const auto low=reinterpret_cast<addr_t>(t.snapshot),regs=reinterpret_cast<addr_t>(&t.context);
-        threads->Run(0x825b04a8,{low,low+t.bytes,0});
-        threads->Run(0x825b04a8,{regs,regs+sizeof(t.context),0});
+        threads->Run(GAME_PC(825b04a8),{low,low+t.bytes,0});
+        threads->Run(GAME_PC(825b04a8),{regs,regs+sizeof(t.context),0});
         t.scanned=true;++scans;
     }
 }
 static Memory *scan(State &s,addr_t pc,Memory *m){
-    auto result=pc==0x825b25d0?sub_825b25d0(s,pc,m):sub_825b25cc(s,pc,m);
+    auto result=pc==GAME_PC(825b25d0)?GAME_SUB(825b25d0)(s,pc,m):GAME_SUB(825b25cc)(s,pc,m);
     visit();return result;
 }
 static Memory *section(State &s,addr_t pc,Memory *m){
-    auto result=sub_825b04a8(s,pc,m);
+    auto result=GAME_SUB(825b04a8)(s,pc,m);
     visit();return result;
 }
 static Memory *start(State &s,addr_t pc,Memory *m){
-    auto result=sub_825aae3c(s,pc,m);
+    auto result=GAME_SUB(825aae3c)(s,pc,m);
     if(!stopped)fail("restart without recorded stop");
     unsigned parked=0,scanned=0;size_t bytes=0;
     for(auto &t:pool){

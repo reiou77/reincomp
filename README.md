@@ -9,15 +9,22 @@ Anthropic Claude). Not affiliated with SQUARE ENIX or Applibot.
 
 ## How to play
 
-Supply your own copy of the game. Select these two files in the browser:
+Supply your own original 3.7.1 ARM64 APK and its matching master data.
+Keep the Android asset dump (7z or ZIP) for first launch.
 
-- the English 3.7.1 (152) arm64-v8a APK
-- the master data, `20240404193219.bin.e`
+| Edition | Package ending | Master data |
+| --- | --- | --- |
+| Global | `nierspww` | `20240404193219.bin.e` |
+| Japanese (JP) | `nierspjp` | `20240405123139.bin.e` |
 
-Keep the asset dump (7z or ZIP) for first launch.
+The builder detects the edition from the files. Japanese support requires
+a builder with the JP runtime. Existing Global releases stay Global.
+See [Japanese desktop setup](docs/japanese-desktop.md) for build options,
+separate saves and updates.
 
 Open [Bunker's web builder](https://veritr1x.github.io/bunker/), choose
-**Windows**, select your APK and master data, and run the downloaded EXE.
+**Windows**, select your APK and master data, then click **Build**.
+Keep the downloaded EXE and PAK together and run the EXE.
 Its launcher imports the assets and starts the game.
 
 Bunker 2.0 opens the new overview by default, even before you sign in.
@@ -53,6 +60,9 @@ network request. Without a window, with Edge, Chrome or Chromium installed:
 reincomp-builder --apk <game.apk> --master 20240404193219.bin.e [--platform windows|linux] [--out <folder>]
 ```
 
+The JP-only package is named `reincomp-builder-jp-<version>.zip`. A combined
+`reincomp-builder-both-<version>.zip` accepts both pairs. For JP, use
+`--master 20240405123139.bin.e` with the Japanese APK.
 The program checks every file in its folder against the release it was made for.
 The Android and iOS builds stay on the web builder.
 
@@ -64,8 +74,9 @@ The Android and iOS builds stay on the web builder.
    [Native Linux setup](docs/linux-web-builder.md).
 2. In RecompLauncher, enable developer tools under **Settings → Developers**.
    Choose **Add a build** and select the extracted folder containing `recomplauncher.json`.
-3. In **Easy Setup**, select the Global 3.7.1 ARM64 APK, `20240404193219.bin.e`,
-   and your Android resource dump (7z or ZIP). Once setup finishes, select **Play**.
+3. In **Easy Setup**, select the APK and master data for your package and
+   your Android resource dump (7z or ZIP). JP uses the `reincomp-jp-<version>-…`
+   packages. Once setup finishes, select **Play**.
 
 Setup runs locally. RecompLauncher can back up and restore the Bunker save.
 Its game settings include frame rate and sound on Windows and window mode on Linux.
@@ -101,8 +112,9 @@ For a folder install, look in `game` and `data` beside the EXE. Avoid sharing
 ### Play the TAR on Linux
 
 On x86-64 Linux, choose **Linux** in [Bunker's web builder](https://veritr1x.github.io/bunker/)
-and select the Global 3.7.1 ARM64 APK and `20240404193219.bin.e`. The TAR includes
-the game files prepared from those inputs.
+and select a matching APK and master pair from the table above. The TAR
+includes the game files prepared from those inputs. The example below uses
+Global. [JP has its own archive and install folder](docs/japanese-desktop.md#linux).
 
 Save `NieR-Reincarnation-Linux-x86_64.tar` and your resource dump
 `resource_dump_android.7z` in your Downloads folder. Open a terminal and run

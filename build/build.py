@@ -15,6 +15,7 @@ headers; game_traces.h is written from the heads here.
 """
 import argparse, concurrent.futures, json, os, shutil, subprocess, sys, time
 from pathlib import Path
+import game_regions
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFINES = ['-DADDRESS_SIZE_BITS=64', '-DBUNKER_GAME_COOPERATIVE_POLLS=1', '-DBUNKER_GAME_COLLECTOR_DELIVERY=1']
@@ -26,10 +27,10 @@ LIBRARIES = ['atomic', 'bcrypt', 'ws2_32', 'user32', 'gdi32', 'mfplat', 'mfreadw
 HEADS = ['game/heads-unity.txt', 'game/heads-il2cpp.txt']
 
 
-def read_heads():
+def read_heads(region='global'):
     heads = set()
     for name in HEADS:
-        heads |= {int(line, 16) for line in (ROOT / name).read_text().split()}
+        heads |= {int(line, 16) for line in (game_regions.directory(region) / Path(name).name).read_text().split()}
     return sorted(heads)
 
 
@@ -59,6 +60,7 @@ def main():
     ap.add_argument('--pack', type=Path, help='the pack of recompiled game objects (not needed with --compile-only)')
     ap.add_argument('--spring-group', type=Path, help='directory produced by build_spring_group.py')
     ap.add_argument('--out', type=Path, required=True)
+    ap.add_argument('--apk', type=Path, help='Choose the guest profile from the original APK (default: Global)')
     ap.add_argument('--cxx', default=shutil.which('g++') or 'C:/mingw64/bin/g++.exe')
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
     ap.add_argument('--no-inline', action='store_true', help='skip the post-link helper inliner')
@@ -71,10 +73,18 @@ def main():
     out = a.out.resolve()
     (out / 'host').mkdir(parents=True, exist_ok=True)
     (out / 'generated').mkdir(exist_ok=True)
-    write_traces(out / 'generated/game_traces.h', read_heads())
+    region = game_regions.check_pair(a.apk) if a.apk else 'global'
+    write_traces(out / 'generated/game_traces.h', read_heads(region))
     tool = lambda name: str(Path(a.cxx).with_name(Path(a.cxx).name.replace('g++', name)))
     flags = ['-std=c++17', '-O2', *DEFINES, f'-I{(out / "generated").as_posix()}',
              *[f'-I{(ROOT / name).as_posix()}' for name in INCLUDES], '-Wa,-mbig-obj']
+    wraps = WRAPS
+    if region == 'jp':
+        from native_player.generate_abi import jp_exports
+        jp_exports(a.apk, out / 'generated/jp-il2cpp-exports.inc')
+        flags.append('-DREINCOMP_JP')
+        mapping = game_regions.guest_addresses(region)
+        wraps = ['sub_' + mapping[name[4:]] for name in WRAPS]
     sources = [line.strip() for line in (ROOT / 'build/host_sources.txt').read_text().splitlines()
                if line.strip() and not line.startswith('#')]
     bootstrap_flags = ['-DREINCOMP_EMBEDDED_PLAYER'] if a.embedded_player else []
@@ -116,7 +126,7 @@ def main():
     exe = out / 'bunker-game-bootstrap.exe'
     link = [*flags, '-static', *[job[1].as_posix() for job in jobs],
             *[(pack / 'objects' / name).as_posix() for name in manifest['objects']],
-            (ROOT / 'third_party/zlib/libz-inflate.a').as_posix(), *[f'-Wl,--wrap={name}' for name in WRAPS],
+            (ROOT / 'third_party/zlib/libz-inflate.a').as_posix(), *[f'-Wl,--wrap={name}' for name in wraps],
             *[f'-l{name}' for name in LIBRARIES], '-o', exe.as_posix()]
     response = out / 'link.rsp'
     if a.spring_group:

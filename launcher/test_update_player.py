@@ -48,18 +48,116 @@ class InstallUpdateTest(unittest.TestCase):
         self.assertFalse(self.error_log.exists())
         restart.assert_called_once_with([self.exe, "-launcher"], cwd=self.folder)
 
-    def test_two_file_player_stays_two_files(self):
+    def two_files(self):
         import struct
         package = b"payload" + b'{"format":1}'
         package += b"BUNKER.WINDOWS.1" + struct.pack("<IQ", 12, 7)
         self.stage.write_bytes(b"new launcher" + package)
         current = self.exe.with_suffix(".pak")
         current.write_bytes(b"old data")
+        return current, package
+
+    def test_two_file_player_stays_two_files(self):
+        current, package = self.two_files()
         with patch("update_player.subprocess.Popen"):
             self.apply()
         self.assertEqual(self.exe.read_bytes(), b"new launcher")
         self.assertEqual(current.read_bytes(), package)
         self.assertFalse(self.stage.parent.exists())
+
+    def test_temporary_lock_on_installed_package(self):
+        current, package = self.two_files()
+        with current.open("rb") as reader, patch("update_player.subprocess.Popen") as restart:
+            def unlock(_):
+                self.assertEqual(self.exe.read_bytes(), b"installed")
+                self.assertEqual(reader.read(), b"old data")
+                reader.close()
+
+            with patch("update_player.time.sleep", side_effect=unlock) as retry:
+                self.apply()
+            retry.assert_called_once()
+        self.assertEqual(self.exe.read_bytes(), b"new launcher")
+        self.assertEqual(current.read_bytes(), package)
+        restart.assert_called_once()
+
+    def test_busy_player_keeps_both_original_files(self):
+        for suffix in (".exe", ".pak"):
+            with self.subTest(file=suffix):
+                current, _ = self.two_files()
+                with self.exe.with_suffix(suffix).open("rb"), patch("update_player.RENAME_TIMEOUT", 0), \
+                     patch("update_player.subprocess.Popen") as restart, self.assertRaisesRegex(RuntimeError, "holding the file open"):
+                    self.apply()
+                self.assertEqual(self.exe.read_bytes(), b"installed")
+                self.assertEqual(current.read_bytes(), b"old data")
+                restart.assert_not_called()
+                self.stage.with_suffix(".pak").unlink(missing_ok=True)
+
+    def test_lock_acquired_during_swap_restores_pair_before_retry(self):
+        current, package = self.two_files()
+        replace = os.replace
+        readers = []
+
+        def lock_once(source, target):
+            self.assertEqual(self.exe.read_bytes(), b"new launcher")
+            if not readers:
+                readers.append(current.open("rb"))
+                self.addCleanup(readers[0].close)
+            replace(source, target)
+
+        def unlock(_):
+            self.assertEqual(self.exe.read_bytes(), b"installed")
+            self.assertEqual(current.read_bytes(), b"old data")
+            readers[0].close()
+
+        with patch("update_player.os.replace", side_effect=lock_once), patch("update_player.time.sleep", side_effect=unlock) as retry, \
+             patch("update_player.subprocess.Popen"):
+            self.apply()
+        retry.assert_called_once()
+        self.assertEqual(self.exe.read_bytes(), b"new launcher")
+        self.assertEqual(current.read_bytes(), package)
+
+    def test_read_only_package_does_not_touch_launcher(self):
+        import stat
+        current, _ = self.two_files()
+        current.chmod(stat.S_IREAD)
+        self.addCleanup(current.chmod, stat.S_IWRITE)
+        with patch("update_player.os.rename") as rename, patch("update_player.time.sleep") as retry, \
+             self.assertRaisesRegex(RuntimeError, r"\.pak is read-only"):
+            self.apply()
+        rename.assert_not_called()
+        retry.assert_not_called()
+        self.assertEqual(current.read_bytes(), b"old data")
+
+    def test_package_access_denied_rolls_back_launcher(self):
+        import ctypes
+        current, _ = self.two_files()
+        with patch("update_player.os.replace", side_effect=ctypes.WinError(5)), \
+             patch("update_player.time.sleep") as retry, patch("update_player.subprocess.Popen") as restart, \
+             self.assertRaisesRegex(RuntimeError, r"\.pak.*WinError 5"):
+            self.apply()
+        retry.assert_not_called()
+        restart.assert_not_called()
+        self.assertEqual(self.exe.read_bytes(), b"installed")
+        self.assertEqual(current.read_bytes(), b"old data")
+        self.assertEqual(self.error_log.read_text(), "earlier failure")
+
+    def test_blocked_rollback_keeps_recoverable_files_and_does_not_restart(self):
+        import ctypes
+        current, package = self.two_files()
+
+        def deny_while_new_launcher_is_open(source, target):
+            self.assertEqual(self.exe.read_bytes(), b"new launcher")
+            self.addCleanup(self.exe.open("rb").close)
+            raise ctypes.WinError(5)
+
+        with patch("update_player.os.replace", side_effect=deny_while_new_launcher_is_open), \
+             patch("update_player.RENAME_TIMEOUT", 0), patch("update_player.subprocess.Popen") as restart, \
+             self.assertRaisesRegex(RuntimeError, r"Could not restore the previous launcher from .*old\.exe"):
+            self.apply()
+        restart.assert_not_called()
+        self.assertEqual(current.read_bytes(), b"old data")
+        self.assertEqual(self.stage.with_name("old.exe").read_bytes(), b"installed")
+        self.assertEqual(self.stage.with_suffix(".pak").read_bytes(), package)
 
     def test_one_file_player_stays_one_file(self):
         with patch("update_player.subprocess.Popen"):

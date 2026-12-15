@@ -10,12 +10,14 @@ import struct
 import subprocess
 import sys
 
-from stage import IL2CPP_SHA256, UNITY_SYMBOLS_SHA256
+from stage import UNITY_SYMBOLS_SHA256
 from engine_calls import registrations
 
 ROOT = Path(__file__).resolve().parents[2]
 BIAS = 0x80000000
 sys.path.insert(0, str(ROOT / "build/native_player"))
+sys.path.insert(0, str(ROOT / "build"))
+import game_regions
 from generate_abi import ArmImage
 
 
@@ -137,7 +139,7 @@ def first_scene_scripts(arm):
 BUNKER_MODULES = ("text_buffer", "remain_days", "gimmick_capacity", "camera_edge")
 
 
-def patch_bunker_library(image, bunker, work):
+def patch_bunker_library(image, bunker, work, region="global"):
     """Bunker's checked word patches to the game code, the same set the Windows
     build applies before its lift (native_release.py patch_runtime_library):
     build/native_player/bunker-library-patches.c with the pinned Bunker modules,
@@ -145,13 +147,14 @@ def patch_bunker_library(image, bunker, work):
     mobile = Path(bunker) / "android/app/src/main/cpp"
     helper = work / "bunker-library-patches.so"
     subprocess.run(["gcc", "-std=c11", "-O2", "-shared", "-fPIC", "-I" + str(mobile),
+                    *(["-DREINCOMP_JP"] if region == "jp" else []),
                     ROOT / "build/native_player/bunker-library-patches.c",
                     *(mobile / (name + ".c") for name in BUNKER_MODULES), "-o", helper], check=True)
     library = ctypes.CDLL(str(helper))
     apply = library.apply_bunker_library_patches
     apply.argtypes = [ctypes.POINTER(ctypes.c_ubyte)]
     apply.restype = ctypes.c_char_p
-    # In the SHA-verified Global ELF the executable segment is addressed at its file offset.
+    # In each verified ELF the executable segment is addressed at its file offset.
     patched = bytearray(image)
     failure = apply((ctypes.c_ubyte * len(patched)).from_buffer(patched))
     if failure:
@@ -163,8 +166,16 @@ def build(image_path, unity, tools, out, heads, jobs, scratch=None, bunker=None,
     if jobs < 1:
         raise ValueError("--jobs must be positive")
     image = image_path.read_bytes()
-    if hashlib.sha256(image).hexdigest() != IL2CPP_SHA256:
-        raise ValueError("Expected the Global 3.7.1 ARM64 libil2cpp.so")
+    region = game_regions.identify(hashlib.sha256(image).hexdigest(), "il2cpp")
+    game = game_regions.directory(region)
+    if region == "jp":
+        # The small bootstrap below uses Global-only type indices. Always
+        # compile the complete client for a Japanese input.
+        if heads and heads.resolve() != (game / "heads-il2cpp.txt").resolve():
+            raise ValueError("Use game/jp/heads-il2cpp.txt with a Japanese game library")
+        heads = game / "heads-il2cpp.txt"
+    elif heads and heads.resolve() == (game / "jp/heads-il2cpp.txt").resolve():
+        raise ValueError("Japanese traces do not match a Global library")
     arm = ArmImage(image)
     with (unity / "UnityPlayer_s.debug").open("rb") as src:
         if hashlib.file_digest(src, "sha256").hexdigest() != UNITY_SYMBOLS_SHA256:
@@ -196,14 +207,16 @@ def build(image_path, unity, tools, out, heads, jobs, scratch=None, bunker=None,
     # (the text builder's capacity, remaining days, world map gimmick capacity,
     # the widescreen story camera, the Hidden Stories season row). The lift reads
     # this patched library; the patches below go on top of it.
-    bunkered = patch_bunker_library(image, bunker, out)
+    bunkered = patch_bunker_library(image, bunker, out, region)
     bunker_ranges = [at for page in range(0, len(image), 4096) if image[page:page + 4096] != bunkered[page:page + 4096]
                      for at in range(page, min(page + 4096, len(image)), 4) if image[at:at + 4] != bunkered[at:at + 4]]
     patched_library = out / "libil2cpp.bunker.so"
     if not patched_library.exists() or patched_library.read_bytes() != bunkered:
         patched_library.write_bytes(bunkered)
-    patches = json.loads((ROOT / "game/patches.json").read_text())
-    for patch in json.loads(Path(__file__).with_name("linux-patches.json").read_text()):
+    patches = json.loads((game / "patches.json").read_text())
+    linux_patches = (game / "linux-patches.json" if region == "jp"
+                     else Path(__file__).with_name("linux-patches.json"))
+    for patch in json.loads(linux_patches.read_text()):
         at = int(patch["address"], 16) - BIAS
         if image[at:at + len(bytes.fromhex(patch["original"]))].hex() != patch["original"]:
             raise ValueError(f"The original code at {patch['address']} changed")
@@ -211,6 +224,8 @@ def build(image_path, unity, tools, out, heads, jobs, scratch=None, bunker=None,
     for patch in patches:
         at = int(patch["address"], 16) - BIAS
         end = at + len(bytes.fromhex(patch["bytes"]))
+        if "original" in patch and image[at:end].hex() != patch["original"]:
+            raise ValueError(f"Unexpected {region} instruction at {patch['address']}")
         if any(at <= word < end for word in bunker_ranges):
             raise ValueError(f"{patch['address']} is patched both by Bunker and by reincomp")
     merged = out / "patches.json"
@@ -229,7 +244,7 @@ def build(image_path, unity, tools, out, heads, jobs, scratch=None, bunker=None,
         manifest = json.loads((traces / "result.json").read_bytes())
         return [traces / name for name in manifest["objects"]], set(manifest.get("unlinked", []))
 
-    boundaries = ["--trace-boundaries", ROOT / "game/heads-il2cpp.txt"]
+    boundaries = ["--trace-boundaries", game / "heads-il2cpp.txt"]
     options = [*boundaries, "--entry-only"] if partial else []
     objects, unresolved = compile_heads(heads, out / "traces", options)
     if partial:
@@ -276,7 +291,7 @@ def build(image_path, unity, tools, out, heads, jobs, scratch=None, bunker=None,
         compile_group("first-scene-generics", scene_generics)
     entries = sorted(pc for obj in objects for pc in json.loads(obj.with_suffix(".done").read_bytes())["defs"])
     spring = None
-    springs = ROOT / "build/native_player/abi-2019.4.29f1/spring_group.entries"
+    springs = game / "spring_group.entries" if region == "jp" else ROOT / "build/native_player/abi-2019.4.29f1/spring_group.entries"
     if not partial and springs.exists():
         # The character spring animation's managed call group, compiled together
         # at -O2 with its leaves inlined, as on Windows (build_spring_group.py);
@@ -310,6 +325,7 @@ def build(image_path, unity, tools, out, heads, jobs, scratch=None, bunker=None,
     generate("engine-names.inc", "".join(json.dumps(name) + ",\n" for name in sorted(registrations(unity))))
     generate("api.inc", "".join(f"API({name}, {BIAS + exports[name]:#x})\n" for name in names))
     generate("init.inc", f"constexpr uintptr_t initOffset = {init[3]:#x}, initCount = {init[5] // 8};\n")
+    generate("game-region.txt", region + "\n")
     generate("objects.txt", "".join(str(obj) + "\n" for obj in objects))
     generate("spring.rsp", (spring / "spring.rsp").read_text() if spring else "")
     generate("exports.map", "{ global: " + "; ".join(names) + "; local: *; };\n")

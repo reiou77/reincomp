@@ -1,4 +1,5 @@
-// Global 3.7.1 story and menu hooks. The roulette and Guerrilla hooks follow
+#include "../../game/guest.h"
+// 3.7.1 story and menu hooks. The roulette and Guerrilla hooks follow
 // Bunker's display_patch.c and guerrilla_unlock.c.
 // Shared by both players. The includer supplies what differs: threads->Run
 // (a call into the game), modules->Symbol(handle, name) (an IL2CPP export),
@@ -9,22 +10,24 @@
 #include "unity-object.h"
 
 namespace bunker_events {
+#ifndef REINCOMP_JP
 extern "C" Memory *sub_83291fb4(State &,addr_t,Memory *);
-extern "C" Memory *sub_82b01eb0(State &,addr_t,Memory *);
-extern "C" Memory *sub_830ce360(State &,addr_t,Memory *);
-extern "C" Memory *sub_8281dbe0(State &,addr_t,Memory *);
-extern "C" Memory *sub_827c6f24(State &,addr_t,Memory *);
-extern "C" Memory *sub_827c5cb8(State &,addr_t,Memory *);
-extern "C" Memory *sub_827c5d48(State &,addr_t,Memory *);
-extern "C" Memory *sub_827c5d6c(State &,addr_t,Memory *);
-extern "C" Memory *sub_82b229ec(State &,addr_t,Memory *);
-extern "C" Memory *sub_8281ef90(State &,addr_t,Memory *);
-extern "C" Memory *sub_8281efb4(State &,addr_t,Memory *);
-extern "C" Memory *sub_82788d88(State &,addr_t,Memory *);
-extern "C" Memory *sub_82821fcc(State &,addr_t,Memory *);
-extern "C" Memory *sub_840fce24(State &,addr_t,Memory *);
-extern "C" Memory *sub_8532e408(State &,addr_t,Memory *);
-extern "C" Memory *sub_835bc388(State &,addr_t,Memory *);
+#endif
+extern "C" Memory *GAME_SUB(82b01eb0)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(830ce360)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(8281dbe0)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(827c6f24)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(827c5cb8)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(827c5d48)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(827c5d6c)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(82b229ec)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(8281ef90)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(8281efb4)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(82788d88)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(82821fcc)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(840fce24)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(8532e408)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(835bc388)(State &,addr_t,Memory *);
 
 template<class Awaiter=int32_t>
 static Memory *completeQueuedTask(State &s,Memory *memory,addr_t task,addr_t awaiter){
@@ -34,7 +37,7 @@ static Memory *completeQueuedTask(State &s,Memory *memory,addr_t task,addr_t awa
     recomp::WriteGuestMemory(task,&completed,sizeof(completed));
     s.gpr.x0.qword=task+8; // AsyncUniTaskMethodBuilder.SetResult()
     s.gpr.x1.qword=0;
-    return sub_840fce24(s,0x840fce24,memory);
+    return GAME_SUB(840fce24)(s,GAME_PC(840fce24),memory);
 }
 
 static Memory *resumePicturebookForceIdle(State &s,addr_t pc,Memory *memory){
@@ -54,7 +57,7 @@ static Memory *resumePicturebookForceIdle(State &s,addr_t pc,Memory *memory){
             return completeQueuedTask(s,memory,task,task+0x38);
         }
     }
-    return sub_8281dbe0(s,pc,memory);
+    return GAME_SUB(8281dbe0)(s,pc,memory);
 }
 
 static Memory *resumeBattleEventSequence(State &s,addr_t pc,Memory *memory){
@@ -69,7 +72,7 @@ static Memory *resumeBattleEventSequence(State &s,addr_t pc,Memory *memory){
         if(machine && !nativeUnityObjectAlive(machine))
             return completeQueuedTask(s,memory,task,task+0x28);
     }
-    return sub_82821fcc(s,pc,memory);
+    return GAME_SUB(82821fcc)(s,pc,memory);
 }
 
 static bool randomAnimatorUnloaded(addr_t task){
@@ -92,7 +95,7 @@ static Memory *resumeWaitTap(State &s,addr_t pc,Memory *memory){
         if(canvas && !nativeUnityObjectAlive(reinterpret_cast<const void *>(canvas)))
             return completeQueuedTask(s,memory,task,task+0x30);
     }
-    return sub_827c6f24(s,pc,memory);
+    return GAME_SUB(827c6f24)(s,pc,memory);
 }
 
 static Memory *resumeVerticalTabEntry(State &s,addr_t pc,Memory *memory){
@@ -109,7 +112,7 @@ static Memory *resumeVerticalTabEntry(State &s,addr_t pc,Memory *memory){
                 return completeQueuedTask(s,memory,task,task+0x44);
         }
     }
-    return sub_827c5cb8(s,pc,memory);
+    return GAME_SUB(827c5cb8)(s,pc,memory);
 }
 
 static bool worldMapNotificationUnloaded(addr_t task,bool startingHide){
@@ -129,7 +132,7 @@ static Memory *resumeWorldMapNotificationHide(State &s,addr_t pc,Memory *memory)
     // HideAsync yields during its delay and while shrinking the layout row.
     if((phase==0 || phase==1) && worldMapNotificationUnloaded(task,false))
         return completeQueuedTask(s,memory,task,task+0x30);
-    return sub_827c5d48(s,pc,memory);
+    return GAME_SUB(827c5d48)(s,pc,memory);
 }
 static Memory *resumeWorldMapNotificationShow(State &s,addr_t pc,Memory *memory){
     const auto runner=s.gpr.x0.qword;
@@ -138,7 +141,7 @@ static Memory *resumeWorldMapNotificationShow(State &s,addr_t pc,Memory *memory)
     // Its later phase only consumes the completed hide task's result.
     if(task && field_metadata::read<int32_t>(task)==0 && worldMapNotificationUnloaded(task,true))
         return completeQueuedTask(s,memory,task,task+0x28);
-    return sub_827c5d6c(s,pc,memory);
+    return GAME_SUB(827c5d6c)(s,pc,memory);
 }
 
 static Memory *selectOrganizationListContent(State &s,addr_t pc,Memory *memory){
@@ -146,11 +149,11 @@ static Memory *selectOrganizationListContent(State &s,addr_t pc,Memory *memory){
     // A filter change can destroy that thumbnail before its callback runs.
     const auto caller=s.gpr.x30.qword;
     const auto thumbnail=reinterpret_cast<const void *>(s.gpr.x1.qword);
-    if(caller==0x82ea0660 && thumbnail && !nativeUnityObjectAlive(thumbnail)){
+    if(caller==GAME_PC(82ea0660) && thumbnail && !nativeUnityObjectAlive(thumbnail)){
         s.gpr.pc.qword=caller;
         return memory;
     }
-    return sub_82b229ec(s,pc,memory); // ContentSelector.Select
+    return GAME_SUB(82b229ec)(s,pc,memory); // ContentSelector.Select
 }
 
 static Memory *resumeRandomAnimationTrigger(State &s,addr_t pc,Memory *memory){
@@ -160,7 +163,7 @@ static Memory *resumeRandomAnimationTrigger(State &s,addr_t pc,Memory *memory){
     // before the next cancellation check. This awaiter holds a task reference.
     if(task && field_metadata::read<int32_t>(task)==1 && randomAnimatorUnloaded(task))
         return completeQueuedTask<addr_t>(s,memory,task,task+0x30);
-    return sub_8281ef90(s,pc,memory);
+    return GAME_SUB(8281ef90)(s,pc,memory);
 }
 
 static Memory *resumeRandomAnimationWait(State &s,addr_t pc,Memory *memory){
@@ -169,7 +172,7 @@ static Memory *resumeRandomAnimationWait(State &s,addr_t pc,Memory *memory){
     // WaitAnimationAsync polls its Animator after a frame yield.
     if(task && field_metadata::read<int32_t>(task)==0 && randomAnimatorUnloaded(task))
         return completeQueuedTask(s,memory,task,task+0x28);
-    return sub_8281efb4(s,pc,memory);
+    return GAME_SUB(8281efb4)(s,pc,memory);
 }
 
 static Memory *resumeHudAnimation(State &s,addr_t pc,Memory *memory){
@@ -188,7 +191,7 @@ static Memory *resumeHudAnimation(State &s,addr_t pc,Memory *memory){
     }
     // MoveNext handles cancellation, invokes the completion callback and
     // settles the original task, including any exception from the callback.
-    return sub_82788d88(s,pc,memory);
+    return GAME_SUB(82788d88)(s,pc,memory);
 }
 
 static Memory *setMarkerAnimatorBool(State &s,addr_t pc,Memory *memory){
@@ -196,19 +199,19 @@ static Memory *setMarkerAnimatorBool(State &s,addr_t pc,Memory *memory){
     // Its timer has already been updated when it writes the Animator parameter.
     const auto caller=s.gpr.x30.qword;
     const auto animator=s.gpr.x0.qword;
-    if(caller==0x835f68d4 && animator && !nativeUnityObjectAlive(reinterpret_cast<const void *>(animator))){
+    if(caller==GAME_PC(835f68d4) && animator && !nativeUnityObjectAlive(reinterpret_cast<const void *>(animator))){
         s.gpr.pc.qword=caller;
         return memory;
     }
-    return sub_8532e408(s,pc,memory);
+    return GAME_SUB(8532e408)(s,pc,memory);
 }
 
 static Memory *finishWaypointMovement(State &s,addr_t pc,Memory *memory){
     using field_metadata::read;
     const auto caller=s.gpr.x30.qword;
     const auto strategy=s.gpr.x0.qword;
-    auto result=sub_835bc388(s,pc,memory); // MovementStrategy.NotifyFinished
-    if(caller!=0x83800ba0 || s.gpr.pc.qword!=caller || !strategy)return result;
+    auto result=GAME_SUB(835bc388)(s,pc,memory); // MovementStrategy.NotifyFinished
+    if(caller!=GAME_PC(83800ba0) || s.gpr.pc.qword!=caller || !strategy)return result;
 
     // The waypoint strategy runs its completion callbacks before turning to face
     // an optional target. A callback can unload the field that owns that Transform.
@@ -229,14 +232,15 @@ static Memory *actorCollider(State &s,addr_t pc,Memory *memory){
     // result. Either callback can run after the current actor has been unloaded.
     const auto actor=s.gpr.x0.qword;
     const auto caller=s.gpr.x30.qword;
-    if((caller==0x82983a50 || caller==0x8298449c) && actor && !nativeUnityObjectAlive(reinterpret_cast<const void *>(actor))){
+    if((caller==GAME_PC(82983a50) || caller==GAME_PC(8298449c)) && actor && !nativeUnityObjectAlive(reinterpret_cast<const void *>(actor))){
         s.gpr.x0.qword=0;
         s.gpr.pc.qword=caller;
         return memory;
     }
-    return sub_830ce360(s,pc,memory);
+    return GAME_SUB(830ce360)(s,pc,memory);
 }
 
+#ifndef REINCOMP_JP // The JP client does not call IronSource.showRewardedVideo.
 #ifdef _WIN32
 static bool showBunkerRoulette(void *object,void *method){
     using Show=bool(*)(void *,void *);
@@ -251,17 +255,18 @@ static Memory *showRoulette(State &s,addr_t pc,Memory *memory){
     return memory;
 }
 
+#endif
 static Memory *showTimetable(State &s,addr_t pc,Memory *memory){
     const auto view=s.gpr.x0.qword,caller=s.gpr.x30.qword;
-    auto result=sub_82b01eb0(s,pc,memory);
+    auto result=GAME_SUB(82b01eb0)(s,pc,memory);
     if(s.gpr.pc.qword!=caller)return result;
     addr_t button=0;
     if(view)recomp::ReadGuestMemory(&button,view+0x90,sizeof(button));
     if(button){
         addr_t entity=0;
-        const bool open=threads->Run(0x829420e8,{reinterpret_cast<addr_t>(&entity),0})!=0;
-        const auto object=threads->Run(0x84918de8,{button,0});
-        if(object)threads->Run(0x84921f20,{object,open,0});
+        const bool open=threads->Run(GAME_PC(829420e8),{reinterpret_cast<addr_t>(&entity),0})!=0;
+        const auto object=threads->Run(GAME_PC(84918de8),{button,0});
+        if(object)threads->Run(GAME_PC(84921f20),{object,open,0});
     }
     return result;
 }
@@ -347,7 +352,7 @@ static void updateStay(State &s){
             if(cross.zone.address!=zone || cross.time+10000<f.since || cross.zone.get()!=zone)continue;
             const auto collider=cross.collider.get();
             if(collider && read<addr_t>(collider+0x10))
-                threads->Run(0x82984420,{self,collider,0}); // EventTriggerOnStayCollision.OnStay
+                threads->Run(GAME_PC(82984420),{self,collider,0}); // EventTriggerOnStayCollision.OnStay
         }
     }
 }
@@ -355,24 +360,26 @@ static void updateStay(State &s){
 // run before it. Both players install this list.
 struct Adaptation {addr_t address; const char *name; recomp::Entry entry; void (*probe)(State &);};
 static constexpr Adaptation adaptations[]={
-    {0x8281dbe0,"resumePicturebookForceIdle",resumePicturebookForceIdle,nullptr},
-    {0x827c6f24,"resumeWaitTap",resumeWaitTap,nullptr},
-    {0x827c5cb8,"resumeVerticalTabEntry",resumeVerticalTabEntry,nullptr},
-    {0x827c5d48,"resumeWorldMapNotificationHide",resumeWorldMapNotificationHide,nullptr},
-    {0x827c5d6c,"resumeWorldMapNotificationShow",resumeWorldMapNotificationShow,nullptr},
-    {0x82b229ec,"selectOrganizationListContent",selectOrganizationListContent,nullptr},
-    {0x8281ef90,"resumeRandomAnimationTrigger",resumeRandomAnimationTrigger,nullptr},
-    {0x8281efb4,"resumeRandomAnimationWait",resumeRandomAnimationWait,nullptr},
-    {0x82788d88,"resumeHudAnimation",resumeHudAnimation,nullptr},
-    {0x82821fcc,"resumeBattleEventSequence",resumeBattleEventSequence,nullptr},
-    {0x830ce360,"actorCollider",actorCollider,nullptr},
-    {0x8532e408,"setMarkerAnimatorBool",setMarkerAnimatorBool,nullptr},
-    {0x835bc388,"finishWaypointMovement",finishWaypointMovement,nullptr},
+    {GAME_PC(8281dbe0),"resumePicturebookForceIdle",resumePicturebookForceIdle,nullptr},
+    {GAME_PC(827c6f24),"resumeWaitTap",resumeWaitTap,nullptr},
+    {GAME_PC(827c5cb8),"resumeVerticalTabEntry",resumeVerticalTabEntry,nullptr},
+    {GAME_PC(827c5d48),"resumeWorldMapNotificationHide",resumeWorldMapNotificationHide,nullptr},
+    {GAME_PC(827c5d6c),"resumeWorldMapNotificationShow",resumeWorldMapNotificationShow,nullptr},
+    {GAME_PC(82b229ec),"selectOrganizationListContent",selectOrganizationListContent,nullptr},
+    {GAME_PC(8281ef90),"resumeRandomAnimationTrigger",resumeRandomAnimationTrigger,nullptr},
+    {GAME_PC(8281efb4),"resumeRandomAnimationWait",resumeRandomAnimationWait,nullptr},
+    {GAME_PC(82788d88),"resumeHudAnimation",resumeHudAnimation,nullptr},
+    {GAME_PC(82821fcc),"resumeBattleEventSequence",resumeBattleEventSequence,nullptr},
+    {GAME_PC(830ce360),"actorCollider",actorCollider,nullptr},
+    {GAME_PC(8532e408),"setMarkerAnimatorBool",setMarkerAnimatorBool,nullptr},
+    {GAME_PC(835bc388),"finishWaypointMovement",finishWaypointMovement,nullptr},
+#ifndef REINCOMP_JP
     {0x83291fb4,"showRoulette",showRoulette,nullptr},
-    {0x82b01eb0,"showTimetable",showTimetable,nullptr},
-    {0x8363082c,"entered",nullptr,entered},
-    {0x83a0ecf8,"changingState",nullptr,changingState},
-    {0x83a05c64,"updateStay",nullptr,updateStay},
+#endif
+    {GAME_PC(82b01eb0),"showTimetable",showTimetable,nullptr},
+    {GAME_PC(8363082c),"entered",nullptr,entered},
+    {GAME_PC(83a0ecf8),"changingState",nullptr,changingState},
+    {GAME_PC(83a05c64),"updateStay",nullptr,updateStay},
 };
 static void install(){
     for(const auto &a:adaptations){

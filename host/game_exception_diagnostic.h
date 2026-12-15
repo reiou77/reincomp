@@ -1,4 +1,5 @@
 #pragma once
+#include "../game/guest.h"
 #include "../runtime/runtime.h"
 #include <windows.h>
 #include <cerrno>
@@ -41,11 +42,11 @@ class GameExceptionDiagnostic {
       const auto sp=s.gpr.sp.qword;const bool frame=!(sp&15)&&sp<=std::numeric_limits<addr_t>::max()-32&&fp==sp+16;
       const bool known=frame&&Read(fp+8,&caller,8);
       std::fprintf(stderr,"Game exception diagnostic: wrapper saved callerLR exact_frame=%d readable=%d value=%#llx; attribution requires original wrapper context\n",frame,known,U(caller));
-      const bool wrapper=frame&&s.gpr.pc.qword==0&&s.gpr.x30.qword==0x8260df44;
-      const char*x19_label=wrapper&&known&&caller==0x8260d628?"X19 candidate; saved caller matches original d608 header convention":"X19 unclassified candidate";
-      const char*x8_label=wrapper&&known&&caller==0x8260dee0?"X8 candidate; saved caller matches original std-terminate caught-header convention":"X8 unclassified candidate";
+      const bool wrapper=frame&&s.gpr.pc.qword==0&&s.gpr.x30.qword==GAME_PC(8260df44);
+      const char*x19_label=wrapper&&known&&caller==GAME_PC(8260d628)?"X19 candidate; saved caller matches original d608 header convention":"X19 unclassified candidate";
+      const char*x8_label=wrapper&&known&&caller==GAME_PC(8260dee0)?"X8 candidate; saved caller matches original std-terminate caught-header convention":"X8 unclassified candidate";
       Header(x19_label,s.gpr.x19.qword);
-      if(wrapper&&known&&caller==0x8260def0)std::fprintf(stderr,"Game exception diagnostic: saved caller matches original std-terminate global-handler branch; X8=%#llx is global-address candidate, not a caught-exception header\n",U(s.gpr.x8.qword));
+      if(wrapper&&known&&caller==GAME_PC(8260def0))std::fprintf(stderr,"Game exception diagnostic: saved caller matches original std-terminate global-handler branch; X8=%#llx is global-address candidate, not a caught-exception header\n",U(s.gpr.x8.qword));
       else Header(x8_label,s.gpr.x8.qword);
     });
   }
@@ -73,11 +74,11 @@ class GameExceptionDiagnostic {
     return ok;
   }
   static void Globals(){
-    uint64_t got=0,handler=0;const bool got_ok=Read(0x87408e50,&got,8),handler_ok=Read(0x87985200,&handler,8);
+    uint64_t got=0,handler=0;const bool got_ok=Read(GAME_PC(87408e50),&got,8),handler_ok=Read(GAME_PC(87985200),&handler,8);
     std::fprintf(stderr,"Game exception diagnostic: GOT[87408e50] readable=%d value=%#llx global[87985200] readable=%d value=%#llx; values valid only when readable\n",got_ok,U(got),handler_ok,U(handler));
   }
   static void RaiseGot(){
-    uint64_t value=0;const bool ok=Read(0x8740b950,&value,8);
+    uint64_t value=0;const bool ok=Read(GAME_PC(8740b950),&value,8);
     std::fprintf(stderr,"Game exception diagnostic: Raise GOT[8740b950] readable=%d value=%#llx; value valid only when readable\n",ok,U(value));
   }
   static void Registers(const State&s){

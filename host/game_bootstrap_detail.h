@@ -1,4 +1,5 @@
 #pragma once
+#include "../game/guest.h"
 // Included in the new harness's anonymous namespace after Require/Read.
 // --quiet-trace: skip per-call observation lines (GL/Choreographer/syscall/
 // worker-wait). They never influence execution; fatal and lifecycle lines stay.
@@ -44,7 +45,7 @@ struct GameAutomaticEnvironments {
   static FrameVector &Frames(){static thread_local FrameVector frames;return frames;}
 #endif
   void BeforeSetjmp(State &s,uint64_t token){
-    if(s.gpr.x30.qword!=0x825b0580)return;
+    if(s.gpr.x30.qword!=GAME_PC(825b0580))return;
     auto &frames=Frames();Require(!frames.empty()&&frames.back().token==token,"IL2CPP automatic setjmp has no live original helper invocation");
     auto &f=frames.back();Require(f.entry_sp>=0x140&&s.gpr.sp.qword==f.entry_sp-0x140&&s.gpr.x0.qword==s.gpr.sp.qword+8,"original IL2CPP automatic environment/frame shape differs");
     Require(!f.environment,"original automatic environment saved twice in one invocation");f.environment=s.gpr.x0.qword;
@@ -85,7 +86,7 @@ struct GameFontCmapEnvironments {
   static FrameVector &Frames(){static thread_local FrameVector frames;return frames;}
 #endif
   void BeforeSetjmp(State &s,uint64_t token){
-    if(s.gpr.x30.qword!=0x708d9240)return;
+    if(s.gpr.x30.qword!=GAME_PC(708d9240))return;
     Require(bool(current),"font cmap owner has no current-thread source");const auto thread=current();
     auto &frames=Frames();Require(!frames.empty()&&frames.back().owner==this&&thread.token==token&&frames.back().token==token&&frames.back().thread_generation==thread.generation,"font cmap setjmp has no live original invocation");
     auto &frame=frames.back();
@@ -106,7 +107,7 @@ struct GameFontCmapEnvironments {
   Memory *Run(State &s,addr_t pc,Memory *memory){
     Require(jumps&&original&&bool(current),"font cmap automatic owner is not configured");
     const auto thread=current();
-    Require(pc==0x708d905c&&thread.token&&thread.generation&&thread.stack_low&&thread.stack_high>thread.stack_low&&!(s.gpr.sp.qword&15)&&s.gpr.sp.qword>=thread.stack_low&&s.gpr.sp.qword-thread.stack_low>=0x1a0&&s.gpr.sp.qword<=thread.stack_high,"original font cmap entry has no complete owned stack frame");
+    Require(pc==GAME_PC(708d905c)&&thread.token&&thread.generation&&thread.stack_low&&thread.stack_high>thread.stack_low&&!(s.gpr.sp.qword&15)&&s.gpr.sp.qword>=thread.stack_low&&s.gpr.sp.qword-thread.stack_low>=0x1a0&&s.gpr.sp.qword<=thread.stack_high,"original font cmap entry has no complete owned stack frame");
     const auto generation=next_generation.fetch_add(1);Require(generation&&generation!=UINT64_MAX,"font cmap automatic generation exhausted");
     Frames().push_back({this,thread.token,thread.generation,generation,s.gpr.sp.qword,s.gpr.x30.qword,0});
     auto retire=[&]{
@@ -171,7 +172,7 @@ struct GameUnityDecodeEnvironments {
 #endif
   uint64_t Generation(){const auto value=next_generation.fetch_add(1);Require(value&&value!=UINT64_MAX,"Unity decode invocation generation exhausted");return value;}
   void BeforeSetjmp(State &s,uint64_t token){
-    if(s.gpr.x30.qword!=0x70a8aa1c)return;
+    if(s.gpr.x30.qword!=GAME_PC(70a8aa1c))return;
     Require(bool(current),"Unity decode owner has no current thread");const auto thread=current();auto &live=Live();
     Require(!live.outer.empty()&&!live.inner.empty(),"Unity decode setjmp has no live outer/inner invocation");auto &outer=live.outer.back();auto &inner=live.inner.back();
     Require(outer.owner==this&&inner.owner==this&&thread.token==token&&inner.token==token&&outer.token==token&&thread.generation&&inner.thread_generation==thread.generation&&outer.thread_generation==thread.generation&&inner.outer_generation==outer.generation&&thread.stack_low==outer.stack_low&&thread.stack_high==outer.stack_high,"Unity decode setjmp invocation/thread differs");
@@ -190,7 +191,7 @@ struct GameUnityDecodeEnvironments {
   }
   Memory *RunOuter(State &s,addr_t pc,Memory *memory){
     Require(jumps&&original_outer&&bool(current),"Unity decode outer owner is not configured");const auto thread=current();
-    Require(pc==0x70a8a5c4&&thread.token&&thread.generation&&thread.stack_low&&thread.stack_high>thread.stack_low&&!(s.gpr.sp.qword&15)&&s.gpr.sp.qword>=thread.stack_low&&s.gpr.sp.qword-thread.stack_low>=0x42c0&&s.gpr.sp.qword<=thread.stack_high,"original Unity decode outer entry has no complete owned frame");
+    Require(pc==GAME_PC(70a8a5c4)&&thread.token&&thread.generation&&thread.stack_low&&thread.stack_high>thread.stack_low&&!(s.gpr.sp.qword&15)&&s.gpr.sp.qword>=thread.stack_low&&s.gpr.sp.qword-thread.stack_low>=0x42c0&&s.gpr.sp.qword<=thread.stack_high,"original Unity decode outer entry has no complete owned frame");
     const auto generation=Generation();const auto entry_sp=s.gpr.sp.qword;Live().outer.push_back({this,thread.token,thread.generation,generation,entry_sp,s.gpr.x30.qword,entry_sp-0x42a0+0x10,thread.stack_low,thread.stack_high});
     auto retire=[&]{auto &live=Live();Require(!live.outer.empty()&&live.outer.back().owner==this&&live.outer.back().generation==generation,"Unity decode outer nesting differs");Require(std::none_of(live.inner.begin(),live.inner.end(),[&](const auto &i){return i.owner==this&&i.outer_generation==generation;}),"Unity decode outer retired with a live inner invocation");live.outer.pop_back();};
     Memory *result=nullptr;
@@ -200,7 +201,7 @@ struct GameUnityDecodeEnvironments {
   Memory *RunInner(State &s,addr_t pc,Memory *memory){
     Require(jumps&&original_inner&&bool(current),"Unity decode inner owner is not configured");const auto thread=current();auto &live=Live();
     Require(!live.outer.empty(),"Unity decode inner has no original outer invocation");const auto outer=live.outer.back();
-    Require(pc==0x70a8aa08&&outer.owner==this&&thread.token&&thread.generation&&outer.token==thread.token&&outer.thread_generation==thread.generation&&outer.stack_low==thread.stack_low&&outer.stack_high==thread.stack_high&&s.gpr.sp.qword==outer.entry_sp-0x42a0&&s.gpr.x30.qword==0x70a8a8b0&&s.gpr.x0.qword==outer.environment,"original Unity decode inner call/object shape differs");
+    Require(pc==GAME_PC(70a8aa08)&&outer.owner==this&&thread.token&&thread.generation&&outer.token==thread.token&&outer.thread_generation==thread.generation&&outer.stack_low==thread.stack_low&&outer.stack_high==thread.stack_high&&s.gpr.sp.qword==outer.entry_sp-0x42a0&&s.gpr.x30.qword==GAME_PC(70a8a8b0)&&s.gpr.x0.qword==outer.environment,"original Unity decode inner call/object shape differs");
     Require(std::none_of(live.inner.begin(),live.inner.end(),[&](const auto &i){return i.owner==this&&i.outer_generation==outer.generation;}),"Unity decode outer already has a live inner save invocation");
     const auto generation=Generation();live.inner.push_back({this,thread.token,thread.generation,generation,outer.generation,s.gpr.sp.qword,s.gpr.x30.qword,outer.environment,false});
     auto retire=[&]{auto &frames=Live().inner;Require(!frames.empty()&&frames.back().owner==this&&frames.back().generation==generation,"Unity decode inner nesting differs");if(frames.back().saved)jumps->Forget(frames.back().environment);frames.pop_back();};
@@ -244,13 +245,13 @@ struct GameWorkerObservation {
   }
   static void BeforeCreate(const State &s){
     NativeEnvironment preserve;
-    if(s.gpr.x30.qword!=0x82556a64||s.gpr.x2.qword!=0x82556a94||!s.gpr.x3.qword)return;
+    if(s.gpr.x30.qword!=GAME_PC(82556a64)||s.gpr.x2.qword!=GAME_PC(82556a94)||!s.gpr.x3.qword)return;
     const auto record=s.gpr.x3.qword;Require(record<=UINT64_MAX-0x20,"observed thread record prefix overflow");
     // Only initialized fields in the binary-proved 0x68-byte allocation. Read
     // before Create: the child may immediately free the nested 0x18 payload.
     const auto callback=Read<addr_t>(record+0x10),payload=Read<addr_t>(record+0x18);
     std::fprintf(stderr,"Game bootstrap: original worker create witness LR=%#llx entry=%#llx record=%#llx callback=%#llx payload=%#llx; before child start\n",(unsigned long long)s.gpr.x30.qword,(unsigned long long)s.gpr.x2.qword,(unsigned long long)record,(unsigned long long)callback,(unsigned long long)payload);
-    if(callback==0x82557c80&&payload){
+    if(callback==GAME_PC(82557c80)&&payload){
       Require(payload<=UINT64_MAX-0x18,"observed thread payload overflow");
       const auto owner=Read<addr_t>(payload),function=Read<addr_t>(payload+8),argument=Read<addr_t>(payload+16);
       std::fprintf(stderr,"Game bootstrap: original worker payload owner=%#llx function=%#llx argument=%#llx bytes=24; before child start, no post-create read\n",(unsigned long long)owner,(unsigned long long)function,(unsigned long long)argument);

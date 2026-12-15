@@ -1,3 +1,4 @@
+#include "../../game/guest.h"
 #include "remill/Arch/AArch64/Runtime/State.h"
 #include <windows.h>
 #include <xinput.h>
@@ -154,8 +155,8 @@ static void getComponentsForList(State &s, void *original) {
     // These Unity UI calls only query interfaces. Other lists can contain null
     // entries for missing scripts, which a single-component lookup cannot count.
     const auto caller = s.gpr.x30.qword;
-    const bool interfaceQuery = caller == 0x844f4e38 || caller == 0x844f5c04  // ILayoutGroup, ILayoutController
-                             || caller == 0x83d33400 || caller == 0x83d32670; // IMeshModifier, IMaterialModifier
+    const bool interfaceQuery = caller == GAME_PC(844f4e38) || caller == GAME_PC(844f5c04)  // ILayoutGroup, ILayoutController
+                             || caller == GAME_PC(83d33400) || caller == GAME_PC(83d32670); // IMeshModifier, IMaterialModifier
     auto search = fillInterface && interfaceQuery ? fillInterface : fill;
     Cursor cursor(s);
     P component = cursor.read<P>();
@@ -169,7 +170,7 @@ static void createTexture2D(State &s,void *original){
     constexpr uint32_t rgb8Srgb=3, rgb8Unorm=7;
     // These UI surfaces display camera readbacks that already contain display
     // colors. Sampling an sRGB texture would decode those colors again.
-    if(s.gpr.x4.dword==rgb8Srgb && s.gpr.x30.qword==0x84d7cce0){
+    if(s.gpr.x4.dword==rgb8Srgb && s.gpr.x30.qword==GAME_PC(84d7cce0)){
         // The APK's Texture2D constructors tail-call Internal_Create. Its
         // saved caller identifies the viewer's photo buffer or the shared
         // capture helper. Only the blur material uses the latter adjustment.
@@ -177,10 +178,10 @@ static void createTexture2D(State &s,void *original){
         Frame texture{},capture{};
         auto fp=reinterpret_cast<const void *>(s.gpr.x29.qword);
         if(ReadProcessMemory(GetCurrentProcess(),fp,&texture,sizeof(texture),nullptr)){
-            const bool viewer=texture.caller==0x82a1b124; // CharacterViewer.OnSetup
-            const bool blur=texture.caller==0x83634cb0 &&
+            const bool viewer=texture.caller==GAME_PC(82a1b124); // CharacterViewer.OnSetup
+            const bool blur=texture.caller==GAME_PC(83634cb0) &&
                 ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void *>(texture.parent),&capture,sizeof(capture),nullptr) &&
-                capture.caller==0x832573b8;
+                capture.caller==GAME_PC(832573b8);
             if(viewer || blur)s.gpr.x4.dword=rgb8Unorm;
         }
     }
@@ -226,16 +227,16 @@ static void picturebookMousePosition(State &s,void *original){
     // In Global 3.7.1, Input.get_mousePosition passes its own stack buffer to
     // the native getter. Only the spell's homing effect needs event coordinates.
     auto *position=reinterpret_cast<float *>(s.gpr.x0.qword);
-    if(s.gpr.x30.qword==0x853f652c && s.gpr.x0.qword==s.gpr.sp.qword && position){
+    if(s.gpr.x30.qword==GAME_PC(853f652c) && s.gpr.x0.qword==s.gpr.sp.qword && position){
         auto *stack=reinterpret_cast<const uint8_t *>(position);
         uintptr_t caller;
         std::memcpy(&caller,stack+0x28,sizeof(caller));
-        if(caller==0x82d758d8){ // TraceInteract.UpdateHomingPosition
+        if(caller==GAME_PC(82d758d8)){ // TraceInteract.UpdateHomingPosition
             // This frame preserves its caller's X20. OnPointerDown and OnDrag
             // both keep the PointerEventData for this specific finger there.
             uintptr_t handler,event;
             std::memcpy(&handler,stack+0x68,sizeof(handler));
-            if(handler==0x82d75fdc || handler==0x82d75de0){
+            if(handler==GAME_PC(82d75fdc) || handler==GAME_PC(82d75de0)){
                 std::memcpy(&event,stack+0x50,sizeof(event));
                 if(event){
                     // PointerEventData.get_position reads two floats at 0xe8.
@@ -256,12 +257,12 @@ static void picturebookSafeArea(State &s,void *original){
     const int width=desktop_input::width(),height=desktop_input::height();
     // Picturebooks draw black pillars outside the mobile 19.5:9 canvas.
     const float margin=(width-height*(19.5f/9.f))*.5f;
-    if(margin<=0 || s.gpr.x30.qword!=0x84d77fc4)return;
+    if(margin<=0 || s.gpr.x30.qword!=GAME_PC(84d77fc4))return;
     // Screen.get_safeArea's frame holds its managed caller. Only adjust
     // CalculatorScreen.GetPictureBookSafeArea, which caps width at x=0.
     uintptr_t caller=0;
     if(!ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<void *>(s.gpr.x29.qword+sizeof(uintptr_t)),
-                          &caller,sizeof(caller),nullptr) || caller!=0x82a12aa8)return;
+                          &caller,sizeof(caller),nullptr) || caller!=GAME_PC(82a12aa8))return;
     const float right=std::min(area->x+area->width,width-margin);
     area->x=std::max(area->x,margin);
     area->width=std::max(0.f,right-area->x);
@@ -492,7 +493,7 @@ extern "C" __declspec(dllexport) Call BindEngineCall(const char *key,void *fn) {
             // PicturebookTimelinePlayer.ObserveTimelineStop can resume after scene
             // unload. It holds the duration in d9 and compares it to the time in d0.
             // Report the end of the timeline so its normal stopped callback runs.
-            if(s.gpr.x30.qword==0x82ca1140 && !nativeUnityObjectAlive(reinterpret_cast<P>(s.gpr.x0.qword))){
+            if(s.gpr.x30.qword==GAME_PC(82ca1140) && !nativeUnityObjectAlive(reinterpret_cast<P>(s.gpr.x0.qword))){
                 std::memcpy(&s.simd.v[0],&s.simd.v[9],sizeof(double));
                 return;
             }
@@ -501,11 +502,11 @@ extern "C" __declspec(dllexport) Call BindEngineCall(const char *key,void *fn) {
         if(!std::strcmp(key,"UnityEngine.Transform::set_localScale_Injected"))return [](State &s,void *original){
             // SkillIcon.LoadSprite can finish after its quest dialog closes.
             // The Transform setter's saved caller identifies that continuation.
-            if(s.gpr.x30.qword==0x84d80734 && !nativeUnityObjectAlive(reinterpret_cast<P>(s.gpr.x0.qword))){
+            if(s.gpr.x30.qword==GAME_PC(84d80734) && !nativeUnityObjectAlive(reinterpret_cast<P>(s.gpr.x0.qword))){
                 uintptr_t caller=0;
                 auto savedCaller=reinterpret_cast<const void *>(s.gpr.x29.qword+sizeof(uintptr_t));
                 if(ReadProcessMemory(GetCurrentProcess(),savedCaller,&caller,sizeof(caller),nullptr) &&
-                   caller==0x82e2b94c)return;
+                   caller==GAME_PC(82e2b94c))return;
             }
             invoke<void,P,P>(s,original);
         };
@@ -513,7 +514,7 @@ extern "C" __declspec(dllexport) Call BindEngineCall(const char *key,void *fn) {
             // StateConductor.Transition can be queued when a picturebook unloads.
             // Its disabled path returns false without starting the next state.
             auto conductor=reinterpret_cast<P>(s.gpr.x0.qword);
-            if(s.gpr.x30.qword==0x83a06208 && conductor && !nativeUnityObjectAlive(conductor)){
+            if(s.gpr.x30.qword==GAME_PC(83a06208) && conductor && !nativeUnityObjectAlive(conductor)){
                 s.gpr.x0.qword=0;
                 return;
             }
@@ -522,12 +523,16 @@ extern "C" __declspec(dllexport) Call BindEngineCall(const char *key,void *fn) {
         if(!std::strcmp(key,"UnityEngine.Behaviour::set_enabled"))return [](State &s,void *original){
             const auto caller=s.gpr.x30.qword;
             // These UI callbacks can resume after Unity destroys their view.
-            const bool cancelTutorial=caller==0x82892fd4 || caller==0x82892fe8;
+            const bool cancelTutorial=caller==GAME_PC(82892fd4) || caller==GAME_PC(82892fe8);
+#ifdef REINCOMP_JP
+            constexpr bool updateRoulette=false;
+#else
             const bool updateRoulette=caller==0x82cf8d78 || caller==0x82cf8dd8;
-            const bool finishSkillIcon=caller==0x82e2ba10;
+#endif
+            const bool finishSkillIcon=caller==GAME_PC(82e2ba10);
             // ShopMissionPassContent.LoadImageAsync enables its image after
             // the icon load completes, even if the shop has replaced the view.
-            const bool finishPassImage=caller==0x832d6850;
+            const bool finishPassImage=caller==GAME_PC(832d6850);
             if((cancelTutorial || updateRoulette || finishSkillIcon || finishPassImage) &&
                !nativeUnityObjectAlive(reinterpret_cast<P>(s.gpr.x0.qword)))return;
             invoke<void,P,uint8_t>(s,original);
@@ -536,7 +541,7 @@ extern "C" __declspec(dllexport) Call BindEngineCall(const char *key,void *fn) {
             // Late sprite assignments call Graphic.SetAllDirty. A destroyed
             // Graphic has no layout, vertices or material to rebuild.
             const auto caller=s.gpr.x30.qword;
-            if((caller==0x83d31d8c || caller==0x83d31e94 || caller==0x83d31f30) &&
+            if((caller==GAME_PC(83d31d8c) || caller==GAME_PC(83d31e94) || caller==GAME_PC(83d31f30)) &&
                s.gpr.x0.qword && !nativeUnityObjectAlive(reinterpret_cast<P>(s.gpr.x0.qword))){
                 s.gpr.x0.qword=0;
                 return;
@@ -569,7 +574,7 @@ extern "C" __declspec(dllexport) Call BindEngineCall(const char *key,void *fn) {
         if(!std::strcmp(key,"UnityEngine.Application::get_platform"))return [](State &s,void *original){
             // The APK's UniWebViewInterface constructor selects its Java bridge
             // here. That bridge is provided by webview-jni.h on Windows.
-            if(s.gpr.x30.qword==0x8371a1ec){s.gpr.x0.qword=11;return;}
+            if(s.gpr.x30.qword==GAME_PC(8371a1ec)){s.gpr.x0.qword=11;return;}
             invoke<int32_t>(s,original);
         };
         if(!std::strcmp(key,"UnityEngine.Application::get_persistentDataPath"))return persistentPath;

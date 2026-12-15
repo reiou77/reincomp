@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,10 +11,88 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
 var lockResourceFiles = func(string) (io.Closer, error) { return io.NopCloser(strings.NewReader("")), nil }
+
+// Only the revision is shared. A Global library may already have a writable
+// master under the same internal filename the server uses for Japanese.
+// The normal folder picker already mounts only the revision. Do the same
+// for an explicit -assets directory, including when running as a server.
+func windowsAssets(root, resourceDir, external string) (string, error) {
+	l := at(root)
+	if external == "" {
+		if err := recoverPendingImport(l.assets); err != nil {
+			return "", err
+		}
+		return locateResources(root, resourceDir), nil
+	}
+	if gameRegion != "jp" {
+		return external, nil
+	}
+	source, err := filepath.Abs(external)
+	if err != nil {
+		return "", err
+	}
+	if local, err := filepath.Abs(l.assets); err == nil && strings.EqualFold(source, local) {
+		return l.assets, nil
+	}
+	if !revisionReady(source) {
+		return "", fmt.Errorf("Missing an Android asset catalog in %s. Choose the folder containing assets/revisions.", source)
+	}
+	// Keep each chosen library's edits across restarts. Changing -assets
+	// must never replace a previous import or another user's files.
+	key := sha256.Sum256([]byte(strings.ToLower(source)))
+	view := filepath.Join(l.data, "libraries", fmt.Sprintf("%x", key[:12]))
+	current, _ := revisionPaths(view)
+	target, _ := revisionPaths(source)
+	if old, err := os.Stat(current); err == nil {
+		if expected, e := os.Stat(target); e != nil || !os.SameFile(old, expected) {
+			return "", fmt.Errorf("The resource mount in %s points to another library.", view)
+		}
+	} else if !os.IsNotExist(err) {
+		return "", err
+	} else {
+		if err := os.MkdirAll(filepath.Dir(current), 0755); err != nil {
+			return "", err
+		}
+		if err := mountRevision(current, target); err != nil {
+			return "", err
+		}
+	}
+	master := filepath.Join(view, "assets", "release", masterName)
+	if !regularFile(master) {
+		if err := os.MkdirAll(filepath.Dir(master), 0755); err != nil {
+			return "", err
+		}
+		pending := master + ".partial"
+		if err := copyFile(l.packagedMaster, pending); err != nil {
+			return "", err
+		}
+		if err := os.Rename(pending, master); err != nil {
+			return "", err
+		}
+	}
+	return view, nil
+}
+
+func mountRevision(link, target string) error {
+	if runtime.GOOS != "windows" {
+		return os.Symlink(target, link)
+	}
+	// Junctions work across local volumes without elevation. Both paths
+	// are data, even for a library containing quotes or spaces.
+	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+		"$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path $env:BUNKER_REVISION_LINK -Target $env:BUNKER_REVISION_SOURCE | Out-Null")
+	cmd.Env = append(os.Environ(), "BUNKER_REVISION_LINK="+link, "BUNKER_REVISION_SOURCE="+target)
+	hideHelperWindow(cmd)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("Linking the Android resources: %w (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
 
 func revisionPaths(root string) (string, string) {
 	parent := filepath.Join(root, "assets", "revisions")

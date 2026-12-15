@@ -1,4 +1,5 @@
 #pragma once
+#include "../game/guest.h"
 #include "game_collector_mask.h"
 #include "game_socket_wait_context.h"
 // Included in the harness namespace after Read/Translated/Executable helpers.
@@ -47,7 +48,7 @@ class GameUnityWorkerCollector {
   static unsigned &OpaqueDepth(){static thread_local unsigned depth=0;return depth;}
   static constexpr uint64_t kOrdinal=UINT64_MAX-2;
   static constexpr uint64_t kMutexOrdinal=UINT64_MAX-5;
-  static constexpr addr_t kReturn=0x825aada0,kAck=0x87cb1e68,kEpoch=0x879a6b08,kStopped=0x879a6b10;
+  static constexpr addr_t kReturn=GAME_PC(825aada0),kAck=GAME_PC(87cb1e68),kEpoch=GAME_PC(879a6b08),kStopped=GAME_PC(879a6b10);
   static constexpr addr_t kSyscall=0x7ff600400000ULL;
   static void Check(bool okay,const char*why){if(!okay)throw std::runtime_error(std::string("ordinary Unity worker collector: ")+why);}
   std::shared_ptr<Owner> Lookup(uint64_t token){std::lock_guard lock(mutex_);auto found=owners_.find(token);return found==owners_.end()?nullptr:found->second;}
@@ -59,23 +60,23 @@ class GameUnityWorkerCollector {
     auto low=owner.low.load();if(!low){owner.high=high;owner.low=attr.stack_base;}else Check(low==attr.stack_base&&owner.high==high,"actual worker stack lifetime changed");
   }
   addr_t Record(uint64_t token){
-    Check(Read<uint32_t>(0x879a62a0)==1,"original registry is not initialized");
+    Check(Read<uint32_t>(GAME_PC(879a62a0))==1,"original registry is not initialized");
     uint32_t hash=uint32_t(token>>8)^uint32_t(token);hash^=hash>>16;
-    addr_t cursor=Read<addr_t>(0x879a6b28+(hash&255)*8);std::array<addr_t,256>seen{};size_t count=0;
+    addr_t cursor=Read<addr_t>(GAME_PC(879a6b28)+(hash&255)*8);std::array<addr_t,256>seen{};size_t count=0;
     while(cursor){Check(!(cursor&7)&&cursor<=UINT64_MAX-0x60&&count<seen.size(),"original registry chain shape differs");for(size_t i=0;i<count;++i)Check(seen[i]!=cursor,"original registry chain cycles");seen[count++]=cursor;if(Read<uint64_t>(cursor+8)==token)return cursor;cursor=Read<addr_t>(cursor);}
     return 0;
   }
   void OrdinaryRecord(Owner&owner,addr_t record){
-    Check(record&&record!=0x879a7330&&Read<uint64_t>(record+8)==owner.token,"original ordinary record/token differs");
+    Check(record&&record!=GAME_PC(879a7330)&&Read<uint64_t>(record+8)==owner.token,"original ordinary record/token differs");
     Check(Read<uint32_t>(record+0x20)==2,"original ordinary flags are not exact2");
     Check(Read<addr_t>(record+0x28)==owner.high&&Read<addr_t>(record+0x30)==0&&Read<addr_t>(record+0x38)==0&&Read<addr_t>(record+0x50)==0,"ordinary scan high/segment/sections differs from captured owned stack");
     const auto fp=Read<addr_t>(record+0x18);Check(fp>=owner.low&&fp<=owner.high&&!(fp&7),"ordinary published stack pointer is outside captured stack");
   }
   void Dispositions(){
-    Check(Read<int32_t>(0x87984e14)==30&&Read<int32_t>(0x87984e18)==24&&Read<int32_t>(0x87984e10)==1,"original configured signals/retry differ");
+    Check(Read<int32_t>(GAME_PC(87984e14))==30&&Read<int32_t>(GAME_PC(87984e18))==24&&Read<int32_t>(GAME_PC(87984e10))==1,"original configured signals/retry differ");
     const auto mask=~(SignalHost::Bit(2)|SignalHost::Bit(3)|SignalHost::Bit(6)|SignalHost::Bit(15)|SignalHost::Bit(9)|SignalHost::Bit(19));
-    for(int signal:{30,24}){bunker::windows::AndroidSignalAction action{};Check(!signals_.Action(signal,nullptr,&action)&&action.handler==0x825beb3c&&action.flags==uint32_t(signal==30?0x10000004:0x10000000)&&action.mask==mask,"original disposition/thunk/mask differs");}
-    Check(Read<addr_t>(0x879a7788)==0x825b2af4&&Read<addr_t>(0x879a7758)==0x825b2c70,"original handler table differs");
+    for(int signal:{30,24}){bunker::windows::AndroidSignalAction action{};Check(!signals_.Action(signal,nullptr,&action)&&action.handler==GAME_PC(825beb3c)&&action.flags==uint32_t(signal==30?0x10000004:0x10000000)&&action.mask==mask,"original disposition/thunk/mask differs");}
+    Check(Read<addr_t>(GAME_PC(879a7788))==GAME_PC(825b2af4)&&Read<addr_t>(GAME_PC(879a7758))==GAME_PC(825b2c70),"original handler table differs");
     int32_t count=0;Check(!semaphores_.GetValue(kAck,&count),"original acknowledgment semaphore is unavailable");
   }
   void Phase(Owner&owner,const SignalHost::Delivery *selected=nullptr){
@@ -106,7 +107,7 @@ class GameUnityWorkerCollector {
   void Pump(Owner&owner){
     Phase(owner);Check(owner.provider_boundary,"controlled site has no real timed-futex wrapped boundary");
     const auto epoch=Read<uint64_t>(kEpoch);
-    if(owner.certified_epoch!=epoch||!owner.certified_new_epoch||owner.begun_epoch==epoch||Read<uint64_t>(kStopped)!=1||Read<uint8_t>(0x879a62a8)!=1)throw Deferred{};
+    if(owner.certified_epoch!=epoch||!owner.certified_new_epoch||owner.begun_epoch==epoch||Read<uint64_t>(kStopped)!=1||Read<uint8_t>(GAME_PC(879a62a8))!=1)throw Deferred{};
     const auto record=Record(owner.token);Check(record&&record==owner.record,"certified original ordinary record changed");OrdinaryRecord(owner,record);Dispositions();
     owner.selected=signals_.DispatchOneAdmittedSubset(owner.token,SignalHost::Bit(30)|SignalHost::Bit(24),SignalHost::Bit(30),*owner.provider_boundary);
     Check(!owner.selected.error,"unknown eligible signal or invalid controlled subset selection");
@@ -133,19 +134,19 @@ class GameUnityWorkerCollector {
   }
   void NestedSuspend(Owner&owner,State&state){
     const auto frames=recomp::CurrentExecutionFrames(state);const auto record=owner.record.load();
-    Check(Current()==&owner&&owner.depth==1&&owner.stop_live&&owner.posts==1&&frames.size()==2&&frames[0]==&state&&frames[1]==owner.sleep_state&&state.gpr.x30.qword==0x825b2c24&&state.gpr.x0.qword==0x879a6b18&&state.gpr.sp.qword==owner.frame_base-0x60&&state.gpr.x29.qword==owner.frame_base-0x30,"nested sigsuspend is outside exact original worker stop");
+    Check(Current()==&owner&&owner.depth==1&&owner.stop_live&&owner.posts==1&&frames.size()==2&&frames[0]==&state&&frames[1]==owner.sleep_state&&state.gpr.x30.qword==GAME_PC(825b2c24)&&state.gpr.x0.qword==GAME_PC(879a6b18)&&state.gpr.sp.qword==owner.frame_base-0x60&&state.gpr.x29.qword==owner.frame_base-0x30,"nested sigsuspend is outside exact original worker stop");
     Check(record&&Read<addr_t>(record+0x18)==state.gpr.x29.qword&&Read<uint64_t>(record+0x10)==owner.stop_epoch&&owner.stop_epoch==Read<uint64_t>(kEpoch),"original published ordinary FP/epoch differs");
-    const auto mask=~(SignalHost::Bit(2)|SignalHost::Bit(3)|SignalHost::Bit(6)|SignalHost::Bit(15)|SignalHost::Bit(24));Check(Read<uint64_t>(0x879a6b18)==mask,"original temporary mask differs");Dispositions();
+    const auto mask=~(SignalHost::Bit(2)|SignalHost::Bit(3)|SignalHost::Bit(6)|SignalHost::Bit(15)|SignalHost::Bit(24));Check(Read<uint64_t>(GAME_PC(879a6b18))==mask,"original temporary mask differs");Dispositions();
   }
  public:
   struct Opaque{bool active;explicit Opaque(bool enabled):active(enabled){if(active)++OpaqueDepth();}~Opaque(){if(active)--OpaqueDepth();}};
-  GameUnityWorkerCollector(Pthreads&threads,SignalHost&signals,bunker::windows::Semaphores&sem,recomp::Runtime&runtime):threads_(threads),signals_(signals),semaphores_(sem),runtime_(runtime){Check(Translated(kReturn)&&Executable(kReturn)&&Translated(0x825beb3c)&&Translated(0x825b2af4)&&Translated(0x825b2c70),"genuine original signal heads are unavailable");}
+  GameUnityWorkerCollector(Pthreads&threads,SignalHost&signals,bunker::windows::Semaphores&sem,recomp::Runtime&runtime):threads_(threads),signals_(signals),semaphores_(sem),runtime_(runtime){Check(Translated(kReturn)&&Executable(kReturn)&&Translated(GAME_PC(825beb3c))&&Translated(GAME_PC(825b2af4))&&Translated(GAME_PC(825b2c70)),"genuine original signal heads are unavailable");}
   ~GameUnityWorkerCollector(){if(!closed_||!owners_.empty())std::terminate();}
   bool Owns(uint64_t token){auto owner=Lookup(token);return owner&&owner->live;}
   bool OwnsCurrentThread()const{const auto *owner=Current();return owner&&owner->live;}
   template<class F>void WithCreate(State&state,F&&invoke){
     Witness witness;const Witness* previous=Creating();
-    if(state.gpr.x2.qword==0x70383624&&state.gpr.x30.qword==0x704389a8){Check(state.gpr.x3.qword!=0,"Unity create has null original threadData");witness.data=state.gpr.x3.qword;}
+    if(state.gpr.x2.qword==GAME_PC(70383624)&&state.gpr.x30.qword==GAME_PC(704389a8)){Check(state.gpr.x3.qword!=0,"Unity create has null original threadData");witness.data=state.gpr.x3.qword;}
     Creating()=&witness;struct Scope{const Witness* previous;~Scope(){Creating()=previous;}}scope{previous};invoke(state);
   }
   void Prepare(const Pthreads::WorkerInfo&info,Lifecycle&lifecycle){
@@ -177,7 +178,7 @@ class GameUnityWorkerCollector {
     // Unity's shared-mutex wrapper at 0x7025ad4c tail-calls through to the
     // pthread_mutex_lock PLT entry at 0x700b8540, preserving the caller LR.
     const auto lr=state.gpr.x30.qword;
-    return lr==0x825c3680||lr==0x7018f8c0;
+    return lr==GAME_PC(825c3680)||lr==GAME_PC(7018f8c0);
   }
   bool SelectMutex(const Pthreads::WaitContext&context)const{
     const auto *owner=Current();
@@ -211,7 +212,7 @@ class GameUnityWorkerCollector {
     auto*owner=Current();if(!owner||!owner->socket_wait.load())return{};auto*socket=owner->socket_wait.load();
     return socket->Observe(observation,[&]{
       Phase(*owner);const auto epoch=Read<uint64_t>(kEpoch);
-      if(!SignalHost::NeedsPoll(owner->signal_thread)||owner->certified_epoch!=epoch||!owner->certified_new_epoch||owner->begun_epoch==epoch||Read<uint64_t>(kStopped)!=1||Read<uint8_t>(0x879a62a8)!=1)return GameSocketWaitContext::Decision{};
+      if(!SignalHost::NeedsPoll(owner->signal_thread)||owner->certified_epoch!=epoch||!owner->certified_new_epoch||owner->begun_epoch==epoch||Read<uint64_t>(kStopped)!=1||Read<uint8_t>(GAME_PC(879a62a8))!=1)return GameSocketWaitContext::Decision{};
       const auto record=Record(owner->token);Check(record&&record==owner->record,"socket sender-certified ordinary record changed");GameSocketWaitContext::PollCertificate certificate(*socket,record,epoch);
       owner->selected={};const SignalHost::Boundary boundary=[this](const auto&delivery){return Deliver(delivery);};owner->provider_boundary=&boundary;
       struct Scope{Owner&owner;~Scope(){owner.provider_boundary=nullptr;}}scope{*owner};
@@ -221,12 +222,12 @@ class GameUnityWorkerCollector {
       return GameSocketWaitContext::Decision{owner->selected.handled,owner->selected.restart};
     });
   }
-  static bool Timed(const State&state){return state.gpr.pc.qword==kSyscall&&state.gpr.x30.qword==0x708f2f14&&uint32_t(state.gpr.x0.qword)==98&&state.gpr.x2.dword==0x80&&state.gpr.x4.qword==state.gpr.sp.qword&&state.gpr.x4.qword!=0;}
+  static bool Timed(const State&state){return state.gpr.pc.qword==kSyscall&&state.gpr.x30.qword==GAME_PC(708f2f14)&&uint32_t(state.gpr.x0.qword)==98&&state.gpr.x2.dword==0x80&&state.gpr.x4.qword==state.gpr.sp.qword&&state.gpr.x4.qword!=0;}
   // Unity's semaphore wait (libunity 0x702ad4f4..0x702ad50c): untimed private
   // FUTEX_WAIT on the semaphore word, idle job workers park here. The futex
   // provider withdraws the ticket before the caught handler and re-waits on
   // SA_RESTART, exactly as Linux restarts an untimed FUTEX_WAIT.
-  static bool Untimed(const State&state){return state.gpr.pc.qword==kSyscall&&state.gpr.x30.qword==0x702ad510&&uint32_t(state.gpr.x0.qword)==98&&state.gpr.x2.dword==0x80&&state.gpr.x4.qword==0&&state.gpr.x1.qword!=0;}
+  static bool Untimed(const State&state){return state.gpr.pc.qword==kSyscall&&state.gpr.x30.qword==GAME_PC(702ad510)&&uint32_t(state.gpr.x0.qword)==98&&state.gpr.x2.dword==0x80&&state.gpr.x4.qword==0&&state.gpr.x1.qword!=0;}
   static bool Shape(const State&state){return Timed(state)||Untimed(state);}
   template<class F>void WithSyscall(State&state,F&&invoke){
     auto owner=Lookup(threads_.Self());Check(owner&&Current()==owner.get()&&owner->native_tid==GetCurrentThreadId()&&!owner->phase&&!owner->depth,"syscall owner/phase is invalid");
@@ -269,9 +270,9 @@ class GameUnityWorkerCollector {
   void Send(State&state,const std::function<void()>&invoke){
     auto owner=Lookup(state.gpr.x0.qword);Check(owner&&owner->live,"send target has no attached worker lifetime");std::lock_guard lock(owner->sender_mutex);Check(owner->live,"send raced worker retirement");
     const auto signal=state.gpr.x1.dword;Check(signal==30||signal==24,"only original stop/restart sends are supported");
-    Check(state.gpr.x30.qword==(signal==30?0x825b2d1cULL:0x825b2f74ULL),"nonzero send is outside original caller");
+    Check(state.gpr.x30.qword==(signal==30?GAME_PC64(825b2d1c):GAME_PC64(825b2f74)),"nonzero send is outside original caller");
     auto *active=recomp::CurrentExecutionState();Check(active==&state&&!OpaqueDepth(),"sender State/opaque scope differs");const auto frames=recomp::CurrentExecutionFrames(state);Check(frames.size()==1&&frames[0]==&state,"sender has enclosing Runtime roots");
-    const auto epoch=Read<uint64_t>(kEpoch);Check(epoch&&!(epoch&1)&&Read<uint8_t>(0x879a62a8)==1&&threads_.Self()!=owner->token,"original sender epoch/registry lock/self differs");
+    const auto epoch=Read<uint64_t>(kEpoch);Check(epoch&&!(epoch&1)&&Read<uint8_t>(GAME_PC(879a62a8))==1&&threads_.Self()!=owner->token,"original sender epoch/registry lock/self differs");
     Check(signal==30?Read<uint64_t>(kStopped)==1:owner->stop_live&&owner->stop_epoch==epoch&&!Read<uint64_t>(kStopped),"original stop/restart phase differs");
     ActualBounds(*owner);Dispositions();const auto record=Record(owner->token);Check(record&&(signal==30?state.gpr.x26.qword:state.gpr.x27.qword)==record,"actual original sender traversal record differs");OrdinaryRecord(*owner,record);owner->record=record;
     if(signal==30){owner->certified_new_epoch=(Read<uint64_t>(record+0x10)&~uint64_t(1))!=epoch;owner->certified_epoch=epoch;}
@@ -296,7 +297,7 @@ class GameUnityWorkerCollector {
   void BeforeNonlocal(){auto *owner=Current();Check(!owner||!owner->depth,"nonlocal transfer inside active worker collector frame");}
   void BeforePost(const State&state){
     auto *owner=Current();if(!owner||!owner->depth)return;
-    Check(owner->depth==1&&owner->stop_live&&state.gpr.x0.qword==kAck&&state.gpr.x30.qword==(owner->posts?0x825b2c50ULL:0x825b2c04ULL)&&owner->posts<2,"original acknowledgment caller differs");
+    Check(owner->depth==1&&owner->stop_live&&state.gpr.x0.qword==kAck&&state.gpr.x30.qword==(owner->posts?GAME_PC64(825b2c50):GAME_PC64(825b2c04))&&owner->posts<2,"original acknowledgment caller differs");
     if(auto*socket=owner->socket_wait.load()){socket->PhysicalRoots(owner->interrupted,owner->frame_base,owner->record.load());return;}
     const auto record=owner->record.load();OrdinaryRecord(*owner,record);const auto fp=Read<addr_t>(record+0x18);Check(fp==owner->frame_base-0x30,"actual original published ordinary FP differs");
     const addr_t saved=owner->frame_base+recomp::signal_frame::kMachineOffset+8;

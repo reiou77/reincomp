@@ -1,10 +1,11 @@
 # Windows web builder
 
 Choose **Windows** on [Bunker's web builder](https://veritr1x.github.io/bunker/).
-Select the original Global 3.7.1 ARM64 APK and `20240404193219.bin.e`, then
-click **Build**. The browser verifies both files and assembles
-`Nier Reincarnation.exe` locally. Open the downloaded EXE and select the
-resource dump in Bunker's launcher.
+Select the original Global 3.7.1 ARM64 APK and `20240404193219.bin.e`, or the
+[Japanese APK](japanese-desktop.md) and `20240405123139.bin.e` when JP is available.
+Click **Build**. The browser verifies both files and assembles the player locally.
+Keep `NierReincarnation.exe` with its matching `.pak` (`NierReincarnationJP`
+for JP). Open the EXE and select the resource dump in Bunker's launcher.
 
 On Windows, the launcher checks whether the game cache and imported resources
 can share hardlinks, then starts the player. It checks or builds the resource

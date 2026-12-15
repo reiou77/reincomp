@@ -1,9 +1,9 @@
 import {openApk,patchedMember} from "./apk.mjs";
-import {buildObjects,verifyOriginalInputs} from "./build-objects.mjs";
+import {buildObjects,profiles,verifyOriginalInputs} from "./build-objects.mjs";
 import {openBuildCache} from "./compile-library.mjs";
 import {WindowsToolchain} from "./toolchain.mjs";
 import {playerMethods} from "./player-methods.mjs";
-import {routeLiveness} from "./liveness-edge.mjs";
+import {hasLivenessCall,routeLiveness} from "./liveness-edge.mjs";
 import {linkPlayer} from "./gnu-link.mjs";
 import {packageExe} from "./package-exe.mjs";
 
@@ -19,11 +19,12 @@ async function checked(name,expected) {
   if(Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("")!==expected)throw Error("Damaged browser kit file "+name);
   return blob;
 }
-export async function patchMaster(master){
+export async function patchMaster(master,region="global"){
+  if(!Object.hasOwn(profiles,region))throw Error("Unknown master data region");
   const worker=new Worker(new URL("./master-worker.js",base));
   try{return await new Promise((resolve,reject)=>{
     worker.onmessage=({data})=>data.error?reject(Error(data.error)):resolve(data.blob);
-    worker.onerror=e=>reject(Error(e.message));worker.postMessage(master);
+    worker.onerror=e=>reject(Error(e.message));worker.postMessage({master,profile:profiles[region]});
   })}finally{worker.terminate()}
 }
 async function brand(player,slots,read) {
@@ -48,11 +49,12 @@ async function preparedPlayer({apk,master,manifestHash,log}) {
      !Number.isSafeInteger(manifest.size) || manifest.size<=0)throw Error("Invalid prepared runtime manifest");
   const kit=JSON.parse(await (await checked("kit.json",manifest.kitSHA256)).text());
   const plan=JSON.parse(await (await checked("game-plan.json",kit.files["game-plan.json"])).text());
+  if((kit.region??"global")!==(plan.region??"global"))throw Error("The runtime kit and game plan target different regions.");
   await verifyOriginalInputs(apk,master,plan);
   const read=await openApk(apk);
   const metadata=await patchedMember(read,plan.metadata);
   log("Applying Bunker’s master data patch…");
-  const patchedMaster=await patchMaster(master);
+  const patchedMaster=await patchMaster(master,plan.region);
   log("Reading the verified, precompiled Windows runtime…");
   const parts=[];
   for(const [index,part] of manifest.parts.entries()){
@@ -70,17 +72,18 @@ export async function compileWindows({apk,master,log=()=>{},progress,workers,pre
   if(preparedRuntime!==undefined)return preparedPlayer({apk,master,manifestHash:preparedRuntime,log});
   const plan=await (await get("game-plan.json")).json();
   const recipe=await (await get("link/runtime-link.json")).json();
+  if((recipe.region??"global")!==(plan.region??"global"))throw Error("The linker and game plan target different regions.");
   const compiled=await buildObjects({apk,master,workers,log,progress:state=>{
     progress?.(state);
     if(state.completed===state.count || state.completed%20===0)log(state.name+" · "+state.completed+" / "+state.count);
   }});
   log("Applying Bunker’s master data patch…");
-  const patchedMaster=await patchMaster(master);
+  const patchedMaster=await patchMaster(master,plan.region);
   const read=await openApk(apk),il2cpp=plan.libraries.find(l=>l.name==="il2cpp");
   log("Compiling the Windows navigation, animation and garbage collection methods…");
   const files=await playerMethods(new WindowsToolchain(),await read(il2cpp.path),await patchedMember(read,il2cpp),
     await (await get(il2cpp.heads)).blob(),(await (await get("spring_group.entries")).text()).trim().split(/\s+/).map(Number),
-    await (await get("aarch64.bc")).blob());
+    await (await get("aarch64.bc")).blob(),plan.region);
   for(const [name,digest] of Object.entries(recipe.files))files[name]=await checked("link/"+name,digest);
   const cache=await openBuildCache(compiled.generation),objects=[];
   try{
@@ -88,7 +91,7 @@ export async function compileWindows({apk,master,log=()=>{},progress,workers,pre
       const entry=await cache.get(key);
       if(!entry?.object)throw Error("Missing compiled object "+key);
       const name=key+".o";
-      files[name]=/^defined 825b208c$/m.test(entry.targets)?await routeLiveness(entry.object):entry.object;
+      files[name]=hasLivenessCall(entry.targets,plan.region)?await routeLiveness(entry.object,plan.region):entry.object;
       objects.push("/src/"+name);
     }
   }finally{cache.close()}

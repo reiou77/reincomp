@@ -1,4 +1,5 @@
 #pragma once
+#include "../../game/guest.h"
 #include "../native_player/desktop-touch.h"
 #include "../native_player/free-cam-controls.h"
 #include "bunker_view_link.h"
@@ -297,7 +298,7 @@ public:
             return [this](State &s){
                 sample();
                 // Only the original field gesture collector should see the stick.
-                bool field=s.gpr.x30.qword==0x827da4f0;
+                bool field=s.gpr.x30.qword==GAME_PC(827da4f0);
                 s.gpr.x0.qword=physical+(!physical && pointer.visible)+(!physical && padPointer.visible)+(field && !physical && movement.visible);
             };
         } else if (name=="UnityEngine.Input::GetTouch_Injected") {

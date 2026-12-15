@@ -1,3 +1,4 @@
+#include "../../game/guest.h"
 #include <signal.h>
 #include "native_gc.h"
 #include <algorithm>
@@ -9,11 +10,11 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
-extern "C" Memory *__real_sub_825aad50(State &, addr_t, Memory *);
-extern "C" Memory *sub_825aae3c(State &, addr_t, Memory *);
-extern "C" Memory *sub_825b25d0(State &, addr_t, Memory *);
-extern "C" Memory *sub_825b25cc(State &, addr_t, Memory *);
-extern "C" Memory *sub_825b04a8(State &, addr_t, Memory *);
+extern "C" Memory *GAME_REAL(825aad50)(State &, addr_t, Memory *);
+extern "C" Memory *GAME_SUB(825aae3c)(State &, addr_t, Memory *);
+extern "C" Memory *GAME_SUB(825b25d0)(State &, addr_t, Memory *);
+extern "C" Memory *GAME_SUB(825b25cc)(State &, addr_t, Memory *);
+extern "C" Memory *GAME_SUB(825b04a8)(State &, addr_t, Memory *);
 
 namespace linux_gc {
 NativeCollector *NativeCollector::active;
@@ -35,7 +36,7 @@ template<class T> void store(addr_t address,T data) {
 addr_t recordFor(pthread_t id) {
     auto hash=uint32_t(id>>8)^uint32_t(id);
     hash^=hash>>16;
-    auto record=load<addr_t>(0x879a6b28 + 8*(hash&255));
+    auto record=load<addr_t>(GAME_PC(879a6b28) + 8*(hash&255));
     for (unsigned n=0;record && n<4096;++n) {
         if (load<uint64_t>(record+8)==id && !(load<uint8_t>(record+0x20)&1)) return record;
         record=load<addr_t>(record);
@@ -141,7 +142,7 @@ void NativeCollector::capture() {
         if (thread.get()==local) continue;
         auto record=recordFor(thread->id);
         if (!record) continue;
-        auto high=(load<uint8_t>(record+0x20)&4) ? load<addr_t>(0x879a6ac0) : load<addr_t>(record+0x28);
+        auto high=(load<uint8_t>(record+0x20)&4) ? load<addr_t>(GAME_PC(879a6ac0)) : load<addr_t>(record+0x28);
         if (high!=thread->guestHigh || load<addr_t>(record+0x30) || load<addr_t>(record+0x38) || load<addr_t>(record+0x50))
             fail("unsupported registered guest stack");
         parked.push_back({thread,record,load<addr_t>(record+0x18),load<uint8_t>(record+0x21)});
@@ -159,7 +160,7 @@ void NativeCollector::scan() {
     if (!stopped || scanned) return;
     scanned=true;
     auto roots=[&](const void *data,size_t bytes){
-        if (bytes) push(0x825b04a8,uintptr_t(data),uintptr_t(data)+bytes);
+        if (bytes) push(GAME_PC(825b04a8),uintptr_t(data),uintptr_t(data)+bytes);
     };
     roots(&senderContext,sizeof(senderContext));
     roots(senderStack.data(),senderStack.size());
@@ -176,23 +177,23 @@ void NativeCollector::release() {
 }
 Memory *NativeCollector::stopWorld(State &s,addr_t pc,Memory *m) {
     active->capture();
-    return __real_sub_825aad50(s,pc,m);
+    return GAME_REAL(825aad50)(s,pc,m);
 }
 // The liveness entry tail-calls the original stop across object files. It
 // bypasses the indirect dispatch table after acquiring the collector lock.
-extern "C" Memory *__wrap_sub_825aad50(State &s,addr_t pc,Memory *m) { return NativeCollector::stopWorld(s,pc,m); }
+extern "C" Memory *GAME_WRAP(825aad50)(State &s,addr_t pc,Memory *m) { return NativeCollector::stopWorld(s,pc,m); }
 void NativeCollector::install() {
-    recomp::AddGuestDirectEntry(0x825aad50,stopWorld);
-    recomp::AddGuestDirectEntry(0x825aae3c,[](State &s,addr_t pc,Memory *m){
-        auto out=sub_825aae3c(s,pc,m);
+    recomp::AddGuestDirectEntry(GAME_PC(825aad50),stopWorld);
+    recomp::AddGuestDirectEntry(GAME_PC(825aae3c),[](State &s,addr_t pc,Memory *m){
+        auto out=GAME_SUB(825aae3c)(s,pc,m);
         active->release(); return out;
     });
     auto scan=[](State &s,addr_t pc,Memory *m){
-        auto out=pc==0x825b25cc?sub_825b25cc(s,pc,m):sub_825b25d0(s,pc,m);
+        auto out=pc==GAME_PC(825b25cc)?GAME_SUB(825b25cc)(s,pc,m):GAME_SUB(825b25d0)(s,pc,m);
         active->scan(); return out;
     };
-    recomp::AddGuestDirectEntry(0x825b25cc,scan);
-    recomp::AddGuestDirectEntry(0x825b25d0,scan);
-    recomp::AddGuestDirectEntry(0x825b04a8,[](State &s,addr_t pc,Memory *m){ auto out=sub_825b04a8(s,pc,m); active->scan(); return out; });
+    recomp::AddGuestDirectEntry(GAME_PC(825b25cc),scan);
+    recomp::AddGuestDirectEntry(GAME_PC(825b25d0),scan);
+    recomp::AddGuestDirectEntry(GAME_PC(825b04a8),[](State &s,addr_t pc,Memory *m){ auto out=GAME_SUB(825b04a8)(s,pc,m); active->scan(); return out; });
 }
 }

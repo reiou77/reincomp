@@ -12,6 +12,7 @@ from zipfile import ZipFile
 SETUP = Path(__file__).resolve().parent
 INSTALL = SETUP.parent
 DATA = Path(os.environ.get("RECOMPLAUNCHER_DATA", INSTALL / "recompdata")).resolve()
+# Lunar Tear's internal filename remains fixed for both editions.
 MASTER = "20240404193219.bin.e"
 WINDOWS = os.name == "nt"
 
@@ -34,11 +35,11 @@ def linux_play(args):
     # The profile puts Unity's options after --. Bunker's own flag goes before it.
     window = "--launcher" if "--launcher" in args else "--no-launcher"
     args = [window, *(arg for arg in args if arg != "--launcher")]
-    os.chdir(DATA)
+    os.chdir(DATA / "jp" if json.loads((SETUP / "recipe.json").read_bytes()).get("region") == "jp" else DATA)
     os.execv(launcher, [str(launcher), *args])
 
 
-def prepare_windows(apk, master, patched, metadata, work):
+def prepare_windows(apk, master, patched, metadata, work, jp=False):
     # Microsoft's Fixed Version runtime needs app container read/execute
     # permissions on Windows 10. Only the bundled browser gets these grants.
     if sys.getwindowsversion().build < 22000 and (INSTALL / "WebView2/msedgewebview2.exe").is_file():
@@ -52,7 +53,7 @@ def prepare_windows(apk, master, patched, metadata, work):
     metadata_file.write_bytes(metadata)
     # UnityPy holds mapped files until its interpreter exits on Windows.
     subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", INSTALL / "game/package_assets.py",
-                    apk, work, metadata_file], check=True)
+                    apk, work, metadata_file, *(["--jp"] if jp else [])], check=True)
     shutil.copyfile(master, work / "data/original-master.bin.e")
     shutil.copyfile(patched, work / "data/import-master.bin.e")
     for directory in (game, work / "data"):
@@ -63,31 +64,37 @@ def prepare_windows(apk, master, patched, metadata, work):
                 src.replace(dest)
 
 
-def prepare_linux(apk, patched, metadata, work, runtime, state):
+def prepare_linux(apk, original, patched, metadata, work, runtime, state):
     sys.path.insert(0, str(runtime / "tools"))
     from web_launch import prepare_player
     shutil.copyfile(apk, work / "game.apk")
     (work / "global-metadata.dat").write_bytes(metadata)
+    root = state.parent
     for name in ("game.apk", "global-metadata.dat"):
-        (work / name).replace(DATA / name)
-    shutil.copyfile(patched, DATA / MASTER)
-    shutil.copyfile(INSTALL / "notices.zip", DATA / "notices.zip")
+        (work / name).replace(root / name)
+    shutil.copyfile(patched, root / patched.name)
+    shutil.copyfile(original, root / "original-master.bin.e")
+    shutil.copyfile(INSTALL / "notices.zip", root / "notices.zip")
     player = state / ("player-" + runtime.name)
     if player.is_dir() and not (player / "Reincarnation_Data/globalgamemanagers").is_file():
         player.rename(work / "incomplete-player")
-    prepare_player(DATA, state)
+    prepare_player(root, state)
 
 
 def prepare(apk, master, dump):
     recipe = json.loads((SETUP / "recipe.json").read_bytes())
+    jp = recipe.get("region") == "jp"
+    master_name = recipe.get("masterName", MASTER)
+    if master_name != ("20240405123139.bin.e" if jp else MASTER):
+        raise ValueError("The master data recipe does not match the game region.")
     print("progress 0.02 Checking the APK and master data", flush=True)
     if digest(apk) != recipe["apkSHA256"] or digest(master) != recipe["masterSHA256"]:
-        raise ValueError("Choose the original Global 3.7.1 ARM64 APK and the April 2024 master data.")
+        raise ValueError(f"Choose the original {'Japanese' if jp else 'Global'} 3.7.1 ARM64 APK and {master_name}.")
     info = dump.stat()
     receipt = {"version": recipe["version"], "dump": [str(dump), info.st_size, info.st_mtime_ns]}
     DATA.mkdir(parents=True, exist_ok=True)
-    ready = DATA / "ready"
-    state = INSTALL / "data" if WINDOWS else DATA / ".reincomp"
+    ready = DATA / ("ready-jp" if jp else "ready")
+    state = INSTALL / "data" if WINDOWS else DATA / ("jp/.reincomp-jp" if jp else ".reincomp")
     assets = state / ("assets" if WINDOWS else "resources")
     runtime = INSTALL if WINDOWS else Path(sys.executable).resolve().parents[2]
     server = runtime / ("server/bunker-server.exe" if WINDOWS else "bunker-server")
@@ -113,14 +120,14 @@ def prepare(apk, master, dump):
         if hashlib.sha256(metadata).hexdigest() != spec["patchedSHA256"]:
             raise ValueError("The prepared APK metadata failed its checksum.")
         print("progress 0.12 Patching master data", flush=True)
-        patched = work / MASTER
+        patched = work / master_name
         subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", SETUP / "patch_masterdata.py",
                         "--input", master, "--output", patched], check=True)
         print("progress 0.25 Preparing Unity player assets", flush=True)
         if WINDOWS:
-            prepare_windows(apk, master, patched, metadata, work)
+            prepare_windows(apk, master, patched, metadata, work, jp)
         else:
-            prepare_linux(apk, patched, metadata, work, runtime, state)
+            prepare_linux(apk, master, patched, metadata, work, runtime, state)
         print("progress 0.55 Importing the Android resource dump", flush=True)
         command = [server, "import", "-assets", assets, "-master", patched]
         if not same_dump:
@@ -134,7 +141,7 @@ def prepare(apk, master, dump):
             if proc.wait():
                 raise ValueError("Bunker could not import the resource dump.")
         if not has_resources(assets):
-            raise ValueError("The dump is missing the Global Android resource catalog.")
+            raise ValueError("The dump is missing the Android resource catalog.")
         pending = work / "ready"
         pending.write_text(json.dumps(receipt))
         pending.replace(ready)

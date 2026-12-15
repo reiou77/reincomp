@@ -58,7 +58,7 @@ func TestUpdateWaitsForLunarTearExit(t *testing.T) {
 func TestWindowsUpdateChannel(t *testing.T) {
 	const api = "https://api.github.com/repos/veritr1x/reincomp/releases/latest"
 	const feed = "https://veritr1x.github.io/bunker/version.json"
-	const manifest = "https://veritr1x.github.io/bunker/windows/runtime/runtime.json"
+	const manifest = "https://veritr1x.github.io/bunker/" + windowsKit + "/runtime/runtime.json"
 	const lock = "https://raw.githubusercontent.com/veritr1x/reincomp/v0.2.6/release.lock.json"
 	exe := strings.Repeat("a", 64)
 	runtime := `{"sourceExeSHA256":"` + exe + `"}`
@@ -76,6 +76,18 @@ func TestWindowsUpdateChannel(t *testing.T) {
 	bodies[feed] = `{"version":"1.12.20","windows":true,"windowsRuntime":"` + sha + `"}`
 	check("0.2.5", false) // Legacy Bunker-only feed.
 	bodies[feed] = `{"version":"1.12.21","reincompVersion":"0.2.6","windows":true,"windowsRuntime":"` + sha + `"}`
+	if gameRegion == "jp" {
+		check("0.2.5", false) // Never offer a Global-only release.
+		bodies[feed] = `{"version":"1.12.21","jp":` + bodies[feed] + "}"
+		check("0.2.5", false) // A Global-only lock cannot authorize a JP update.
+		bodies[lock] = `{"jp":` + bodies[lock] + "}"
+		local := bodies[feed]
+		bodies[feed] = strings.Replace(local, `"jp":{`, `"jp":{"separateSite":true,`, 1)
+		check("0.2.5", false)
+		bodies["https://veritr1x.github.io/reincomp/"+windowsKit+"/runtime/runtime.json"] = runtime
+		check("0.2.5", true)
+		bodies[feed] = local
+	}
 	check("0.2.5", true)
 	check("0.2.6", false)
 	check("0.2.7", false)

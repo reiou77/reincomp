@@ -17,6 +17,7 @@ NATIVE = HERE/'native_player'
 WEB = ROOT/'recompiler/web'
 sys.path[:0] = [str(HERE), str(NATIVE)]
 import build as host_build
+import game_regions
 import native_release
 from compile_player import compile_adapter, compile_fsr
 from portable_inputs import BUNKER, PORTABLE, download, digest
@@ -53,7 +54,7 @@ def public_bunker(work):
     return bunker
 
 
-def build_go(bunker, work, go, game):
+def build_go(bunker, work, go, game, region='global'):
     """Build the Go programs, including upstream protobuf generation."""
     protoc = work/'protoc/bin/protoc.exe'
     with ZipFile(download(work, PROTOC, 'https://github.com/protocolbuffers/protobuf/releases/download/v31.1/')) as zip_file:
@@ -73,7 +74,8 @@ def build_go(bunker, work, go, game):
         source = native_release.archive_server_source(Namespace(bunker=None,no_download=False), bunker, work, go)
         native_release.build_windows_server(go,source,work,server,os.environ.copy())
         native_release.build_archive_helper(go,source,work,game,os.environ.copy())
-        run(go,'build','-trimpath','-buildvcs=false','-ldflags','-H=windowsgui','-o',work/'launcher.exe','.',cwd=ROOT/'launcher')
+        tags = ['-tags=reincomp_jp'] if region == 'jp' else []
+        run(go,'build',*tags,'-trimpath','-buildvcs=false','-ldflags','-H=windowsgui','-o',work/'launcher.exe','.',cwd=ROOT/'launcher')
 
 
 def read_parts(directory):
@@ -101,9 +103,12 @@ def dependencies(windows, release):
 def build_native(a, work, bunker, release, abi):
     game = release/'game'
     host = work/'host-build'
-    run(sys.executable,HERE/'build.py','--compile-only','--embedded-player','--cxx',a.cxx,'--out',host,'--jobs',a.jobs)
+    region = game_regions.check_pair(a.apk, a.master)
+    run(sys.executable,HERE/'build.py','--compile-only','--embedded-player','--apk',a.apk,'--cxx',a.cxx,'--out',host,'--jobs',a.jobs)
     flags = ['-std=c++17','-O2',*host_build.DEFINES,'-I'+str(host/'generated'),
              *['-I'+str(ROOT/p) for p in host_build.INCLUDES],'-Wa,-mbig-obj','-I'+str(abi),'-I'+str(NATIVE)]
+    if region == 'jp':
+        flags.append('-DREINCOMP_JP')
     run(a.cxx,*flags,'-c',NATIVE/'runtime-host.cpp','-o',host/'host/runtime-host.o')
     with environment(SOURCE_DATE_EPOCH='1795206585'):
         run(a.cxx,*flags,'-shared','-static','-Wl,--image-base,0x387690000',NATIVE/'engine-calls.cpp',
@@ -118,7 +123,8 @@ def build_native(a, work, bunker, release, abi):
     with ZipFile(a.apk) as apk:
         metadata = work/'global-metadata.dat'
         metadata.write_bytes(apk.read('assets/bin/Data/Managed/Metadata/global-metadata.dat'))
-    run(release/'pods/python/python.exe','-I',NATIVE/'package_assets.py',a.apk,release,metadata)
+    run(release/'pods/python/python.exe','-I',NATIVE/'package_assets.py',a.apk,release,metadata,
+        *(['--jp'] if region == 'jp' else []))
     original = release/'data/native/libil2cpp.so'
     with environment(SOURCE_DATE_EPOCH='1795209980'):
         compile_adapter(work,game,a.cxx,[*flags,'-DREINCOMP_VIEW_REVISION=1','-Wl,--image-base,0x2da8e0000'],original,bunker,abi)
@@ -131,6 +137,7 @@ def prepare_site(a, work, windows, bunker, release, verify=True):
     release.lock.json (or the previous kit), else this raises. Otherwise build a
     new release (release/desktop.py): the rebuilt files are taken as they are and
     the returned report names each one that differs from the previous kit."""
+    region = game_regions.check_pair(a.apk, a.master)
     plan = native_release.module('portable_game_plan', WEB/'game_plan.py')
     plan.prepare(a.apk,bunker,a.cxx,windows)
     for path in ('compiler.mjs','build-objects.mjs','compile-library.mjs','toolchain.mjs','translate.mjs','apk.mjs',
@@ -140,6 +147,11 @@ def prepare_site(a, work, windows, bunker, release, verify=True):
     shutil.copyfile(bunker/'android/app/src/main/python/patcher/patch_masterdata.py',windows/'patch_masterdata.py')
     link = windows/'link'
     recipe = json.loads((link/'runtime-link.json').read_bytes())
+    if region != recipe.get('region', 'global'):
+        if 'region' in recipe:
+            raise ValueError("Use a clean Global base kit to prepare a different region")
+        recipe['arguments'] = game_regions.regional_link_args(recipe['arguments'], region)
+        recipe['region'] = region
     overrides = PORTABLE.get('hostObjects', {})
     if any(name not in recipe['files'] or
            not name.startswith(('host-','runtime-host.','elfload.','embedded-bootstrap.')) for name in overrides):
@@ -155,7 +167,7 @@ def prepare_site(a, work, windows, bunker, release, verify=True):
             recipe['files'][name] = digest(source)
             if recipe['files'][name] != expected:
                 report['hostObjects'][name] = recipe['files'][name]
-    if overrides or report['hostObjects']:
+    if overrides or report['hostObjects'] or region == 'jp':
         (link/'runtime-link.json').write_bytes(json.dumps(recipe,separators=(',',':')).encode())
     game = release/'game'
     new = work/'player-kit'
@@ -192,6 +204,8 @@ def prepare_site(a, work, windows, bunker, release, verify=True):
             index['files'][item.name] = None
     index['bunkerVersion'] = PORTABLE['bunkerVersion'] if verify else BUNKER['release'].removeprefix('v')
     index['reincompVersion'] = (ROOT/'launcher/VERSION').read_text().strip()
+    if region == 'jp':
+        index['region'] = region
     index['files'] = {name:digest(windows/name) for name in index['files']}
     manifest.write_text(json.dumps(index,sort_keys=True),encoding='utf-8')
     return report

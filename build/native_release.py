@@ -87,15 +87,16 @@ def archive_server_source(a, bunker, work, go):
     return server
 
 
-def patch_runtime_library(image, bunker, work, cxx):
-    """Apply Bunker's checked Global word patches to the input of the recompiler."""
+def patch_runtime_library(image, bunker, work, cxx, region='global'):
+    """Apply Bunker's regional fixes to the input of the recompiler."""
     mobile = bunker/'android/app/src/main/cpp'
     helper = work/'bunker-library-patches.dll'
     cc = cxx.with_name(cxx.name.replace('g++','gcc'))
     run(cc, '-std=c11','-O2','-shared','-static','-I'+str(mobile),
+        *(['-DREINCOMP_JP'] if region == 'jp' else []),
         NATIVE/'bunker-library-patches.c', *(mobile/(name+'.c') for name in
         ('text_buffer','remain_days','gimmick_capacity','camera_edge')), '-o', helper)
-    # In the SHA-verified Global ELF the executable segment is addressed at
+    # In both SHA-verified ELF files the executable segment is addressed at
     # its file offset. The upstream modules verify every original instruction.
     library = ctypes.CDLL(str(helper))
     try:

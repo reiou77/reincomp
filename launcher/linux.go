@@ -316,7 +316,7 @@ func linuxLibrary(root, kind, path string) (string, error) {
 			return "", fmt.Errorf("%s is not a resource archive.", path)
 		}
 		if !regularFile(master) {
-			return "", fmt.Errorf("Missing %s. Extract the complete browser download before launching.", masterName)
+			return "", fmt.Errorf("Missing %s. Extract the complete browser download before launching.", inputMasterName)
 		}
 		if err := importArchive(context.Background(), l.server, l.assets, master, path, func(s string) { fmt.Println(s) }); err != nil {
 			return "", err
@@ -327,7 +327,7 @@ func linuxLibrary(root, kind, path string) (string, error) {
 		return "", errors.New("Choose a resource archive in the launcher or run ./Play.sh --dump '/path/to/resources.zip'.")
 	}
 	if !revisionReady(l.assets) {
-		return "", errors.New("The resource dump is missing the Global revision catalog.")
+		return "", errors.New("The resource dump is missing the Android revision catalog.")
 	}
 	return l.assets, nil
 }
@@ -338,7 +338,7 @@ func linuxLibrary(root, kind, path string) (string, error) {
 func linuxLibraryView(root, external string) (string, error) {
 	l := at(root)
 	if !revisionReady(external) {
-		return "", fmt.Errorf("Missing a Global asset catalog in %s. Choose the folder containing assets/revisions.", external)
+		return "", fmt.Errorf("Missing an Android asset catalog in %s. Choose the folder containing assets/revisions.", external)
 	}
 	view := filepath.Join(l.data, "library")
 	inner := filepath.Join(view, "assets")
@@ -371,7 +371,7 @@ func linuxLibraryView(root, external string) (string, error) {
 	if master := filepath.Join(release, masterName); !regularFile(master) {
 		content, err := os.ReadFile(l.packagedMaster)
 		if err != nil {
-			return "", fmt.Errorf("Missing %s. Extract the complete browser download before launching.", masterName)
+			return "", fmt.Errorf("Missing %s. Extract the complete browser download before launching.", inputMasterName)
 		}
 		if err := os.WriteFile(master, content, 0644); err != nil {
 			return "", err
@@ -416,8 +416,13 @@ func prepareLinuxPlayer(root string, report func(string)) (string, error) {
 	if report != nil {
 		report("Preparing game files…")
 	}
+	if gameRegion == "jp" || regularFile(filepath.Join(root, "original-master.bin.e")) {
+		if err := checkOriginals(filepath.Join(root, "game.apk"), filepath.Join(root, "original-master.bin.e")); err != nil {
+			return "", err
+		}
+	}
 	var problem strings.Builder
-	prepare := exec.Command(l.python, "-I", "-B", filepath.Join(l.scripts, "web_launch.py"), "prepare-player", root)
+	prepare := exec.Command(l.python, "-I", "-B", filepath.Join(l.scripts, "web_launch.py"), "prepare-player", root, linuxState)
 	prepare.Stdout, prepare.Stderr = os.Stdout, &problem
 	if err := prepare.Run(); err != nil {
 		lines := strings.Split(strings.TrimSpace(problem.String()), "\n")

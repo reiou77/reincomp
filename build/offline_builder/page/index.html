@@ -19,15 +19,15 @@
 <body>
 <h1>reincomp builder</h1>
 <p id="release">Loading…</p>
-<p>Builds the game from your own files on this computer. Nothing is uploaded or downloaded: this page is served by
-the builder program you started, and the build runs in this browser.</p>
+<p>The builder runs in this browser. Your game files stay on this computer.</p>
 <fieldset>
   <legend>Build for</legend>
   <label><input type="radio" name="platform" value="windows"> Windows</label>
   <label><input type="radio" name="platform" value="linux"> Linux</label>
 </fieldset>
-<label>Original Global 3.7.1 ARM64 APK <input type="file" id="game" accept=".apk"></label>
-<label>Original master data, <code>20240404193219.bin.e</code> <input type="file" id="master" accept=".e"></label>
+<label>Original <span id="regions">Global</span> 3.7.1 ARM64 APK <input type="file" id="game" accept=".apk"></label>
+<label>Original master data, <code id="expected">20240404193219.bin.e</code> <input type="file" id="master" accept=".e"></label>
+<p id="file-status" role="status"></p>
 <p><button id="build" disabled>Build</button></p>
 <pre id="log" aria-live="polite"></pre>
 <script type="module" src="builder.js"></script>

@@ -1,9 +1,16 @@
 #pragma once
 static constexpr addr_t kIl2cppBase=0x80000000;
+#ifdef REINCOMP_JP
+static constexpr size_t kIl2cppSpan=129630208;
+static constexpr size_t kExpectedConstructors=9;
+static constexpr const char *kIl2cppSha256="37a0335eb3eef53610c0cfab41ee4e210d5f1eb363d3ddd417845996e2643cda";
+static constexpr const char *kApkSha256="25b6326c610290dd1f581fc3b41e60efb1126172aae45804d5345caa0b653609";
+#else
 static constexpr size_t kIl2cppSpan=130809856;
 static constexpr size_t kExpectedConstructors=9;
 static constexpr const char *kIl2cppSha256="ff5c66ad2fdaa957fa005f1957988b3277331abefcdedcdb0c82e59ba2e80522";
 static constexpr const char *kApkSha256="36e15676053734a225f55bdf89acd375adaf298872d4d1dfc06c140e5a0ed394";
+#endif
 static constexpr size_t kUnsupportedTraces=37;
 struct Il2cppImport {const char *name;bool object,weak;};
 static const Il2cppImport kImports[]={
@@ -290,6 +297,9 @@ static const Il2cppImport kImports[]={
 };
 struct Il2cppExport {const char *name;addr_t address;};
 static const Il2cppExport kExports[]={
+#ifdef REINCOMP_JP
+#include "jp-il2cpp-exports.inc"
+#else
   {"CloseZStream",0x825bec60},
   {"CreateZStream",0x825beb54},
   {"DllCanUnloadNow",0x82573518},
@@ -2485,8 +2495,14 @@ static const Il2cppExport kExports[]={
   {"il2cpp_unity_liveness_calculation_from_root",0x8254da4c},
   {"il2cpp_unity_liveness_calculation_from_statics",0x8254da50},
   {"il2cpp_value_box",0x8254db24},
+#endif
 };
 static const addr_t kFinalizers[]={
+#ifdef REINCOMP_JP
+  0x820837d0,
+  0x820837c0,
+#else
   0x820cd950,
   0x820cd940,
+#endif
 };

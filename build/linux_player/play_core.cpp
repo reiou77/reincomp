@@ -91,6 +91,7 @@ void say(const char *line) { std::fprintf(stderr,"%s\n",line); }
 // The phones hook EventSystem.Update for the voice step; here the frame drives it. Once per
 // device: the marker lies beside the saves ($REINCOMP_PLAYER_DATA/save, as the launcher lays it out).
 void voiceFrame() {
+#ifndef REINCOMP_JP
     static const bool ready=[] {
         const char *data=std::getenv("REINCOMP_PLAYER_DATA");
         if (!data || !*data) return false;
@@ -98,6 +99,7 @@ void voiceFrame() {
         return voice_language_init(resolve,say,marker.c_str(),0)==0 && voice_language_prepare()==0;
     }();
     if (ready) voice_language_frame();
+#endif
 }
 }
 

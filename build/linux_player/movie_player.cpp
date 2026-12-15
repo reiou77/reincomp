@@ -1,3 +1,4 @@
+#include "../../game/guest.h"
 // The APK's AVPro factory has no Linux backend. Keep its managed interface
 // and event loop, and supply a Unity VideoPlayer on the same GameObject.
 #include "bridge.h"
@@ -203,11 +204,11 @@ void installLinuxMoviePlayer(const std::filesystem::path &streamingAssets) {
     streaming = &streamingAssets;
     // Global 3.7.1 AVPro MediaPlayer.CreatePlatformMediaPlayer and the
     // NullMediaPlayer implementation of IMediaControl, IMediaInfo and ITextureProducer.
-    bind<P(P)>(0x8391af44, create);
-    bind<uint8_t(P, P)>(0x840b3fe0, [](P s, P path) { return movie(s).open(path); });
-    bind<void(P)>(0x840b4100, [](P s) { movie(s).close(); });
-    bind<void(P)>(0x840b427c, [](P s) { movie(s).update(); });
-    bind<void(P)>(0x840b43e4, [](P s) {
+    bind<P(P)>(GAME_PC(8391af44), create);
+    bind<uint8_t(P, P)>(GAME_PC(840b3fe0), [](P s, P path) { return movie(s).open(path); });
+    bind<void(P)>(GAME_PC(840b4100), [](P s) { movie(s).close(); });
+    bind<void(P)>(GAME_PC(840b427c), [](P s) { movie(s).update(); });
+    bind<void(P)>(GAME_PC(840b43e4), [](P s) {
         auto it = players.find(s);
         if (it == players.end())
             return;
@@ -217,61 +218,61 @@ void installLinuxMoviePlayer(const std::filesystem::path &streamingAssets) {
         players.erase(it);
     });
     auto ready = [](P s) { return VIDEO(get_isPrepared, uint8_t (*)(P))(movie(s).video()); };
-    bind<uint8_t(P)>(0x840b4154, ready);
-    bind<uint8_t(P)>(0x840b415c, ready);
-    bind<uint8_t(P)>(0x840b4164, ready);
-    bind<void(P)>(0x840b416c, [](P s) {
+    bind<uint8_t(P)>(GAME_PC(840b4154), ready);
+    bind<uint8_t(P)>(GAME_PC(840b415c), ready);
+    bind<uint8_t(P)>(GAME_PC(840b4164), ready);
+    bind<void(P)>(GAME_PC(840b416c), [](P s) {
         auto &m = movie(s);
         m.played = true;
         m.paused = m.finished = false;
         VIDEO(Play, void (*)(P))(m.video());
     });
-    bind<void(P)>(0x840b417c, [](P s) {
+    bind<void(P)>(GAME_PC(840b417c), [](P s) {
         auto &m = movie(s);
         m.paused = true;
         VIDEO(Pause, void (*)(P))(m.video());
     });
-    bind<void(P)>(0x840b4188, [](P s) {
+    bind<void(P)>(GAME_PC(840b4188), [](P s) {
         auto &m = movie(s);
         m.played = m.playing = false;
         VIDEO(Stop, void (*)(P))(m.video());
     });
-    bind<uint8_t(P)>(0x840b4198, [](P s) { return VIDEO(get_isPlaying, uint8_t (*)(P))(movie(s).video()); });
-    bind<uint8_t(P)>(0x840b41a0, [](P s) { return movie(s).paused; });
-    bind<uint8_t(P)>(0x840b41a8, [](P s) { return movie(s).finished || movie(s).failed; });
-    bind<float(P)>(0x840b41f4,
+    bind<uint8_t(P)>(GAME_PC(840b4198), [](P s) { return VIDEO(get_isPlaying, uint8_t (*)(P))(movie(s).video()); });
+    bind<uint8_t(P)>(GAME_PC(840b41a0), [](P s) { return movie(s).paused; });
+    bind<uint8_t(P)>(GAME_PC(840b41a8), [](P s) { return movie(s).finished || movie(s).failed; });
+    bind<float(P)>(GAME_PC(840b41f4),
                    [](P s) { return 1000.0 * VIDEO(get_length, double (*)(P))(movie(s).video()); });
-    bind<float(P)>(0x840b4240, [](P s) { return 1000.0 * VIDEO(get_time, double (*)(P))(movie(s).video()); });
-    bind<int32_t(P)>(0x840b4200, [](P s) { return VIDEO(get_width, uint32_t (*)(P))(movie(s).video()); });
-    bind<int32_t(P)>(0x840b4208, [](P s) { return VIDEO(get_height, uint32_t (*)(P))(movie(s).video()); });
+    bind<float(P)>(GAME_PC(840b4240), [](P s) { return 1000.0 * VIDEO(get_time, double (*)(P))(movie(s).video()); });
+    bind<int32_t(P)>(GAME_PC(840b4200), [](P s) { return VIDEO(get_width, uint32_t (*)(P))(movie(s).video()); });
+    bind<int32_t(P)>(GAME_PC(840b4208), [](P s) { return VIDEO(get_height, uint32_t (*)(P))(movie(s).video()); });
     auto rate = [](P s) { return VIDEO(get_frameRate, float (*)(P))(movie(s).video()); };
-    bind<float(P)>(0x840b4210, rate);
-    bind<float(P)>(0x840b4274, rate);
-    bind<P(P, int32_t)>(0x840b4218, [](P s, int32_t index) -> P {
+    bind<float(P)>(GAME_PC(840b4210), rate);
+    bind<float(P)>(GAME_PC(840b4274), rate);
+    bind<P(P, int32_t)>(GAME_PC(840b4218), [](P s, int32_t index) -> P {
         return index ? nullptr : VIDEO(get_texture, P (*)(P))(movie(s).video());
     });
-    bind<int32_t(P)>(0x840b4220, [](P s) {
+    bind<int32_t(P)>(GAME_PC(840b4220), [](P s) {
         return std::max<int64_t>(0, 1 + VIDEO(get_frame, int64_t (*)(P))(movie(s).video()));
     });
     auto seek = [](P s, float ms) { VIDEO(set_time, void (*)(P, double))(movie(s).video(), ms / 1000.0); };
-    bind<void(P, float)>(0x840b4230, seek);
-    bind<void(P, float)>(0x840b4238, seek);
+    bind<void(P, float)>(GAME_PC(840b4230), seek);
+    bind<void(P, float)>(GAME_PC(840b4238), seek);
     bind<void(P, uint8_t)>(
-        0x840b4140, [](P s, uint8_t b) { VIDEO(set_isLooping, void (*)(P, uint8_t))(movie(s).video(), b); });
-    bind<uint8_t(P)>(0x840b414c, [](P s) { return VIDEO(get_isLooping, uint8_t (*)(P))(movie(s).video()); });
+        GAME_PC(840b4140), [](P s, uint8_t b) { VIDEO(set_isLooping, void (*)(P, uint8_t))(movie(s).video(), b); });
+    bind<uint8_t(P)>(GAME_PC(840b414c), [](P s) { return VIDEO(get_isLooping, uint8_t (*)(P))(movie(s).video()); });
     bind<void(P, float)>(
-        0x840b4248, [](P s, float v) { VIDEO(set_playbackSpeed, void (*)(P, float))(movie(s).video(), v); });
-    bind<float(P)>(0x840b4250, [](P s) { return VIDEO(get_playbackSpeed, float (*)(P))(movie(s).video()); });
-    bind<void(P, uint8_t)>(0x840b4258, [](P s, uint8_t b) {
+        GAME_PC(840b4248), [](P s, float v) { VIDEO(set_playbackSpeed, void (*)(P, float))(movie(s).video(), v); });
+    bind<float(P)>(GAME_PC(840b4250), [](P s) { return VIDEO(get_playbackSpeed, float (*)(P))(movie(s).video()); });
+    bind<void(P, uint8_t)>(GAME_PC(840b4258), [](P s, uint8_t b) {
         auto &m = movie(s);
         m.muted = b;
         VIDEO(SetDirectAudioMute, void (*)(P, uint16_t, uint8_t))(m.video(), 0, b);
     });
-    bind<uint8_t(P)>(0x840b425c, [](P s) { return movie(s).muted; });
-    bind<void(P, float)>(0x840b4264, [](P s, float v) {
+    bind<uint8_t(P)>(GAME_PC(840b425c), [](P s) { return movie(s).muted; });
+    bind<void(P, float)>(GAME_PC(840b4264), [](P s, float v) {
         auto &m = movie(s);
         m.volume = v;
         VIDEO(SetDirectAudioVolume, void (*)(P, uint16_t, float))(m.video(), 0, v);
     });
-    bind<float(P)>(0x840b426c, [](P s) { return movie(s).volume; });
+    bind<float(P)>(GAME_PC(840b426c), [](P s) { return movie(s).volume; });
 }

@@ -1,4 +1,5 @@
 #pragma once
+#include "../game/guest.h"
 // Included inside the harness namespace. This is a distinct socket provider
 // phase; it never constructs a pthread condition/futex/nanosleep observation.
 class GameSocketWaitContext {
@@ -46,16 +47,16 @@ class GameSocketWaitContext {
   // inventory. Other libraries/indirect callsites remain outside this profile.
   static bool OriginalSite(const std::string&name,const State&state){
     const auto lr=state.gpr.x30.qword;
-    if(name=="poll")return OneOf(lr,{0x70b57ae8,0x70b57c4c,0x70b57cbc,0x70b57e48,0x70b57eb8});
-    if(name=="select")return OneOf(lr,{0x70b3b188,0x70b9c610});
-    if(name=="connect")return OneOf(lr,{0x70b3b108,0x70b49cd8,0x70b9c4f0});
-    if(name=="send")return OneOf(lr,{0x70b3b45c,0x70b9c774,0x70b9c7f8,0x70b9c8c0,0x70e19074});
-    if(name=="sendto")return lr==0x70e1905c;
-    if(name=="recv")return OneOf(lr,{0x70b3b504,0x70b3b5cc,0x70b4a0e8,0x70b9c664,0x70e19158,0x70e195f4});
-    if(name=="read")return OneOf(lr,{0x7023675c,0x7036dba0,0x708f24ec,0x70955bcc,0x70a96c78,0x70b46e8c,0x70b46f0c,0x70b47178,0x70e17688});
-    if(name=="write")return OneOf(lr,{0x7023690c,0x7040f0b8,0x70e17370});
+    if(name=="poll")return OneOf(lr,{GAME_PC(70b57ae8),GAME_PC(70b57c4c),GAME_PC(70b57cbc),GAME_PC(70b57e48),GAME_PC(70b57eb8)});
+    if(name=="select")return OneOf(lr,{GAME_PC(70b3b188),GAME_PC(70b9c610)});
+    if(name=="connect")return OneOf(lr,{GAME_PC(70b3b108),GAME_PC(70b49cd8),GAME_PC(70b9c4f0)});
+    if(name=="send")return OneOf(lr,{GAME_PC(70b3b45c),GAME_PC(70b9c774),GAME_PC(70b9c7f8),GAME_PC(70b9c8c0),GAME_PC(70e19074)});
+    if(name=="sendto")return lr==GAME_PC(70e1905c);
+    if(name=="recv")return OneOf(lr,{GAME_PC(70b3b504),GAME_PC(70b3b5cc),GAME_PC(70b4a0e8),GAME_PC(70b9c664),GAME_PC(70e19158),GAME_PC(70e195f4)});
+    if(name=="read")return OneOf(lr,{GAME_PC(7023675c),GAME_PC(7036dba0),GAME_PC(708f24ec),GAME_PC(70955bcc),GAME_PC(70a96c78),GAME_PC(70b46e8c),GAME_PC(70b46f0c),GAME_PC(70b47178),GAME_PC(70e17688)});
+    if(name=="write")return OneOf(lr,{GAME_PC(7023690c),GAME_PC(7040f0b8),GAME_PC(70e17370)});
     // Grpc.Core NativeMethods.DllImportsFromSharedLib.grpcsharp_completion_queue_next.
-    if(name==kGrpcQueueNext)return lr==0x84da4ff0;
+    if(name==kGrpcQueueNext)return lr==GAME_PC(84da4ff0);
     // accept callsites are server-side paths, not the reached connected-client
     // profile. A component may supply an explicit separately labelled policy.
     return false;
@@ -93,7 +94,7 @@ class GameSocketWaitContext {
   void ValidateRecord(addr_t record)const{
     Check(record&&Read<uint64_t>(record+8)==token_,"sender record does not name actual owner");
     Check(Read<uint32_t>(record+0x20)==uint32_t(main_?6:2),"original record flags outside ordinary/main profile");
-    Check(main_?record==0x879a7330&&Read<addr_t>(0x879a6ac0)==high_:record!=0x879a7330&&Read<addr_t>(record+0x28)==high_,"original scanner high differs from actual owner stack");
+    Check(main_?record==GAME_PC(879a7330)&&Read<addr_t>(GAME_PC(879a6ac0))==high_:record!=GAME_PC(879a7330)&&Read<addr_t>(record+0x28)==high_,"original scanner high differs from actual owner stack");
     Check(!Read<addr_t>(record+0x30)&&!Read<addr_t>(record+0x38)&&!Read<addr_t>(record+0x50),"unqualified original special root sections");
     const auto fp=Read<addr_t>(record+0x18);Check(fp>=low_&&fp<=high_&&!(fp&7),"published original FP outside owned stack");
   }

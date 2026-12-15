@@ -24,8 +24,8 @@ def load(name, path):
 def prepare(args):
     release = load('windows_release', NATIVE.parent/'native_release.py')
     brand = load('windows_icon', NATIVE/'brand-player.py')
-    if release.digest(args.apk) != '9ded0797ee607b6892b531ba3a02f4c4510774f5fe098ccada78ccff881c9209':
-        raise ValueError('Expected the original Global APK')
+    regions = load('game_regions', NATIVE.parent/'game_regions.py')
+    regions.check_pair(args.apk)
     args.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.out) as tmp:
         work = Path(tmp)

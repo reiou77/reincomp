@@ -1,3 +1,4 @@
+#include "../../game/guest.h"
 // Octo prepares requests when Unity starts their coroutines. Its LateUpdate
 // executor subsequently admits prepared requests from the queue.
 namespace field_load_queue {
@@ -20,9 +21,9 @@ static void finishPrewarm(){
     auto finish=reinterpret_cast<Finish>(GetProcAddress(GetModuleHandleW(L"EngineCalls.dll"),"FinishOctoLoginPrewarm"));
     if(finish)finish();
 }
-extern "C" Memory *sub_83d9921c(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(83d9921c)(State &,addr_t,Memory *);
 static Memory *paceInventory(State &s,addr_t pc,Memory *memory){
-    constexpr addr_t inventoryLoop=0x83d98904;
+    constexpr addr_t inventoryLoop=GAME_PC(83d98904);
     const auto deadline = titleScanDeadline.load(std::memory_order_relaxed);
     if(deadline && s.gpr.x30.qword==inventoryLoop && GetCurrentThreadId()!=owner &&
        GetTickCount64()<deadline){
@@ -30,18 +31,18 @@ static Memory *paceInventory(State &s,addr_t pc,Memory *memory){
         // Keep the scan progressing even if a title flow waits for completion.
         Sleep(32);
     }
-    return sub_83d9921c(s,pc,memory);
+    return GAME_SUB(83d9921c)(s,pc,memory);
 }
-extern "C" Memory *sub_83d8edcc(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(83d8edcc)(State &,addr_t,Memory *);
 // Request starts AssetBundleLoadRequest.Prepare as a Unity coroutine before
 // LateUpdate can budget its execution. A fresh iterator has a null Current
 // and state zero. Returning true leaves it queued for the next Unity frame.
 static Memory *prepare(State &s, addr_t pc, Memory *memory) {
-    constexpr addr_t unityMoveNextReturn = 0x84d78500; // SetupCoroutine.InvokeMoveNext
+    constexpr addr_t unityMoveNextReturn = GAME_PC(84d78500); // SetupCoroutine.InvokeMoveNext
     const auto caller = s.gpr.x30.qword;
     if (GetCurrentThreadId() != owner || !titleLoad || !loading || caller != unityMoveNextReturn ||
         field_metadata::read<int32_t>(s.gpr.x0.qword + 0x10) != 0)
-        return sub_83d8edcc(s,pc,memory);
+        return GAME_SUB(83d8edcc)(s,pc,memory);
     static const int64_t budget = [] {
         LARGE_INTEGER hz; QueryPerformanceFrequency(&hz);
         return hz.QuadPart / 200; // 5 ms per frame for title cache checks.
@@ -53,22 +54,22 @@ static Memory *prepare(State &s, addr_t pc, Memory *memory) {
     }
     LARGE_INTEGER begin, end;
     QueryPerformanceCounter(&begin);
-    auto result = sub_83d8edcc(s,pc,memory);
+    auto result = GAME_SUB(83d8edcc)(s,pc,memory);
     QueryPerformanceCounter(&end);
     prepareTicks += end.QuadPart - begin.QuadPart;
     return result;
 }
-extern "C" Memory *sub_83da6318(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(83da6318)(State &,addr_t,Memory *);
 static Memory *canExecute(State &s,addr_t pc,Memory *memory){
     const auto caller=s.gpr.x30.qword;
     const auto executor=s.gpr.x0.qword;
-    auto result=sub_83da6318(s,pc,memory);
-    if((caller!=0x83da6ccc && caller!=0x83da6dec) || s.gpr.pc.qword!=caller ||
+    auto result=GAME_SUB(83da6318)(s,pc,memory);
+    if((caller!=GAME_PC(83da6ccc) && caller!=GAME_PC(83da6dec)) || s.gpr.pc.qword!=caller ||
        GetCurrentThreadId()!=owner)return result;
     static addr_t active=0;
     static int64_t start=0;
     static unsigned admitted=0;
-    if(caller==0x83da6ccc){
+    if(caller==GAME_PC(83da6ccc)){
         active=0;
         const auto loaded=loadingOut.load(std::memory_order_relaxed);
         const auto now=GetTickCount64();

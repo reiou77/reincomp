@@ -82,6 +82,9 @@ def spring_entries(image, metadata, heads_path):
                 target=pos+4*(imm-(1<<26) if imm&(1<<25) else imm)
                 if target in eligible:pending.append(target)
     data=''.join(f'{pc:#x}\r\n' for pc in sorted(selected)).encode()
-    if hashlib.sha256(data).hexdigest()!='b22d3319d41208282a4c731eb0b5d550d69cada8a92ee9c663b8f4cc039e94d6':
-        raise ValueError(f'Unexpected Global animation group ({len(selected)} entries)')
+    expected = ('83b53ca4e1ff0f1685aa2f302d1b0f0fdfc222431af0b1f7a5130fbc6648cb3a'
+                if hashlib.sha256(metadata).hexdigest() == '6004b4008cbe633b4391f8c86327564e337995a1336e4f35c98e1cc849acc048'
+                else 'b22d3319d41208282a4c731eb0b5d550d69cada8a92ee9c663b8f4cc039e94d6')
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise ValueError(f'Unexpected animation group ({len(selected)} entries)')
     return data

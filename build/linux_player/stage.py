@@ -2,16 +2,19 @@
 import argparse
 import hashlib
 import json
+import mmap
 from pathlib import Path
 import shutil
 import struct
+import sys
 import tarfile
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import game_regions
 
 # Unity 2019.4.29f1 (0eeae20b1d82), linux64_withgfx_nondevelopment_il2cpp.
-IL2CPP_SHA256 = "ff5c66ad2fdaa957fa005f1957988b3277331abefcdedcdb0c82e59ba2e80522"
 GRPC_LINUX_SHA256 = "dacd6efa49f2a7f0fc54091c15c8ce4a3edd778446205f7642c7f14f1bdba9a9"
 FIREBASE_LINUX_SHA256 = "ca0cab5049d6e8ae28a3c188294240c1275b53c4a2e7a97068a17902cd195633"
 UNITY_SYMBOLS_SHA256 = "dc554c57525f77f0f359947f17d109c76d3a81384e6e0d44d58ffed5f1127655"
@@ -20,6 +23,15 @@ UNITY_FILES = {
     "UnityPlayer.so": "13a0f9f2b0c6cde8330c4a95ad2ea285acaf25fcae29bbfcc953fd70da9beec7",
     "Data/Resources/unity default resources": "28f34dd870e9ef576828fca791d86a90f932a3d6814b947dc191fbed2354b888",
 }
+
+
+def check_assembly(path, region):
+    # Existing Global assemblies predate the marker. A JP build must always
+    # carry it, even when the two runtimes share a staging directory.
+    with path.open("rb") as src, mmap.mmap(src.fileno(), 0, access=mmap.ACCESS_READ) as image:
+        jp = image.find(b"reincomp-guest:nierspjp:3.7.1\0") != -1
+    if region != ("jp" if jp else "global"):
+        raise ValueError(f"GameAssembly.so does not match the {region} game files")
 
 
 def linux_header(header, source):
@@ -62,9 +74,8 @@ def stage(install, unity, out, server=None, game_assembly=None, grpc_package=Non
                 or struct.unpack_from("<HH", header, 16) != (3, 62)):
             raise ValueError("Expected an x86-64 Linux shared object for GameAssembly.so")
         source = install / "data/native/libil2cpp.so"
-        with source.open("rb") as src:
-            if hashlib.file_digest(src, "sha256").hexdigest() != IL2CPP_SHA256:
-                raise ValueError("Expected the original Global 3.7.1 IL2CPP image")
+        region = game_regions.identify(game_regions.digest(source), "il2cpp")
+        check_assembly(game_assembly, region)
     if server:
         lock = Path(__file__).resolve().parents[2] / "bunker.lock.json"
         pin = json.loads(lock.read_bytes())["bunker"]["server"]["linux-x86_64"]

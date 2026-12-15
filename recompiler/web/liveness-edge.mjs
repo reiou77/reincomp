@@ -1,6 +1,14 @@
 // Replace one external x64 tail jump while its named COFF relocation still
 // exists. This is the pre-link equivalent of route-liveness-stop.py.
-export async function routeLiveness(object) {
+const sites = {
+  global:["825b208c","825aad50"],
+  jp:["8255b93c","82554600"]
+};
+export function hasLivenessCall(targets,region="global") {
+  return new RegExp("^defined "+sites[region][0]+"$","m").test(targets);
+}
+export async function routeLiveness(object,region="global") {
+  const [from,to]=sites[region];
   const bytes=new Uint8Array(await object.arrayBuffer()), v=new DataView(bytes.buffer);
   const u16=p=>v.getUint16(p,true), u32=p=>v.getUint32(p,true);
   const count=u32(12), symbols=u32(8), strings=symbols+18*count;
@@ -14,8 +22,8 @@ export async function routeLiveness(object) {
     const p=symbols+18*i;
     const name=u32(p)?text(p,p+8):text(strings+u32(p+4),bytes.length);
     const symbol={i,section:u16(p+12),address:u32(p+8)};
-    if(name==="sub_825b208c")caller=symbol;
-    if(name==="sub_825aad50")callee=symbol;
+    if(name==="sub_"+from)caller=symbol;
+    if(name==="sub_"+to)callee=symbol;
     if(u16(p+14)===0x20 && symbol.section)functions.push(symbol);
     i+=1+bytes[p+17];
   }

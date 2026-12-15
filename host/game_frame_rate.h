@@ -1,4 +1,5 @@
 #pragma once
+#include "../game/guest.h"
 // Frame rates above the game's 30, ported from the Bunker Android app's
 // display_patch.c (3.7.1 global; same RVAs, il2cpp loaded at 0x80000000).
 // Lifted code cannot take byte patches, so each instruction patch there
@@ -36,7 +37,7 @@
 #include "../runtime/runtime.h"
 #include "field_step.h"
 
-extern "C" Memory *sub_82a6527c(State &, addr_t, Memory *);  // BattleUpdate.OnStateUpdate (lifted)
+extern "C" Memory *GAME_SUB(82a6527c)(State &, addr_t, Memory *);  // BattleUpdate.OnStateUpdate (lifted)
 
 namespace bunker::windows::frame_rate {
 
@@ -45,17 +46,17 @@ using FloatCall = std::function<uint64_t(addr_t, const std::vector<addr_t> &, co
 inline FloatCall &Call() { static FloatCall call; return call; }
 inline int32_t &Rate() { static int32_t fps = 0; return fps; }
 
-constexpr addr_t kTimeUnscaledDelta = 0x84d7ed90, kTimeFixedDelta = 0x84d7edc4,
-                 kTimeSetFixedDelta = 0x84d7edf8, kTimeFrameCount = 0x84d7ef50;
+constexpr addr_t kTimeUnscaledDelta = GAME_PC(84d7ed90), kTimeFixedDelta = GAME_PC(84d7edc4),
+                 kTimeSetFixedDelta = GAME_PC(84d7edf8), kTimeFrameCount = GAME_PC(84d7ef50);
 // FixedUpdate tail-branches to FixedProcess (2D5F7A0); lifted tail branches skip
 // probes, so the probe sits on FixedUpdate, which Unity reaches through dispatch.
 // OnStateUpdate likewise tail-branches to KernelBattle.Process (37DC3D0), so
 // the battle gate is a direct entry on OnStateUpdate (a virtual, dispatched).
-constexpr addr_t kFixedUpdate = 0x82d62510, kBattleStateUpdate = 0x82a6527c;
+constexpr addr_t kFixedUpdate = GAME_PC(82d62510), kBattleStateUpdate = GAME_PC(82a6527c);
 // OnDemandRendering.set_renderFrameInterval stores its clamped argument at
 // offset zero in the class statics (il2cpp 4A0A110..4A0A140).
-constexpr addr_t kOnDemandClassSlot = 0x874062c0;
-constexpr addr_t kConfigClassSlot = 0x87383410;  // Config's Il2CppClass* (Config..cctor's GOT load)
+constexpr addr_t kOnDemandClassSlot = GAME_PC(874062c0);
+constexpr addr_t kConfigClassSlot = GAME_PC(87383410);  // Config's Il2CppClass* (Config..cctor's GOT load)
 
 // Once per host frame: Config's statics, once the class is initialised.
 inline addr_t Statics(addr_t class_slot) {
@@ -100,7 +101,7 @@ inline float FloatResult(addr_t entry) {
 inline bool ApplyScenePreset(int preset, bool change = true) {
   // Use the same Config instance as SetPerformanceLevel (3357B4C..3357B70).
   if (!Call()) return false;
-  addr_t instance = Statics(0x873a0db0);
+  addr_t instance = Statics(GAME_PC(873a0db0));
   for (auto offset : {0, 16, 16}) {
     if (!instance) return false;
     recomp::ReadGuestMemory(&instance, instance + offset, sizeof(instance));
@@ -110,7 +111,7 @@ inline bool ApplyScenePreset(int preset, bool change = true) {
   recomp::ReadGuestMemory(&level, instance + 0x18, sizeof(level));
   if (level != preset) {
     if (!change) return false;
-    Call()(0x82c7ab70, {instance, addr_t(preset), 0}, nullptr, nullptr);
+    Call()(GAME_PC(82c7ab70), {instance, addr_t(preset), 0}, nullptr, nullptr);
     std::fprintf(stderr, "Scene route: game graphics level %d -> %d\n", level, preset);
     return false;  // confirm the result on the next actor update
   }
@@ -174,7 +175,7 @@ inline Memory *BattleStateUpdate(State &s, addr_t pc, Memory *memory) {
     s.gpr.pc.qword = s.gpr.x30.qword;  // return to the caller
     return memory;
   }
-  return sub_82a6527c(s, pc, memory);
+  return GAME_SUB(82a6527c)(s, pc, memory);
 }
 
 // Before PublishGuestOverrides. Only above 30 (the game's own rate needs none).
@@ -183,14 +184,14 @@ inline void AddOverrides(int32_t fps) {
   if (fps <= 30) return;
   // Graphics presets pass their own positive render target here. Unity
   // divides Application.targetFrameRate by it to select a frame interval.
-  recomp::AddGuestProbe(0x829dc4a4, [fps](State &s) {
+  recomp::AddGuestProbe(GAME_PC(829dc4a4), [fps](State &s) {
     if (int32_t(s.gpr.x0.dword) > 0) s.gpr.x0.qword = uint32_t(fps);
   });
   // Android computes a second sleep interval here. Its only caller checks
   // d0 <= 0 before waiting (libunity 22BF7C..22BF84). Host frame starts
   // already have deadlines. Keep the real target visible to game scripts.
   if (fps > 120) {
-    recomp::AddGuestDirectEntry(0x7022beb4, [](State &s, addr_t, Memory *memory) {
+    recomp::AddGuestDirectEntry(GAME_PC(7022beb4), [](State &s, addr_t, Memory *memory) {
       std::memset(&s.simd.v[0], 0, sizeof(s.simd.v[0]));
       s.gpr.pc.qword = s.gpr.x30.qword;
       return memory;

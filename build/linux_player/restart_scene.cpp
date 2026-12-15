@@ -1,3 +1,4 @@
+#include "../../game/guest.h"
 // The game's return to its title screen on Linux (issue 23).
 //
 // Dark.StateMachine.Restarter.Start loads the transition scene (dark_restart),
@@ -17,10 +18,10 @@
 
 extern "C" {
 // Weak: a partial build has no AdjustUtility.Initialize at all.
-__attribute__((weak)) Memory *__real_sub_836175ec(State &,addr_t,Memory *);
-Memory *__wrap_sub_836175ec(State &s,addr_t pc,Memory *memory) {
-    constexpr addr_t afterRun=0x8279ac04; // in Restarter.<Start>d__3.MoveNext, after ApplicationApi.Run
-    if (s.gpr.x30.qword!=afterRun && __real_sub_836175ec) return __real_sub_836175ec(s,pc,memory);
+__attribute__((weak)) Memory *GAME_REAL(836175ec)(State &,addr_t,Memory *);
+Memory *GAME_WRAP(836175ec)(State &s,addr_t pc,Memory *memory) {
+    constexpr addr_t afterRun=GAME_PC(8279ac04); // in Restarter.<Start>d__3.MoveNext, after ApplicationApi.Run
+    if (s.gpr.x30.qword!=afterRun && GAME_REAL(836175ec)) return GAME_REAL(836175ec)(s,pc,memory);
     std::fputs("Absent SDKs: AdjustUtility$$Initialize skipped on the way back to the title\n",stderr);
     s.gpr.pc.qword=s.gpr.x30.qword;
     return memory;

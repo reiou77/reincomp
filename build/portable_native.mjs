@@ -14,6 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {compileWindows} from "../recompiler/native/compile.mjs";
+import portableKit from "./portable_kit.cjs";
 
 function options(argv) {
   const [site, apk, master, out, tools, count, digest, ...rest] = argv;
@@ -40,7 +41,7 @@ async function main() {
   await fs.promises.mkdir(work, {recursive:true});
   const partial = path.join(work, "player.partial");
   await fs.promises.rm(partial, {force:true});
-  const result = await compileWindows({kit:path.join(a.site, "windows"), apk:a.apk, master:a.master, output:partial,
+  const result = await compileWindows({kit:path.join(a.site, portableKit(a.site, a.apk)), apk:a.apk, master:a.master, output:partial,
     toolsDir:a.tools, work, workers:a.jobs, linker:a.linker, check:a.check, shards:a.shards});
   if (a.digest !== "new" && result !== a.digest)
     throw Error("Source-built EXE differs from the release. SHA-256 " + result + ". Candidate retained at " + partial);

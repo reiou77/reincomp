@@ -44,7 +44,7 @@ func releaseSources() updateSources {
 		"https://raw.githubusercontent.com/veritr1x/reincomp/", "https://github.com/veritr1x/reincomp/releases/download/"}
 }
 
-var linuxAsset = regexp.MustCompile(`^reincomp-linux-x86_64-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz$`)
+var linuxAsset = regexp.MustCompile("^" + regexp.QuoteMeta(linuxPrefix) + `[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz$`)
 
 // checkLinuxRelease finds the newest reincomp release and, when Bunker's site
 // builds Linux installations of it, the runtime archive it pins. The archive's
@@ -69,18 +69,32 @@ func checkLinuxRelease(ctx context.Context, current string, client *http.Client)
 		ReincompVersion, BunkerVersion, Asset, SHA256 string
 		Size                                          int64
 	}
-	var feed struct{ LinuxRelease pin }
+	var feed struct {
+		LinuxRelease pin
+		JP           struct{ LinuxRelease pin }
+	}
 	if err := readReleaseJSON(ctx, client, from.site+"version.json", &feed, ""); err != nil {
 		return release, nil
 	}
 	site := feed.LinuxRelease
+	if gameRegion == "jp" {
+		site = feed.JP.LinuxRelease
+	}
 	if site.ReincompVersion != release.Version || !releaseTag.MatchString(site.BunkerVersion) || !updateHash.MatchString(site.SHA256) ||
-		site.Asset != "reincomp-linux-x86_64-"+release.Version+".tar.gz" || site.Size <= 0 {
+		site.Asset != linuxPrefix+release.Version+".tar.gz" || site.Size <= 0 {
 		return release, nil
 	}
-	var lock struct{ LinuxRuntime pin }
-	if err := readReleaseJSON(ctx, client, from.tagged+github.Tag+"/release.lock.json", &lock, ""); err != nil ||
-		lock.LinuxRuntime.SHA256 != site.SHA256 || lock.LinuxRuntime.Asset != site.Asset || lock.LinuxRuntime.BunkerVersion != site.BunkerVersion {
+	var lock struct {
+		LinuxRuntime pin
+		JP           struct{ LinuxRuntime pin }
+	}
+	if err := readReleaseJSON(ctx, client, from.tagged+github.Tag+"/release.lock.json", &lock, ""); err != nil {
+		return release, nil
+	}
+	if gameRegion == "jp" {
+		lock.LinuxRuntime = lock.JP.LinuxRuntime
+	}
+	if lock.LinuxRuntime.SHA256 != site.SHA256 || lock.LinuxRuntime.Asset != site.Asset || lock.LinuxRuntime.BunkerVersion != site.BunkerVersion {
 		return release, nil
 	}
 	release.Bunker, release.Runtime, release.Executable, release.Asset, release.Size = site.BunkerVersion, site.SHA256, site.SHA256, site.Asset, site.Size
@@ -97,6 +111,7 @@ func canUpdateLinux(root string) bool {
 // What a runtime carries for an update: the metadata patch of its game
 // library and the fingerprint of the master data its Bunker release patches to.
 type runtimeUpdate struct {
+	Region   string
 	Metadata struct {
 		Path, SourceSHA256, PatchedSHA256 string
 		Edits                             []struct {
@@ -109,7 +124,7 @@ type runtimeUpdate struct {
 
 // The files an update replaces beside Play.sh, in the order they are moved in.
 // Play.sh is last: it is what makes the new runtime the one in use.
-var linuxUpdateFiles = []string{"global-metadata.dat", masterName, "notices.zip", "Play.sh"}
+var linuxUpdateFiles = []string{"global-metadata.dat", inputMasterName, "notices.zip", "Play.sh"}
 
 func linuxUpdateDir(root string) string { return filepath.Join(at(root).data, "update") }
 
@@ -158,7 +173,8 @@ func linuxUpdate(ctx context.Context, root string, release windowsRelease, progr
 	}
 	var plan runtimeUpdate
 	raw, err := os.ReadFile(filepath.Join(runtimeDir, "tools", "update.json"))
-	if err != nil || json.Unmarshal(raw, &plan) != nil || !updateHash.MatchString(plan.Metadata.PatchedSHA256) || !updateHash.MatchString(plan.MasterTablesSHA256) {
+	if err != nil || json.Unmarshal(raw, &plan) != nil || !updateHash.MatchString(plan.Metadata.PatchedSHA256) || !updateHash.MatchString(plan.MasterTablesSHA256) ||
+		(plan.Region != gameRegion && !(plan.Region == "" && gameRegion == "global")) {
 		return errors.New("This release cannot update an installation in place. Build it in the web builder.")
 	}
 
@@ -171,7 +187,7 @@ func linuxUpdate(ctx context.Context, root string, release windowsRelease, progr
 	progress("Applying Bunker’s master data patch…")
 	patch := exec.CommandContext(ctx, filepath.Join(runtimeDir, "python", "bin", "python3"), "-I", "-X", "utf8", "-B",
 		filepath.Join(runtimeDir, "tools", "run_pods.py"), filepath.Join(runtimeDir, "tools", "patch_master.py"),
-		filepath.Join(root, "original-master.bin.e"), filepath.Join(files, masterName))
+		filepath.Join(root, "original-master.bin.e"), filepath.Join(files, inputMasterName))
 	out, err := patch.Output()
 	if err != nil {
 		var exit *exec.ExitError

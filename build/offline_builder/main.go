@@ -53,12 +53,18 @@ type linuxRelease struct {
 	Size            int64  `json:"size"`
 }
 
+type japaneseRelease struct {
+	WindowsRuntime string       `json:"windowsRuntime"`
+	LinuxRelease   linuxRelease `json:"linuxRelease"`
+}
+
 type manifest struct {
 	Format         int               `json:"format"`
 	Version        string            `json:"version"`
 	BunkerVersion  string            `json:"bunkerVersion"`
 	WindowsRuntime string            `json:"windowsRuntime"`
 	LinuxRelease   linuxRelease      `json:"linuxRelease"`
+	JP             *japaneseRelease  `json:"jp,omitempty"`
 	Files          map[string]string `json:"files"`
 }
 
@@ -107,6 +113,16 @@ func loadManifest(root, expected string) (*manifest, error) {
 	}
 	if m.LinuxRelease.Asset != "" && m.Files["linux/"+m.LinuxRelease.Asset] != m.LinuxRelease.SHA256 {
 		return nil, errors.New("builder.json's Linux runtime does not match its pin")
+	}
+	if jp := m.JP; jp != nil {
+		if jp.WindowsRuntime != "" && m.Files["site/windows-jp/runtime/runtime.json"] != jp.WindowsRuntime {
+			return nil, errors.New("builder.json's Japanese Windows runtime does not match its pin")
+		}
+		if pin := jp.LinuxRelease; pin.Asset != "" && (pin.Asset != "reincomp-linux-jp-x86_64-"+m.Version+".tar.gz" ||
+			pin.ReincompVersion != m.Version || pin.BunkerVersion != m.BunkerVersion ||
+			pin.SHA256 == "" || m.Files["linux/"+pin.Asset] != pin.SHA256) {
+			return nil, errors.New("builder.json's Japanese Linux runtime does not match its pin")
+		}
 	}
 	return &m, nil
 }
@@ -172,7 +188,9 @@ func (b *builder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
 			"version": b.m.Version, "bunkerVersion": b.m.BunkerVersion, "windowsRuntime": b.m.WindowsRuntime,
 			"linuxRelease": b.m.LinuxRelease, "auto": b.auto, "out": b.out,
-			"windows": b.m.WindowsRuntime != "", "linux": b.m.LinuxRelease.Asset != "",
+			"jp":      b.m.JP,
+			"windows": b.m.WindowsRuntime != "" || b.m.JP != nil && b.m.JP.WindowsRuntime != "",
+			"linux":   b.m.LinuxRelease.Asset != "" || b.m.JP != nil && b.m.JP.LinuxRelease.Asset != "",
 		})
 	case r.Method == http.MethodGet && strings.HasPrefix(name, "input/"):
 		file, ok := b.inputs[strings.TrimPrefix(name, "input/")]
@@ -205,7 +223,8 @@ func (b *builder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			b.finish(result{err: errors.New("the build failed")})
 		}
 		w.WriteHeader(http.StatusNoContent)
-	case r.Method == http.MethodPost && (name == "result/windows" || name == "result/linux"):
+	case r.Method == http.MethodPost && (name == "result/windows" || name == "result/linux" ||
+		name == "result/windows-jp" || name == "result/linux-jp"):
 		saved, err := b.save(strings.TrimPrefix(name, "result/"), r.Body)
 		if err != nil {
 			fmt.Println("Could not save the build:", err)
@@ -255,8 +274,20 @@ func (b *builder) save(platform string, body io.Reader) (string, error) {
 	if err := os.MkdirAll(b.out, 0o755); err != nil {
 		return "", err
 	}
-	name := windowsName
-	if platform == "linux" {
+	name, dataName, folder := windowsName, windowsData, linuxFolder
+	asset := b.m.LinuxRelease.Asset
+	if strings.HasSuffix(platform, "-jp") {
+		platform = strings.TrimSuffix(platform, "-jp")
+		if b.m.JP == nil || (platform == "windows" && b.m.JP.WindowsRuntime == "") ||
+			(platform == "linux" && b.m.JP.LinuxRelease.Asset == "") {
+			return "", errors.New("this builder does not include the requested Japanese runtime")
+		}
+		name, dataName = "NierReincarnationJP.exe", "NierReincarnationJP.pak"
+		folder, asset = "NieR Reincarnation JP/", b.m.JP.LinuxRelease.Asset
+		if platform == "linux" {
+			name = "NieR-Reincarnation-JP-Linux-x86_64.tar"
+		}
+	} else if platform == "linux" {
 		name = linuxName
 	}
 	target := filepath.Join(b.out, name)
@@ -280,8 +311,7 @@ func (b *builder) save(platform string, body io.Reader) (string, error) {
 		return "", errors.New("the browser sent an incomplete build")
 	}
 	if platform == "linux" {
-		asset := b.m.LinuxRelease.Asset
-		if err := appendTar(f, n, linuxFolder+asset, filepath.Join(b.root, "linux", asset)); err != nil {
+		if err := appendTar(f, n, folder+asset, filepath.Join(b.root, "linux", asset)); err != nil {
 			return "", err
 		}
 	} else {
@@ -290,7 +320,7 @@ func (b *builder) save(platform string, body io.Reader) (string, error) {
 			return "", errors.New("the browser did not send a Windows executable")
 		}
 		if start, ok := packageStart(f, n); ok {
-			data := filepath.Join(b.out, windowsData)
+			data := filepath.Join(b.out, dataName)
 			if err := writeData(f, start, n-start, data); err != nil {
 				return "", err
 			}
@@ -420,8 +450,8 @@ func run() error {
 	if runtime.GOOS != "windows" {
 		platform = "linux"
 	}
-	apk := flag.String("apk", "", "the original Global 3.7.1 ARM64 APK; with --master, builds without a window")
-	master := flag.String("master", "", "the original master data, 20240404193219.bin.e")
+	apk := flag.String("apk", "", "the original 3.7.1 ARM64 APK, Global or Japanese when included")
+	master := flag.String("master", "", "matching original master data (Global 20240404193219.bin.e or JP 20240405123139.bin.e)")
 	flag.StringVar(&platform, "platform", platform, "what to build: windows or linux")
 	out := flag.String("out", filepath.Join(root, "output"), "the folder the build is saved in")
 	browser := flag.String("browser", "", "the Chromium-based browser a command-line build runs in (default: Edge, Chrome or Chromium)")

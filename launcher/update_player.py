@@ -109,16 +109,24 @@ def rebuild(root, output, version, manifest_hash, base=SITE, cancel=None, expect
         raise ValueError("Invalid launcher origin")
     if not SHA.fullmatch(manifest_hash):
         raise ValueError("Invalid Windows runtime digest")
-    runtime_bytes = fetch(base, "windows/runtime/runtime.json", CHUNK, manifest_hash)
+    region = "jp" if root.name == ".bunker-player-jp" else "global"
+    # Keep the private worker's URLs stable. Only the verified upstream kit
+    # differs between editions. Both use the same Bunker notices.
+    def remote(key):
+        if region == "jp" and key.startswith("windows/"):
+            return "windows-jp/" + key[len("windows/"):]
+        return key
+
+    runtime_bytes = fetch(base, remote("windows/runtime/runtime.json"), CHUNK, manifest_hash)
     runtime = json.loads(runtime_bytes)
     expected = runtime["sourceExeSHA256"]
     if expected_exe is not None and expected != expected_exe:
         raise ValueError("The Windows runtime does not match the published reincomp player")
     if not SHA.fullmatch(expected) or not SHA.fullmatch(runtime["kitSHA256"]):
         raise ValueError("Invalid Windows release manifest")
-    kit_bytes = fetch(base, "windows/kit.json", CHUNK, runtime["kitSHA256"])
+    kit_bytes = fetch(base, remote("windows/kit.json"), CHUNK, runtime["kitSHA256"])
     kit = json.loads(kit_bytes)
-    if kit["bunkerVersion"] != version or kit.get("preparedRuntimeFormat") != 1:
+    if kit["bunkerVersion"] != version or kit.get("preparedRuntimeFormat") != 1 or kit.get("region", "global") != region:
         raise ValueError("The Windows kit does not match this release")
     files = {"windows/" + key: digest for key, digest in kit["files"].items()
              if re.fullmatch(r"[\w.+/-]+", key) and ".." not in key.split("/") and SHA.fullmatch(digest)}
@@ -180,7 +188,7 @@ try {
                         self.reply(200, os.fstat(src.fileno()).st_size, "application/octet-stream")
                         shutil.copyfileobj(src, self.wfile, CHUNK)
                     return
-                body = memory[key] if key in memory else fetch(base, key, 128 * CHUNK, files.get(key))
+                body = memory[key] if key in memory else fetch(base, remote(key), 128 * CHUNK, files.get(key))
                 mime = ("application/javascript" if key.endswith((".js", ".mjs")) else
                         "text/html" if not key else mimetypes.guess_type(key)[0] or "application/octet-stream")
                 self.reply(200, len(body), mime)
@@ -297,9 +305,7 @@ def restore_player_name(old, exe):
         os.rename(recovery, exe)
 
 
-def swap_player(stage, exe):
-    old = stage.parent / "old.exe"
-
+def swap_player(stage, exe, old):
     def install():
         # Windows permits moving a running image to a free name. Never replace
         # an existing backup or a file another process created at the target.
@@ -316,8 +322,9 @@ def swap_player(stage, exe):
                 except OSError as recovery_error:
                     raise RuntimeError(f"{rename_error('move new in', install_error)}\n{rollback_error}\n"
                                        f"Original player kept at {old}. {recovery_error}") from recovery_error
-                with contextlib.suppress(OSError):
-                    stage.unlink()
+                if stage.name == "player.exe":
+                    with contextlib.suppress(OSError):
+                        stage.unlink()
                 raise RuntimeError(f"{rename_error('move new in', install_error)}\n{rollback_error}\n"
                                    "The original player was restored.") from rollback_error
             raise
@@ -347,7 +354,43 @@ def split_package(stage):
     return data
 
 
-def apply_update(stage, exe, digest, parent, args, guard=None):
+def check_package_access(current):
+    """Ask Windows for rename access without changing the existing package."""
+    import _winapi
+    import stat
+    if current.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY:
+        raise RuntimeError(f"{current.name} is read-only. Clear Read-only in its Properties and retry the update.")
+    # MoveFileEx can report ACCESS_DENIED for a destination opened without
+    # delete sharing. CreateFile distinguishes this from a permission failure.
+    delete, share_all = 0x10000, 0x7
+    handle = _winapi.CreateFile(str(current), delete, share_all, 0, _winapi.OPEN_EXISTING, 0, 0)
+    _winapi.CloseHandle(handle)
+
+
+def swap_split_player(stage, exe, current, old):
+    data = split_package(stage)
+
+    def install():
+        check_package_access(current)
+        # Keep the old package intact until both executable renames succeed.
+        swap_player(stage, exe, old)
+        try:
+            os.replace(data, current)
+        except OSError as error:
+            # Restore the original pair before waiting on a newly acquired lock.
+            try:
+                swap_player(old, exe, stage)
+            except RuntimeError as rollback:
+                raise RuntimeError(f"{rename_error('replace ' + current.name, error)}\n"
+                                   f"Could not restore the previous launcher from {old}. {rollback}") from rollback
+            if getattr(error, "winerror", None) == 5:
+                check_package_access(current)
+            raise
+
+    retry_rename("replace " + current.name, install)
+
+
+def apply_update(stage, exe, digest, parent, args, guard=None, root=None):
     import ctypes
     from ctypes import wintypes
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -365,22 +408,21 @@ def apply_update(stage, exe, digest, parent, args, guard=None):
         if hashlib.file_digest(f, "sha256").hexdigest() != digest:
             raise ValueError("The staged game update changed")
     current = exe.with_suffix(".pak")
+    old = stage.with_name("old.exe")
     if current.is_file():
-        # A two-file player stays two files. Its data file goes in first: if the executable then cannot be
-        # replaced, the old one installs from the new data and offers this update again.
-        data = split_package(stage)
-        retry_rename("move new data in", lambda: os.replace(data, current))
-    swap_player(stage, exe)
+        swap_split_player(stage, exe, current, old)
+    else:
+        swap_player(stage, exe, old)
     # Clear prior failures only after both renames succeed, before the new
     # launcher can read an old error and display it as the current result.
-    data = exe.parent / ".bunker-player/data"
+    data = (root or exe.parent / ".bunker-player") / "data"
     for name in ("update-error.txt", "last-update-error.log"):
         with contextlib.suppress(OSError):
             (data / name).unlink()
     if guard is not None:
         # CPython's standard streams do not own their underlying descriptors.
         os.close(guard.fileno())
-    if stage.parent.parent == exe.parent and stage.parent.name.startswith(".bunker-update-"):
+    if stage.parent.parent == exe.parent and stage.parent.name.startswith((".bunker-update-", ".bunker-jp-update-")):
         with contextlib.suppress(OSError):
             (stage.parent / "old.exe").unlink()
         with contextlib.suppress(OSError):
@@ -400,10 +442,11 @@ if __name__ == "__main__":
                 os.read(0, 1)
                 cancel.set()
             threading.Thread(target=watch_launcher, daemon=True).start()
-            print("VERIFIED " + rebuild(root, Path(args[0]), args[1], args[2], cancel=cancel,
+            base = "https://veritr1x.github.io/reincomp/" if args[5:] == ["jp-site"] and root.name == ".bunker-player-jp" else SITE
+            print("VERIFIED " + rebuild(root, Path(args[0]), args[1], args[2], cancel=cancel, base=base,
                                         expected_exe=args[3], launcher_origin=args[4]), flush=True)
         elif mode == "apply":
-            apply_update(Path(args[0]), Path(args[1]), args[2], int(args[3]), args[4:], guard=sys.stdin)
+            apply_update(Path(args[0]), Path(args[1]), args[2], int(args[3]), args[4:], guard=sys.stdin, root=root)
         else:
             raise ValueError("Unknown update operation")
     except Exception as error:

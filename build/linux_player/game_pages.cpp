@@ -1,3 +1,4 @@
+#include "../../game/guest.h"
 // The game's own web pages (terms, notices, help) on Linux.
 //
 // The APK shows them through UniWebView, whose Android half is Java. Windows
@@ -25,11 +26,11 @@ P il2cpp_resolve_icall(const char *);
 const char16_t *il2cpp_string_chars(P);
 int32_t il2cpp_string_length(P);
 P il2cpp_string_new(const char *);
-Memory *__real_sub_853395b8(State &,addr_t,Memory *);
-Memory *__real_sub_85343504(State &,addr_t,Memory *);
-Memory *__real_sub_84bc1da8(State &,addr_t,Memory *);
-Memory *__real_sub_84bc1edc(State &,addr_t,Memory *);
-Memory *__real_sub_84bc1efc(State &,addr_t,Memory *);
+Memory *GAME_REAL(853395b8)(State &,addr_t,Memory *);
+Memory *GAME_REAL(85343504)(State &,addr_t,Memory *);
+Memory *GAME_REAL(84bc1da8)(State &,addr_t,Memory *);
+Memory *GAME_REAL(84bc1edc)(State &,addr_t,Memory *);
+Memory *GAME_REAL(84bc1efc)(State &,addr_t,Memory *);
 }
 
 BunkerViewLink *window;
@@ -170,26 +171,26 @@ Memory *java(State &s,addr_t pc,Memory *memory,Result result) {
 // translated object. A tail call is a direct jump that never consults the
 // dispatch table, so the linker also points those references here (--wrap).
 extern "C" {
-Memory *__wrap_sub_853395b8(State &s,addr_t pc,Memory *memory) {  // AndroidJavaClass..ctor(string)
-    if (s.gpr.x30.qword!=0x8371a270) return __real_sub_853395b8(s,pc,memory);
+Memory *GAME_WRAP(853395b8)(State &s,addr_t pc,Memory *memory) {  // AndroidJavaClass..ctor(string)
+    if (s.gpr.x30.qword!=GAME_PC(8371a270)) return GAME_REAL(853395b8)(s,pc,memory);
     javaClass=reinterpret_cast<P>(s.gpr.x0.qword);
     trace("Java class left unbuilt");
     s.gpr.pc.qword=s.gpr.x30.qword;
     return memory;
 }
-Memory *__wrap_sub_85343504(State &s,addr_t pc,Memory *memory) {  // CallStatic(string, object[])
-    return java<__real_sub_85343504>(s,pc,memory,[](State &,const Answer &){});
+Memory *GAME_WRAP(85343504)(State &s,addr_t pc,Memory *memory) {  // CallStatic(string, object[])
+    return java<GAME_REAL(85343504)>(s,pc,memory,[](State &,const Answer &){});
 }
-Memory *__wrap_sub_84bc1da8(State &s,addr_t pc,Memory *memory) {  // CallStatic<bool>
-    return java<__real_sub_84bc1da8>(s,pc,memory,[](State &s,const Answer &a){ s.gpr.x0.qword=a.flag; });
+Memory *GAME_WRAP(84bc1da8)(State &s,addr_t pc,Memory *memory) {  // CallStatic<bool>
+    return java<GAME_REAL(84bc1da8)>(s,pc,memory,[](State &s,const Answer &a){ s.gpr.x0.qword=a.flag; });
 }
-Memory *__wrap_sub_84bc1edc(State &s,addr_t pc,Memory *memory) {  // CallStatic<string>
-    return java<__real_sub_84bc1edc>(s,pc,memory,[](State &s,const Answer &a){
+Memory *GAME_WRAP(84bc1edc)(State &s,addr_t pc,Memory *memory) {  // CallStatic<string>
+    return java<GAME_REAL(84bc1edc)>(s,pc,memory,[](State &s,const Answer &a){
         s.gpr.x0.qword=reinterpret_cast<uint64_t>(il2cpp_string_new(a.text.c_str()));
     });
 }
-Memory *__wrap_sub_84bc1efc(State &s,addr_t pc,Memory *memory) {  // CallStatic<float>
-    return java<__real_sub_84bc1efc>(s,pc,memory,[](State &s,const Answer &a){ std::memcpy(&s.simd.v[0],&a.number,sizeof a.number); });
+Memory *GAME_WRAP(84bc1efc)(State &s,addr_t pc,Memory *memory) {  // CallStatic<float>
+    return java<GAME_REAL(84bc1efc)>(s,pc,memory,[](State &s,const Answer &a){ std::memcpy(&s.simd.v[0],&a.number,sizeof a.number); });
 }
 }
 
@@ -200,11 +201,11 @@ void installLinuxGamePages(BunkerViewLink &view,const unsigned &offset) {
     // exist; the Java class is left unbuilt and its calls are answered here.
     // These entries are shared with the game's other Java users, which keep
     // the original.
-    recomp::AddGuestDirectEntry(0x853395b8,__wrap_sub_853395b8);
-    recomp::AddGuestDirectEntry(0x85343504,__wrap_sub_85343504);
-    recomp::AddGuestDirectEntry(0x84bc1da8,__wrap_sub_84bc1da8);
-    recomp::AddGuestDirectEntry(0x84bc1edc,__wrap_sub_84bc1edc);
-    recomp::AddGuestDirectEntry(0x84bc1efc,__wrap_sub_84bc1efc);
+    recomp::AddGuestDirectEntry(GAME_PC(853395b8),GAME_WRAP(853395b8));
+    recomp::AddGuestDirectEntry(GAME_PC(85343504),GAME_WRAP(85343504));
+    recomp::AddGuestDirectEntry(GAME_PC(84bc1da8),GAME_WRAP(84bc1da8));
+    recomp::AddGuestDirectEntry(GAME_PC(84bc1edc),GAME_WRAP(84bc1edc));
+    recomp::AddGuestDirectEntry(GAME_PC(84bc1efc),GAME_WRAP(84bc1efc));
 }
 
 // Unity's main thread, once a frame: what the window reported goes to the game.
@@ -232,8 +233,8 @@ void deliverLinuxGamePages() {
 std::function<void(State &)> bindLinuxGamePages(std::string_view name,void *fn) {
     if (name!="UnityEngine.Application::get_platform" || !fn) return {};
     return [read=reinterpret_cast<int(*)()>(fn)](State &s){
-        if (s.gpr.x30.qword==0x8371a1ec) trace("platform read by the static constructor");
-        s.gpr.x0.qword=s.gpr.x30.qword==0x8371a1ec ? 11 : uint32_t(read());
+        if (s.gpr.x30.qword==GAME_PC(8371a1ec)) trace("platform read by the static constructor");
+        s.gpr.x0.qword=s.gpr.x30.qword==GAME_PC(8371a1ec) ? 11 : uint32_t(read());
     };
 }
 

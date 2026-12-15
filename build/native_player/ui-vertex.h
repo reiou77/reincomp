@@ -1,8 +1,9 @@
+#include "../../game/guest.h"
 // Unity 2019 VertexHelper.AddVert appends to eight List<T> instances, one
 // per vertex attribute. Only the initialized, allocation-free path runs here.
 namespace ui_vertex {
-extern "C" Memory *sub_853c7cb8(State &,addr_t,Memory *);
-constexpr addr_t addVert = 0x853c7cb8;
+extern "C" Memory *GAME_SUB(853c7cb8)(State &,addr_t,Memory *);
+constexpr addr_t addVert = GAME_PC(853c7cb8);
 
 template<class T> static T load(addr_t address) {
     T value;
@@ -69,18 +70,18 @@ static bool appendInitialized(State &state,addr_t helper) {
 static Memory *append(State &state,addr_t pc,Memory *memory) {
     const addr_t helper=state.gpr.x0.qword;
     // Let both pinned IL2CPP methods initialize their metadata normally.
-    if(GetCurrentThreadId()!=owner || !helper || !(load<uint8_t>(0x879a4281)&1) ||
-       !(load<uint8_t>(0x879a427a)&1) || !load<uint8_t>(helper+0x58) ||
+    if(GetCurrentThreadId()!=owner || !helper || !(load<uint8_t>(GAME_PC(879a4281))&1) ||
+       !(load<uint8_t>(GAME_PC(879a427a))&1) || !load<uint8_t>(helper+0x58) ||
        !appendInitialized(state,helper))
-        return sub_853c7cb8(state,pc,memory);
+        return GAME_SUB(853c7cb8)(state,pc,memory);
     state.gpr.pc.qword=state.gpr.x30.qword;
     return memory;
 }
 
 // Image.AddQuad(VertexHelper, Vector2, Vector2, Color32, Vector2, Vector2)
 // emits four vertices and two triangles for a section of a sliced sprite.
-extern "C" Memory *sub_84888d04(State &,addr_t,Memory *);
-constexpr addr_t addQuad=0x84888d04;
+extern "C" Memory *GAME_SUB(84888d04)(State &,addr_t,Memory *);
+constexpr addr_t addQuad=GAME_PC(84888d04);
 
 static addr_t initializedStatics(addr_t typePointer) {
     const auto slot=load<addr_t>(typePointer);
@@ -127,14 +128,14 @@ static Memory *appendQuad(State &state,addr_t pc,Memory *memory) {
     if(GetCurrentThreadId()==owner && helper && load<uint8_t>(helper+0x58)){
         // Defer to the original until get_currentVertCount, InitializeListIfRequired,
         // the AddVert overloads, AddTriangle and Vector2.get_zero have initialized.
-        const addr_t flags[]{0x879a427d,0x879a427a,0x879a4281,0x879a4282,0x879a4283,0x879a4284,0x879a0ef3};
-        for(auto flag:flags)if(!(load<uint8_t>(flag)&1))return sub_84888d04(state,pc,memory);
-        const auto zero=initializedStatics(0x873841b8),defaults=initializedStatics(0x87317b98);
+        const addr_t flags[]{GAME_PC(879a427d),GAME_PC(879a427a),GAME_PC(879a4281),GAME_PC(879a4282),GAME_PC(879a4283),GAME_PC(879a4284),GAME_PC(879a0ef3)};
+        for(auto flag:flags)if(!(load<uint8_t>(flag)&1))return GAME_SUB(84888d04)(state,pc,memory);
+        const auto zero=initializedStatics(GAME_PC(873841b8)),defaults=initializedStatics(GAME_PC(87317b98));
         if(zero && defaults && appendInitializedQuad(state,helper,zero,defaults)){
             state.gpr.pc.qword=state.gpr.x30.qword;
             return memory;
         }
     }
-    return sub_84888d04(state,pc,memory);
+    return GAME_SUB(84888d04)(state,pc,memory);
 }
 }

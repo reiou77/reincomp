@@ -1,4 +1,5 @@
 #pragma once
+#include "../../game/guest.h"
 #include "../../runtime/cooperative_poll.h"
 #include <array>
 #include <atomic>
@@ -8,10 +9,10 @@
 // repeatedly compare the same types along long hash probe chains. The caller
 // still owns the table lock, computes the hash and reads the managed result.
 // Hint only a bucket number, never an object, metadata or storage pointer.
-extern "C" Memory *sub_825a19fc(State &, addr_t, Memory *);
+extern "C" Memory *GAME_SUB(825a19fc)(State &, addr_t, Memory *);
 namespace reflection_lookup {
-constexpr addr_t findBucket = 0x825a19fc;
-constexpr addr_t lookupReturn = 0x825a199c;
+constexpr addr_t findBucket = GAME_PC(825a19fc);
+constexpr addr_t lookupReturn = GAME_PC(825a199c);
 
 inline Memory *find(State &s, addr_t pc, Memory *memory) {
     const auto table = s.gpr.x0.qword, key = s.gpr.x1.qword;
@@ -19,9 +20,9 @@ inline Memory *find(State &s, addr_t pc, Memory *memory) {
     // keys. Insertions and the empty/deleted key tags use the original.
     if (s.gpr.x30.qword != lookupReturn || __bunker_guest_poll_requested() ||
         !table || !key || __remill_read_memory_32(memory, key))
-        return sub_825a19fc(s, pc, memory);
+        return GAME_SUB(825a19fc)(s, pc, memory);
     const auto type = __remill_read_memory_64(memory, key + 8);
-    if (!type) return sub_825a19fc(s, pc, memory);
+    if (!type) return GAME_SUB(825a19fc)(s, pc, memory);
 
     static std::array<std::atomic<uint32_t>, 1024> hints{};
     auto &hint = hints[((type >> 3) ^ (type >> 13) ^ (type >> 23)) % hints.size()];
@@ -39,7 +40,7 @@ inline Memory *find(State &s, addr_t pc, Memory *memory) {
             return memory;
         }
     }
-    auto *result = sub_825a19fc(s, pc, memory);
+    auto *result = GAME_SUB(825a19fc)(s, pc, memory);
     if (s.gpr.pc.qword == lookupReturn && s.gpr.x1.qword == UINT64_MAX && s.gpr.x0.qword < UINT32_MAX)
         hint.store(uint32_t(s.gpr.x0.qword) + 1, std::memory_order_relaxed);
     return result;

@@ -12,9 +12,37 @@ async function hash(blob){
   return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
 }
 
+// Pinned independently of file names and of the downloaded game plan. The
+// native compiler uses the same checks. See game/regions.json.
+export const profiles = {
+  global: {
+    label:"Global", masterName:"20240404193219.bin.e",
+    apkSHA256:"9ded0797ee607b6892b531ba3a02f4c4510774f5fe098ccada78ccff881c9209",
+    masterSHA256:"60555788242de9a0580b0d86f6d109d67bd9cabd16d7bcda9b9a99745f270778",
+    patchedMasterSHA256:"6cd8c5e65e0ba6ec720596904d95b32da82960c07c097b38378ae9f0158f4fc1",
+    masterTablesSHA256:"b73f602bf08c80f0ee8daa4889ec833d427165f65fdf10bfde17da3dad5d2eb6"
+  },
+  jp: {
+    label:"Japanese", masterName:"20240405123139.bin.e",
+    apkSHA256:"25b6326c610290dd1f581fc3b41e60efb1126172aae45804d5345caa0b653609",
+    masterSHA256:"13730fb40bafaeace7a4eedb3dc9029200bac3ccdc334035bb6d2aebc2209b69",
+    patchedMasterSHA256:"78c4c3818e03ebd724484ff03665cd5fe01fec42a9ab5687e610f9523eda912f",
+    masterTablesSHA256:"6e4ff560b559fa81886010c7c79717083bcb5cf2d5d906255f1e6f9ab2b9903d"
+  }
+};
+
+export function verifyDigests(apk,master,plan) {
+  const region=plan.region ?? "global", profile=profiles[region];
+  if(!Object.hasOwn(profiles,region) || plan.apkSHA256!==profile.apkSHA256 ||
+     (region==="jp" && plan.masterSHA256!==profile.masterSHA256))
+    throw Error("The game plan is for an unsupported release.");
+  if(apk!==profile.apkSHA256)throw Error("This runtime needs the original "+profile.label+" 3.7.1 ARM64 APK.");
+  if(master!==profile.masterSHA256)throw Error(profile.label+" APK detected. Choose the original "+profile.masterName+".");
+  return profile;
+}
+
 export async function verifyOriginalInputs(apk,master,plan){
-  if(await hash(apk)!==plan.apkSHA256 || await hash(master)!=="60555788242de9a0580b0d86f6d109d67bd9cabd16d7bcda9b9a99745f270778")
-    throw Error("Choose the original Global APK and April 2024 master data.");
+  return verifyDigests(await hash(apk),await hash(master),plan);
 }
 
 export async function buildObjects({apk,master,log,progress,workers}){

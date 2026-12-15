@@ -3,6 +3,11 @@
 The Go launcher starts the packaged Windows player, Bunker's Lunar Tear
 server and Pod Programs. Closing the game stops the local services.
 
+The portable player uses `.bunker-player` on Windows and `.reincomp` on Linux.
+[Japanese builds](../docs/japanese-desktop.md) use `.bunker-player-jp` and
+`.reincomp-jp` for the same paths. Their Go build tag is `reincomp_jp`.
+Each launcher accepts updates for its own edition only.
+
 ## Release folder
 
 ```
@@ -17,7 +22,9 @@ reincomp/
 ```
 
 Supply the APK, master data and asset archive to `build/from_apk.py`. Run
-the resulting `reincomp.exe`. Use `-render 3840x2160 -fullscreen` to start
+the resulting `reincomp.exe`. The JP installation under `reincomp-jp`
+stores the folders listed above in `.bunker-player-jp` beside the EXE and PAK.
+Use `-render 3840x2160 -fullscreen` to start
 fullscreen at 4K. Alt+Enter toggles the mode while playing.
 
 ## Importing the game files
@@ -25,7 +32,7 @@ fullscreen at 4K. Alt+Enter toggles the mode while playing.
 The launcher looks for an installed revision and master data beside the player.
 Use `-assets <folder>` to point it at an existing Bunker installation elsewhere.
 When resources are missing, Windows opens Bunker's System, Play and Programs
-screen. Select **Choose** under **Game files** to copy an extracted Global
+screen. Select **Choose** under **Game files** to copy an extracted
 Android folder, use it in place, open a `.7z` or `.zip`, or enter an HTTP or
 HTTPS link to the archive. Using a local folder in place saves disk space.
 Keep that folder on its drive while playing. The launcher can also pick up
@@ -86,6 +93,12 @@ The launcher uses its existing WebView2 runtime to rebuild the release with the 
 in the installation, verifies the executable against reincomp's tagged SHA-256,
 then restarts it in place. Imported resources, saves and settings stay in their
 existing folders. An offline startup can still enter the game.
+
+Windows updates need write access to the game folder. For a two-file installation,
+keep the `.exe` and `.pak` together. If another program briefly holds either
+file open, the updater retries. If the package is read-only, clear **Read-only**
+in its Properties. If an update fails again, reopen the launcher and check
+`.bunker-player/data/last-update-error.log` before the next successful update.
 
 ## The Bunker in the game (Ctrl+B)
 

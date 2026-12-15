@@ -12,7 +12,8 @@ import tarfile
 import tempfile
 
 from bunker_runtime import add_bunker, check
-from stage import FIREBASE_LINUX_SHA256, GRPC_LINUX_SHA256, UNITY_FILES
+from stage import FIREBASE_LINUX_SHA256, GRPC_LINUX_SHA256, UNITY_FILES, check_assembly
+import game_regions
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -41,7 +42,13 @@ def package(args):
     if args.server and digest(args.server) != lock["server"]["linux-x86_64"]["sha256"]:
         raise ValueError(f"Unexpected upstream Bunker server: {args.server}")
     args.out.mkdir(parents=True, exist_ok=True)
-    name = f"reincomp-linux-x86_64-{version}.tar.gz"
+    plan = json.loads(args.game_plan.read_bytes())
+    region = game_regions.identify(plan["apkSHA256"])
+    if plan.get("region", "global") != region:
+        raise ValueError("Game plan region does not match its APK")
+    check_assembly(args.stage / "GameAssembly.so", region)
+    suffix = "-jp" if region == "jp" else ""
+    name = f"reincomp-linux{suffix}-x86_64-{version}.tar.gz"
     target = args.out / name
     with tempfile.TemporaryDirectory(dir=args.out) as tmp:
         work = Path(tmp)
@@ -115,7 +122,7 @@ def package(args):
         pin = dict(reincompVersion=version, bunkerVersion=lock["release"].removeprefix("v"),
                    asset=name, sha256=digest(packed), size=packed.stat().st_size)
         packed.replace(target)
-        (args.out / "linux-release.json").write_text(json.dumps(pin, indent=2) + "\n")
+        (args.out / f"linux{suffix}-release.json").write_text(json.dumps(pin, indent=2) + "\n")
         print(json.dumps(pin), flush=True)
 
 

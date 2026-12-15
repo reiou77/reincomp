@@ -47,7 +47,8 @@ grep -q 'title_now\.c' "$here/../CMakeLists.txt" && grep -q 'linuxTitleFrame(res
 # Issue 23: the return to the title unloads the transition scene (restart_scene.cpp, wrapped at link).
 g++ -std=c++17 -O2 -w -DADDRESS_SIZE_BITS=64 -I"$here/../../../third_party/remill-include" -I"$here/../../../runtime"     "$here/test_restart_scene.cpp" "$here/../restart_scene.cpp" -o "$out/restart_scene"
 "$out/restart_scene" 2>/dev/null
-grep -q 'restart_scene\.cpp' "$here/../CMakeLists.txt" && grep -q -- '--wrap=sub_836175ec' "$here/../CMakeLists.txt" ||
+grep -q 'restart_scene\.cpp' "$here/../CMakeLists.txt" && grep -q 'foreach(entry .*836175ec' "$here/../CMakeLists.txt" &&
+    grep -Fq -- '--wrap=sub_${entry}' "$here/../CMakeLists.txt" ||
     { echo "FAIL the player does not build or link restart_scene.cpp's wrap"; exit 1; }
 # Bunker's game-code fixes in the library the lift reads (needs the Global libil2cpp.so).
 if [ -n "${REINCOMP_TEST_IL2CPP:-}" ]; then

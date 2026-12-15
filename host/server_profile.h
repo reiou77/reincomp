@@ -1,4 +1,5 @@
 #pragma once
+#include "../game/guest.h"
 // Private-server client profile for the Windows bootstrap (--server-profile).
 //
 // These are host equivalents of the Android build's client changes in
@@ -115,23 +116,23 @@ struct Override {
 // the bootstrap verifies the libil2cpp SHA-256 these RVAs belong to.
 inline const std::vector<Override> &EntryOverrides() {
   static const std::vector<Override> overrides = {
-      {0x835c8670, "ToNativeCredentials returns null: insecure gRPC channel",
+      {GAME_PC(835c8670), "ToNativeCredentials returns null: insecure gRPC channel",
        [](State &s) { s.gpr.x0.qword = 0; }},
-      {0x8279410c, "HandleNet.Encrypt returns the payload unchanged",
+      {GAME_PC(8279410c), "HandleNet.Encrypt returns the payload unchanged",
        [](State &s) { s.gpr.x0.qword = s.gpr.x1.qword; }},
-      {0x8279420c, "HandleNet.Decrypt returns the received message unchanged",
+      {GAME_PC(8279420c), "HandleNet.Decrypt returns the received message unchanged",
        [](State &s) { s.gpr.x0.qword = s.gpr.x1.qword; }},
-      {0x84c27038, "OctoManager.Internal.GetListAes returns false: plain list.bin",
+      {GAME_PC(84c27038), "OctoManager.Internal.GetListAes returns false: plain list.bin",
        [](State &s) { s.gpr.x0.qword = 0; }},
-      {0x8282ce78, "Purchaser.IsExistProduct returns true",
+      {GAME_PC(8282ce78), "Purchaser.IsExistProduct returns true",
        [](State &s) { s.gpr.x0.qword = 1; }},
       // Unity IAP's Google Play module needs com.android.billingclient, which
       // has no host here: initialization never reaches OnInitialized or
       // OnInitializeFailed, so the awaited task never completes. Return a
       // default (already completed) UniTask {source=null, token=0} in x0/x1.
-      {0x82830e68, "Purchaser.InitializeAndroid returns a completed UniTask: no store",
+      {GAME_PC(82830e68), "Purchaser.InitializeAndroid returns a completed UniTask: no store",
        [](State &s) { s.gpr.x0.qword = 0; s.gpr.x1.qword = 0; }},
-      {0x82f11900, "TitleScreen.InitializeMenuButton returns: no end-of-service menu hiding",
+      {GAME_PC(82f11900), "TitleScreen.InitializeMenuButton returns: no end-of-service menu hiding",
        [](State &) {}},
   };
   return overrides;

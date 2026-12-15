@@ -21,6 +21,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 NATIVE = HERE.parent / "native_player"
 sys.path.insert(0, str(HERE.parent))
+import game_regions
 from native_release import add_desktop_pages, archive_sources, cage_exit_overlay, checked_archive_import, prepare_story_challenges
 
 SKIP = shutil.ignore_patterns("__pycache__", "*.py[co]")
@@ -72,6 +73,10 @@ def add_bunker(runtime, bunker, work, wheels=None, go=None, window=None, game_pl
     if "v" + version != release:
         raise ValueError(f"The Bunker checkout is {version}; bunker.lock.json pins {release}")
     env = {**os.environ, "GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0"}
+    plan = json.loads(game_plan.read_text()) if game_plan else None
+    region = game_regions.identify(plan["apkSHA256"]) if plan else "global"
+    if plan and plan.get("region", "global") != region:
+        raise ValueError("Game plan region does not match its APK")
 
     def build(output, *what, cwd, overlay=None):
         subprocess.run([go, "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w",
@@ -79,7 +84,8 @@ def add_bunker(runtime, bunker, work, wheels=None, go=None, window=None, game_pl
                        cwd=cwd, env=env, check=True)
         output.chmod(0o755)
 
-    build((runtime / "launcher").resolve(), ".", cwd=ROOT / "launcher")
+    tags = ["-tags=reincomp_jp"] if region == "jp" else []
+    build((runtime / "launcher").resolve(), *tags, ".", cwd=ROOT / "launcher")
 
     # The helper is the Windows one: the Archive's converters and the checked imports.
     work = work.resolve()
@@ -99,11 +105,15 @@ def add_bunker(runtime, bunker, work, wheels=None, go=None, window=None, game_pl
     if game_plan:
         # What Update and restart needs to make this release's game data from the player's own files:
         # the metadata patch of the browser kit's game plan and the web builder's master data fingerprint.
-        tables = re.search(r'tables!=="([0-9a-f]{64})"', (ROOT / "recompiler/web/master-worker.js").read_text(encoding="utf-8"))
-        metadata = json.loads(game_plan.read_text())["metadata"]
-        if not tables or not re.fullmatch(r"[0-9a-f]{64}", metadata["patchedSHA256"]):
+        profile = game_regions.PROFILES[region]
+        tables = profile["masterTablesSHA256"]
+        metadata = plan["metadata"]
+        if metadata["sourceSHA256"] != profile["metadataSHA256"] or not re.fullmatch(r"[0-9a-f]{64}", metadata["patchedSHA256"]):
             raise ValueError("Unexpected game plan or master data fingerprint")
-        (tools / "update.json").write_text(json.dumps({"metadata": metadata, "masterTablesSHA256": tables[1]}))
+        update = {"metadata": metadata, "masterTablesSHA256": tables}
+        if region == "jp":
+            update["region"] = region
+        (tools / "update.json").write_text(json.dumps(update))
         shutil.copyfile(ROOT / "recompiler/web/master_digest.py", tools / "master_digest.py")
     for src in (HERE / "run_pods.py", HERE / "patch_master.py", *(NATIVE / name for name in (
             "desktop_services.py", "desktop_display.py", "resource_setup.py", "resource-setup.html", "resource-setup.css"))):

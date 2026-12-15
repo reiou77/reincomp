@@ -13,13 +13,11 @@ from zipfile import ZIP_DEFLATED, ZipFile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent))
-from portable_inputs import KIT, NOTICES, PORTABLE, RELEASE, digest, download
+from portable_inputs import NOTICES, RELEASE, digest, download
+from desktop_release import VERSION, check_region, desktop_release, local_runtime
+from game_regions import PROFILES
 from webview2 import bootstrapper, bundle as bundle_webview2
 
-VERSION = (ROOT / "launcher/VERSION").read_text().strip()
-LINUX = json.loads((ROOT / "release.lock.json").read_bytes())["linuxRuntime"]
-MASTER_HASH = "60555788242de9a0580b0d86f6d109d67bd9cabd16d7bcda9b9a99745f270778"
-PAGES = "https://veritr1x.github.io/bunker/windows/runtime/"
 WHEELS = {
     "4d/ec/fd869e2567cc9c01278a736cfd1697941ba0d4b81a43e0aa2e8d71dab208/msgpack-1.1.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl":
         "a494554874691720ba5891c9b0b39474ba43ffb1aaf32a5dac874effb1619e1a",
@@ -36,7 +34,7 @@ def public_file(cache, item, base, local=None):
     return download(cache, item, base)
 
 
-def windows(folder, kit, cache, site):
+def windows(folder, kit, cache, site, release):
     description = json.loads(kit.read("player.json"))
     with tempfile.TemporaryFile() as merged:
         for name, sha in description["parts"]:
@@ -48,16 +46,18 @@ def windows(folder, kit, cache, site):
             for name in ["launcher.exe", *description["members"]]:
                 files.extract(name, folder)
     (folder / "game/GameAssembly.dll").rename(folder / "setup/GameAssembly.template")
-    (folder / "game/windows-version.txt").write_text(PORTABLE["bunkerVersion"] + "\n")
-    runtime = public_file(cache, ("runtime.json", PORTABLE["runtimeManifestSHA256"]), PAGES,
-                          site and site / "windows/runtime/runtime.json")
+    portable = release["portable"]
+    local = local_runtime(site, release)
+    (folder / "game/windows-version.txt").write_text(portable["bunkerVersion"] + "\n")
+    runtime = public_file(cache, ("runtime.json", portable["runtimeManifestSHA256"]), release["pages"],
+                          local and local / "runtime.json")
     info = json.loads(runtime.read_bytes())
-    if info["sourceExeSHA256"] != PORTABLE["sha256"] or info["kitSHA256"] != hashlib.sha256(kit.read("kit.json")).hexdigest():
+    if info["sourceExeSHA256"] != portable["sha256"] or info["kitSHA256"] != hashlib.sha256(kit.read("kit.json")).hexdigest():
         raise ValueError("The Windows runtime and browser kit must match the tagged player.")
     with tempfile.TemporaryFile() as packed:
         for i, part in enumerate(info["parts"], 1):
             name = f"runtime.part{i:03}"
-            path = public_file(cache, (name, part["sha256"]), PAGES, site and site / "windows/runtime" / name)
+            path = public_file(cache, (name, part["sha256"]), release["pages"], local and local / name)
             with path.open("rb") as source:
                 shutil.copyfileobj(source, packed)
         packed.seek(0)
@@ -67,14 +67,12 @@ def windows(folder, kit, cache, site):
         raise ValueError("Incomplete guest runtime")
 
 
-def linux(folder, profile, cache, runtime_archive):
+def linux(folder, profile, cache, runtime_archive, pin):
     if sys.platform != "linux":
         raise ValueError("Package the native runtime on Linux to preserve executable permissions.")
-    name = LINUX["asset"]
-    if name != f"reincomp-linux-x86_64-{VERSION}.tar.gz":
-        raise ValueError("The native runtime pin must match the release.")
+    name = pin["asset"]
     base = f"https://github.com/veritr1x/reincomp/releases/download/v{VERSION}/"
-    archive = public_file(cache, (name, LINUX["sha256"]), base, runtime_archive)
+    archive = public_file(cache, (name, pin["sha256"]), base, runtime_archive)
     runtime = f"runtime/{VERSION}"
     with tarfile.open(archive) as files:
         files.extractall(folder / runtime, filter="data")
@@ -100,35 +98,55 @@ def linux(folder, profile, cache, runtime_archive):
     profile["folders"]["logs"] = [{"path": "{data}/.reincomp"}]
 
 
+def japanese_profile(profile):
+    game = PROFILES["jp"]
+    profile["name"] += " JP"
+    for field, kind, label in zip(profile["inputs"][:2], ("apk", "master"),
+                                  ("Japanese 3.7.1 ARM64 APK", "Japanese master data (" + game["masterName"] + ")")):
+        field["label"] = label
+        field["dumps"] = [{"name": label, "size": game[kind + "Size"], "crc32": game[kind + "CRC32"]}]
+    # RecompLauncher can reuse its data directory across installations.
+    for field in (profile["prepare"]["done"], profile["saves"]):
+        field[:] = [item.replace("{data}/.reincomp/", "{data}/jp/.reincomp-jp/").replace("{data}/ready", "{data}/ready-jp")
+                    for item in field]
+    for entry in profile["folders"]["logs"] + profile["config"][0]["file"]:
+        entry["path"] = entry["path"].replace("{data}/.reincomp", "{data}/jp/.reincomp-jp")
+
+
 def package(args):
+    region, game = args.region, PROFILES[args.region]
+    release = desktop_release(region, args.jp_lock)
     args.cache.mkdir(parents=True, exist_ok=True)
     args.out.mkdir(parents=True, exist_ok=True)
-    kit_path = public_file(args.cache, KIT, RELEASE, args.kit)
-    notices = public_file(args.cache, NOTICES, RELEASE, args.site and args.site / "bundles/notices.zip")
+    kit_path = public_file(args.cache, release["kit"], release["kitBase"], args.kit)
+    notices = public_file(args.cache, NOTICES, RELEASE, args.notices or (args.site and args.site / "bundles/notices.zip"))
     with tempfile.TemporaryDirectory(dir=args.out) as tmp, ZipFile(kit_path) as kit:
         work = Path(tmp)
         folder = work / "install"
         setup = folder / "setup"
         setup.mkdir(parents=True)
-        plan = json.loads(kit.read("game-plan.json"))
-        recipe = {"version": VERSION, "apkSHA256": plan["apkSHA256"], "masterSHA256": MASTER_HASH, "metadata": plan["metadata"]}
+        _, plan = check_region(kit, region)
+        recipe = {"version": VERSION, "region": region, "apkSHA256": plan["apkSHA256"],
+                  "masterSHA256": game["masterSHA256"], "masterName": game["masterName"], "metadata": plan["metadata"]}
         (setup / "recipe.json").write_text(json.dumps(recipe))
         (setup / "patch_masterdata.py").write_bytes(kit.read("patch_masterdata.py"))
         shutil.copyfile(HERE / "prepare.py", setup / "prepare.py")
         profile = json.loads((HERE / "recomplauncher.json").read_bytes())
         if args.platform == "windows":
-            windows(folder, kit, args.cache, args.site)
+            windows(folder, kit, args.cache, args.site, release)
             bootstrapper(folder / "pods", args.cache)
             if args.offline_webview2:
                 bundle_webview2(folder, args.cache)
             shutil.copyfile(notices, folder / "game/notices.zip")
             suffix = "zip"
         else:
-            linux(folder, profile, args.cache, args.linux_runtime)
+            linux(folder, profile, args.cache, args.linux_runtime, release["linux"])
             shutil.copyfile(notices, folder / "notices.zip")
             suffix = "tar.gz"
+        if region == "jp":
+            japanese_profile(profile)
         (folder / "recomplauncher.json").write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
-        name = f"reincomp-{VERSION}-{args.platform}-x64.{suffix}"
+        name = f"reincomp{'-jp' if region == 'jp' else ''}-{VERSION}-{args.platform}-x64.{suffix}"
         result = work / name
         if args.platform == "windows":
             with ZipFile(result, "w", compression=ZIP_DEFLATED, compresslevel=4) as out:
@@ -146,10 +164,13 @@ def package(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("platform", choices=["windows", "linux"])
+    parser.add_argument("--region", choices=("global", "jp"), default="global")
+    parser.add_argument("--jp-lock", type=Path, help="JP desktop pins for a local release candidate")
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--kit", type=Path, help="local copy of the tagged public browser kit")
     parser.add_argument("--offline-webview2", action="store_true", help="also include the complete x64 Fixed Version runtime")
     parser.add_argument("--site", type=Path, help="local verified Bunker Pages build")
+    parser.add_argument("--notices", type=Path, help="local copy of the pinned notice pack")
     parser.add_argument("--linux-runtime", type=Path, help="local copy of the released native runtime")
     package(parser.parse_args())

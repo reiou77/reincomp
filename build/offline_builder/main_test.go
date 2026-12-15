@@ -175,6 +175,63 @@ func TestWindowsBuildIsSavedAsTwoFiles(t *testing.T) {
 	}
 }
 
+func TestJPOutputIsIsolated(t *testing.T) {
+	b, _ := served(t)
+	launcher := append([]byte("MZ"), bytes.Repeat([]byte{7}, 1024)...)
+	pack := append(bytes.Repeat([]byte{3}, 2000), []byte(`{"format":1}`)...)
+	pack = append(pack, "BUNKER.WINDOWS.1"...)
+	pack = binary.LittleEndian.AppendUint32(pack, 12)
+	pack = binary.LittleEndian.AppendUint64(pack, 2000)
+	exe := append(append([]byte{}, launcher...), pack...)
+	if _, err := b.save("windows-jp", bytes.NewReader(exe)); err == nil {
+		t.Fatal("a Global-only builder accepted a JP result")
+	}
+	asset := "reincomp-linux-jp-x86_64-9.9.9.tar.gz"
+	b.m.JP = &japaneseRelease{WindowsRuntime: strings.Repeat("b", 64), LinuxRelease: linuxRelease{Asset: asset}}
+	if _, err := b.save("windows-jp", bytes.NewReader(exe)); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string][]byte{"NierReincarnationJP.exe": launcher, "NierReincarnationJP.pak": pack} {
+		got, err := os.ReadFile(filepath.Join(b.out, name))
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatal(name, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(b.root, "linux", asset), []byte("JP runtime"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var download bytes.Buffer
+	tw := tar.NewWriter(&download)
+	const folder = "NieR Reincarnation JP/"
+	tw.WriteHeader(&tar.Header{Name: folder + "Play.sh", Mode: 0755, Size: 4})
+	tw.Write([]byte("play"))
+	tw.Close()
+	result, err := b.save("linux-jp", &download)
+	if err != nil || filepath.Base(result) != "NieR-Reincarnation-JP-Linux-x86_64.tar" {
+		t.Fatal(result, err)
+	}
+	f, err := os.Open(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	tr := tar.NewReader(f)
+	for _, name := range []string{"Play.sh", asset} {
+		h, err := tr.Next()
+		if err != nil || h.Name != folder+name {
+			t.Fatal(name, err)
+		}
+	}
+	if got, err := io.ReadAll(tr); err != nil || string(got) != "JP runtime" {
+		t.Fatal("wrong Linux runtime", err)
+	}
+	for _, name := range []string{windowsName, windowsData, linuxName} {
+		if _, err := os.Stat(filepath.Join(b.out, name)); !os.IsNotExist(err) {
+			t.Fatal("JP wrote to the Global output", name)
+		}
+	}
+}
+
 // The Linux download gains the runtime archive beside Play.sh, so Play.sh downloads nothing.
 func TestLinuxBuildCarriesTheRuntime(t *testing.T) {
 	b, server := served(t)

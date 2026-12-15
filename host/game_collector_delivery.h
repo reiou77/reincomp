@@ -1,4 +1,5 @@
 #pragma once
+#include "../game/guest.h"
 #include <chrono>
 #include <thread>
 #include "game_collector_mask.h"
@@ -54,15 +55,15 @@ class GameCollectorDelivery {
   // A malformed known caller must not escape validation as an ordinary wait.
   static ManagedWait ManagedSite(const State&state){
     switch(state.gpr.x30.qword){
-      case 0x82550574:return ManagedWait::event_timed;
-      case 0x825505d8:return ManagedWait::event_untimed;
-      case 0x82550164:return ManagedWait::condition_timed;
-      case 0x82550174:return ManagedWait::condition_untimed;
+      case GAME_PC(82550574):return ManagedWait::event_timed;
+      case GAME_PC(825505d8):return ManagedWait::event_untimed;
+      case GAME_PC(82550164):return ManagedWait::condition_timed;
+      case GAME_PC(82550174):return ManagedWait::condition_untimed;
       default:return ManagedWait::unknown;
     }
   }
   static unsigned ManagedMutexSite(const State&state){
-    switch(state.gpr.x30.qword){case 0x8255045c:return 1;case 0x825bf1cc:return 2;case 0x825bf018:return 3;case 0x8258a538:return 4;default:break;}
+    switch(state.gpr.x30.qword){case GAME_PC(8255045c):return 1;case GAME_PC(825bf1cc):return 2;case GAME_PC(825bf018):return 3;case GAME_PC(8258a538):return 4;default:break;}
     // Any other direct pthread_mutex_lock from original libil2cpp text: the stop
     // is delivered at the import boundary, as Android interrupts the futex wait
     // inside pthread_mutex_lock. Roots are the full import-entry State.
@@ -105,13 +106,13 @@ class GameCollectorDelivery {
   static unsigned &OpaqueDepth(){static thread_local unsigned depth=0;return depth;}
   static constexpr uint64_t kProviderOrdinal=UINT64_MAX,kManagedProviderOrdinal=UINT64_MAX-4;
   static uint64_t ProviderOrdinal(const Owner&owner){return owner.role==Role::managed_worker?kManagedProviderOrdinal:kProviderOrdinal;}
-  static constexpr addr_t kReturn=0x825aada0,kAck=0x87cb1e68,kEpoch=0x879a6b08,kStopped=0x879a6b10;
+  static constexpr addr_t kReturn=GAME_PC(825aada0),kAck=GAME_PC(87cb1e68),kEpoch=GAME_PC(879a6b08),kStopped=GAME_PC(879a6b10);
   [[noreturn]] static void Fail(const char *message){std::fprintf(stderr,"Game GC: unsupported bounded profile: %s; execution stopped without host-generated collector acknowledgment\n",message);std::fflush(stderr);std::abort();}
   static void Check(bool value,const char *message){if(!value)Fail(message);}
   // Return addresses of all ten direct BL 8258a510 sites in original libil2cpp.
   static bool ClearStateCaller(addr_t caller){
-    switch(caller){case 0x82561fcc:case 0x825622bc:case 0x825625d0:case 0x825820a8:case 0x8258210c:
-      case 0x82582198:case 0x8258223c:case 0x8258a708:case 0x8258aaf0:case 0x8258abc8:return true;default:return false;}
+    switch(caller){case GAME_PC(82561fcc):case GAME_PC(825622bc):case GAME_PC(825625d0):case GAME_PC(825820a8):case GAME_PC(8258210c):
+      case GAME_PC(82582198):case GAME_PC(8258223c):case GAME_PC(8258a708):case GAME_PC(8258aaf0):case GAME_PC(8258abc8):return true;default:return false;}
   }
   // Thread::Sleep (libil2cpp 82562060) sets WaitSleepJoin, sleeps, then
   // tail-calls ClearState(thread, 0x20) at 8256209c, so ClearState's saved LR
@@ -123,7 +124,7 @@ class GameCollectorDelivery {
     if(caller&3||caller<0x80000004||caller>=0x88000000)return false;
     const auto insn=Read<uint32_t>(caller-4);if((insn>>26)!=0x25)return false; // BL imm26
     const auto target=caller-4+addr_t(int64_t(int32_t(insn<<6)>>6)*4);
-    return target==0x82562060||target==0x825625ac||target==0x843edde8;
+    return target==GAME_PC(82562060)||target==GAME_PC(825625ac)||target==GAME_PC(843edde8);
   }
   static void ManagedMutexCheck(bool value,unsigned site,const State&state,const Pthreads::WorkerInfo&info,addr_t mutex,const char*message,const char*group){
     if(!value&&site==4){
@@ -151,17 +152,17 @@ class GameCollectorDelivery {
       ManagedMutexSite(*context.active_state)&&(context.active_state->gpr.pc.qword==0x7ffc60000030ULL||ManagedMutexSite(*context.active_state)==5)&&ManagedContext(*context.active_state);
   }
   addr_t Record(uint64_t token){
-    Check(Read<uint32_t>(0x879a62a0)==1,"original GC registry is not initialized");
+    Check(Read<uint32_t>(GAME_PC(879a62a0))==1,"original GC registry is not initialized");
     uint32_t hash=uint32_t(token>>8)^uint32_t(token);hash^=hash>>16;
-    addr_t cursor=Read<addr_t>(0x879a6b28+(hash&255)*8);std::array<addr_t,256> seen{};size_t count=0;
+    addr_t cursor=Read<addr_t>(GAME_PC(879a6b28)+(hash&255)*8);std::array<addr_t,256> seen{};size_t count=0;
     while(cursor){Check(!(cursor&7)&&cursor<=UINT64_MAX-0x60&&count<seen.size(),"original GC record chain shape/capacity");for(size_t i=0;i<count;++i)Check(seen[i]!=cursor,"original GC record cycle");seen[count++]=cursor;if(Read<uint64_t>(cursor+8)==token)return cursor;cursor=Read<addr_t>(cursor);}
     return 0;
   }
   void Dispositions(){
-    Check(Read<int32_t>(0x87984e14)==30&&Read<int32_t>(0x87984e18)==24&&Read<int32_t>(0x87984e10)==1,"original configured signals/retry differ");
+    Check(Read<int32_t>(GAME_PC(87984e14))==30&&Read<int32_t>(GAME_PC(87984e18))==24&&Read<int32_t>(GAME_PC(87984e10))==1,"original configured signals/retry differ");
     const uint64_t expected=~(SignalHost::Bit(2)|SignalHost::Bit(3)|SignalHost::Bit(6)|SignalHost::Bit(15)|SignalHost::Bit(9)|SignalHost::Bit(19));
-    for(int signal:{30,24}){bunker::windows::AndroidSignalAction action{};Check(!signals_.Action(signal,nullptr,&action),"original disposition query failed");Check(action.handler==0x825beb3c&&action.flags==uint32_t(signal==30?0x10000004:0x10000000)&&action.mask==expected,"original disposition/thunk/mask differs");}
-    Check(Read<addr_t>(0x879a7788)==0x825b2af4&&Read<addr_t>(0x879a7758)==0x825b2c70,"original handler table differs");
+    for(int signal:{30,24}){bunker::windows::AndroidSignalAction action{};Check(!signals_.Action(signal,nullptr,&action),"original disposition query failed");Check(action.handler==GAME_PC(825beb3c)&&action.flags==uint32_t(signal==30?0x10000004:0x10000000)&&action.mask==expected,"original disposition/thunk/mask differs");}
+    Check(Read<addr_t>(GAME_PC(879a7788))==GAME_PC(825b2af4)&&Read<addr_t>(GAME_PC(879a7758))==GAME_PC(825b2c70),"original handler table differs");
     int32_t count=0;Check(!semaphores_.GetValue(kAck,&count),"original acknowledgment semaphore is not initialized");
   }
   void ValidateWait(Owner &owner,const Pthreads::WaitContext &context,const SignalHost::Delivery *selected=nullptr){
@@ -172,8 +173,8 @@ class GameCollectorDelivery {
     Check(context.phase==Pthreads::WaitPhase::ConditionReleased||context.phase==Pthreads::WaitPhase::MutexReacquire||(owner.role==Role::managed_worker&&context.phase==Pthreads::WaitPhase::MutexLock),"unknown native wait phase");
     const addr_t condition=reinterpret_cast<addr_t>(context.condition),mutex=reinterpret_cast<addr_t>(context.mutex);
     if(owner.role==Role::finalizer){
-      Check(!context.original_deadline&&!state->gpr.x2.qword&&state->gpr.x30.qword==0x825505d8&&state->gpr.x0.qword==reinterpret_cast<addr_t>(context.condition)&&state->gpr.x1.qword==reinterpret_cast<addr_t>(context.mutex),"original untimed condition arguments/return differ");
-      Check(condition>=0x2c&&mutex==condition-0x28&&Read<addr_t>(0x879a7a40)==condition-0x2c&&state->gpr.pc.qword==0x7ffc60000020ULL,"actual finalizer event/import identity or condition/mutex geometry differs");
+      Check(!context.original_deadline&&!state->gpr.x2.qword&&state->gpr.x30.qword==GAME_PC(825505d8)&&state->gpr.x0.qword==reinterpret_cast<addr_t>(context.condition)&&state->gpr.x1.qword==reinterpret_cast<addr_t>(context.mutex),"original untimed condition arguments/return differ");
+      Check(condition>=0x2c&&mutex==condition-0x28&&Read<addr_t>(GAME_PC(879a7a40))==condition-0x2c&&state->gpr.pc.qword==0x7ffc60000020ULL,"actual finalizer event/import identity or condition/mutex geometry differs");
     }else if(context.phase==Pthreads::WaitPhase::MutexLock){
       const auto site=ManagedMutexSite(*state);Check(owner.role==Role::managed_worker&&site,"managed mutex caller is unqualified");
       ManagedMutexCheck(!context.condition&&!context.original_deadline&&mutex&&state->gpr.x0.qword==mutex&&(state->gpr.pc.qword==0x7ffc60000030ULL||(site==5&&(state->gpr.pc.qword==0x7ffc60000038ULL||state->gpr.pc.qword==0x7ffc60000040ULL))),site,*state,info,mutex,"managed mutex actual import/context differs","context");
@@ -197,7 +198,7 @@ class GameCollectorDelivery {
         const auto wrapper=Read<addr_t>(inner+0xa0);
         ManagedMutexCheck(wrapper&&wrapper<=UINT64_MAX-8&&state->gpr.x20.qword==wrapper&&mutex==Read<addr_t>(wrapper),site,*state,info,mutex,"original managed ClearState wrapper/mutex identity differs","wrapper-mutex");
       }
-      else{const auto queue=Read<addr_t>(0x879a78c0);Check(queue&&queue<=UINT64_MAX-0x20&&mutex==Read<addr_t>(queue+0x20),"original managed queue mutex identity differs");}
+      else{const auto queue=Read<addr_t>(GAME_PC(879a78c0));Check(queue&&queue<=UINT64_MAX-0x20&&mutex==Read<addr_t>(queue+0x20),"original managed queue mutex identity differs");}
       }
     }else{
       Check(owner.role==Role::managed_worker,"condition owner has no certified role");
@@ -222,7 +223,7 @@ class GameCollectorDelivery {
   // lock is held, e.g. by a collecting thread that is stopping the world. It
   // holds no collector state across the sleep, so the stop is delivered there
   // exactly as Android's interrupted nanosleep would.
-  static constexpr addr_t kNanoSleep=0x7ff600300008ULL,kBackoffReturn=0x825a7230;
+  static constexpr addr_t kNanoSleep=0x7ff600300008ULL,kBackoffReturn=GAME_PC(825a7230);
   void ValidateBackoff(Owner &owner,const SignalHost::Delivery *selected=nullptr){
     const auto &info=owner.context->PreparedWorker();auto *state=recomp::CurrentExecutionState();
     Check(ConditionRole(owner)&&owner.backoff&&owner.wait_state&&owner.context->CurrentPhase()==Lifecycle::Phase::entered&&Current()==&owner,"backoff has no entered creator-certified condition owner");
@@ -252,7 +253,7 @@ class GameCollectorDelivery {
       Check(Current()==&owner&&owner.context->CurrentPhase()==Lifecycle::Phase::entered&&owner.context->NativeThreadId()==GetCurrentThreadId()&&owner.wait_state==&state&&!OpaqueDepth()&&owner.socket_boundary,"socket phase has no actual entered bounded owner");
       socket->Validate(threads_,signals_);++owner.pump_calls;if(!Pending(owner))return;
       const auto epoch=Read<uint64_t>(kEpoch);
-      if(owner.certified_epoch!=epoch||!owner.certified_new_epoch||owner.begun_epoch==epoch||Read<uint64_t>(kStopped)!=1||Read<uint8_t>(0x879a62a8)!=1)throw ProviderDeferred{};
+      if(owner.certified_epoch!=epoch||!owner.certified_new_epoch||owner.begun_epoch==epoch||Read<uint64_t>(kStopped)!=1||Read<uint8_t>(GAME_PC(879a62a8))!=1)throw ProviderDeferred{};
       const auto record=Record(owner.context->PreparedWorker().token);Check(record&&record==owner.record,"socket certified record changed");socket->ValidateRecord(record);Dispositions();
       owner.socket_selected=signals_.DispatchOneAdmittedSubset(socket->Token(),SignalHost::Bit(30)|SignalHost::Bit(24),SignalHost::Bit(30),*owner.socket_boundary);Check(!owner.socket_selected.error,"socket eligible signal outside controlled subset");return;
     }
@@ -265,7 +266,7 @@ class GameCollectorDelivery {
     if(!Pending(owner))return; // Only a transport hint, never a collector ack.
     Check(SignalHost::NeedsPoll(owner.context->SignalThread()),"masked pending signal outside an owned stop frame");
     const auto epoch=Read<uint64_t>(kEpoch);
-    if(owner.certified_epoch!=epoch||!owner.certified_new_epoch||owner.begun_epoch==epoch||Read<uint64_t>(kStopped)!=1||Read<uint8_t>(0x879a62a8)!=1)throw ProviderDeferred{};
+    if(owner.certified_epoch!=epoch||!owner.certified_new_epoch||owner.begun_epoch==epoch||Read<uint64_t>(kStopped)!=1||Read<uint8_t>(GAME_PC(879a62a8))!=1)throw ProviderDeferred{};
     const auto record=Record(owner.context->PreparedWorker().token);Check(record&&record==owner.record&&Read<addr_t>(record+0x28)==owner.context->PreparedWorker().stack_high,"pending request has no matching original record");Dispositions();
     // Selection and eligibility intersection are atomic inside SignalHost.
     // A late24 is not cleared by this outer30-only provider boundary.
@@ -291,10 +292,10 @@ class GameCollectorDelivery {
   }
   void NestedSuspend(Owner &owner,State &state){
     const auto frames=recomp::CurrentExecutionFrames(state);const auto record=owner.record.load();
-    Check(Current()==&owner&&owner.depth==1&&owner.stop_live&&owner.posts==1&&frames.size()==2&&frames[0]==&state&&frames[1]==owner.wait_state&&state.gpr.x30.qword==0x825b2c24&&state.gpr.x0.qword==0x879a6b18&&state.gpr.sp.qword==owner.frame_base-0x60&&state.gpr.x29.qword==owner.frame_base-0x30,"sigsuspend is outside the exact original stop frame");
+    Check(Current()==&owner&&owner.depth==1&&owner.stop_live&&owner.posts==1&&frames.size()==2&&frames[0]==&state&&frames[1]==owner.wait_state&&state.gpr.x30.qword==GAME_PC(825b2c24)&&state.gpr.x0.qword==GAME_PC(879a6b18)&&state.gpr.sp.qword==owner.frame_base-0x60&&state.gpr.x29.qword==owner.frame_base-0x30,"sigsuspend is outside the exact original stop frame");
     Check(record&&Read<addr_t>(record+0x18)==state.gpr.x29.qword&&Read<uint64_t>(record+0x10)==owner.stop_epoch&&owner.stop_epoch==Read<uint64_t>(kEpoch),"original stop FP/epoch is not published before sigsuspend");
     const auto expected=~(SignalHost::Bit(2)|SignalHost::Bit(3)|SignalHost::Bit(6)|SignalHost::Bit(15)|SignalHost::Bit(24));
-    Check(Read<uint64_t>(0x879a6b18)==expected,"original temporary mask can select an unqualified handler");Dispositions();
+    Check(Read<uint64_t>(GAME_PC(879a6b18))==expected,"original temporary mask can select an unqualified handler");Dispositions();
     // An early/old24 may run while worldStopped is still1. The original body
     // itself tests that flag after EINTR and waits again; no host early resume.
   }
@@ -304,7 +305,7 @@ class GameCollectorDelivery {
   GameCollectorDelivery(Pthreads &threads,SignalHost &signals,bunker::windows::Semaphores &sem,recomp::Runtime &runtime,WorkerExtension extension={}):threads_(threads),signals_(signals),semaphores_(sem),runtime_(runtime),lifecycle_(signals),extension_(std::move(extension)){
     const bool any_extension=extension_.prepare||extension_.enter||extension_.before_tls||extension_.retire||extension_.owns||extension_.checkpoint||extension_.select_mutex;
     Check(!any_extension||(extension_.prepare&&extension_.enter&&extension_.before_tls&&extension_.retire&&extension_.owns&&extension_.checkpoint),"worker extension hooks are incomplete");
-    Check(Translated(kReturn)&&Executable(kReturn)&&Translated(0x825beb3c)&&Translated(0x825b2af4)&&Translated(0x825b2c70),"original normal-return/handler heads missing from final cohort");
+    Check(Translated(kReturn)&&Executable(kReturn)&&Translated(GAME_PC(825beb3c))&&Translated(GAME_PC(825b2af4))&&Translated(GAME_PC(825b2c70)),"original normal-return/handler heads missing from final cohort");
     auto hooks=lifecycle_.TakeHooks();auto installed=hooks;
     installed.prepare=[this,hooks](const auto &info){auto lease=hooks.prepare(info);auto owner=std::make_shared<Owner>();owner->context=lifecycle_.Lookup(info.token);owner->role=Creating()?Creating()->role:Role::unknown;{std::lock_guard lock(mutex_);Check(!closed_&&owners_.emplace(info.token,owner).second,"duplicate/closed worker owner");}if(extension_.prepare)extension_.prepare(info,lifecycle_);GameWorkerObservation::Lifecycle("prepare",info);return lease;};
     installed.enter=[this,hooks](const auto &info,const auto &lease){hooks.enter(info,lease);auto owner=Lookup(info.token);Check(owner&&Current()==nullptr,"worker owner entry is not cold");owner->delivery=std::make_unique<SignalDelivery>(runtime_,Translated,kReturn,recomp::signal_frame::Bounds{info.stack_low,info.stack_high},signals_,info.token);owner->binding=std::make_unique<recomp::PollBinding>(owner->context->PollRequests(),[this,owner](State &s,recomp::PollSite,const auto&){try{Pump(*owner,s);}catch(const ProviderDeferred&){throw;}catch(const std::exception&e){Fail(e.what());}catch(...){Fail("unknown original delivery exception");}},[this](const auto &context){return Admit(context);});currentOwner=owner.get();if(extension_.enter)extension_.enter(info);GameWorkerObservation::Enter(info);};
@@ -341,7 +342,7 @@ class GameCollectorDelivery {
   }
   void WithCreate(State &state,const std::function<void(State&)> &invoke){
     GameWorkerObservation::BeforeCreate(state);Witness witness;
-    if(state.gpr.x30.qword==0x82556a64&&state.gpr.x2.qword==0x82556a94&&state.gpr.x3.qword){const auto record=state.gpr.x3.qword;Check(record<=UINT64_MAX-0x20,"original creator prefix overflow");if(Read<addr_t>(record+0x10)==0x82557c80){const auto payload=Read<addr_t>(record+0x18);Check(payload&&payload<=UINT64_MAX-24,"original creator payload overflow");const auto owner=Read<addr_t>(payload),function=Read<addr_t>(payload+8),argument=Read<addr_t>(payload+16);if(owner&&function==0x825c3ed0&&!argument)witness.role=Role::finalizer;else if(owner&&(function==0x8258aa94||function==0x82562248)&&argument)witness.role=Role::managed_worker;}}
+    if(state.gpr.x30.qword==GAME_PC(82556a64)&&state.gpr.x2.qword==GAME_PC(82556a94)&&state.gpr.x3.qword){const auto record=state.gpr.x3.qword;Check(record<=UINT64_MAX-0x20,"original creator prefix overflow");if(Read<addr_t>(record+0x10)==GAME_PC(82557c80)){const auto payload=Read<addr_t>(record+0x18);Check(payload&&payload<=UINT64_MAX-24,"original creator payload overflow");const auto owner=Read<addr_t>(payload),function=Read<addr_t>(payload+8),argument=Read<addr_t>(payload+16);if(owner&&function==GAME_PC(825c3ed0)&&!argument)witness.role=Role::finalizer;else if(owner&&(function==GAME_PC(8258aa94)||function==GAME_PC(82562248))&&argument)witness.role=Role::managed_worker;}}
     struct Scope {const Witness *previous;explicit Scope(const Witness &w):previous(Creating()){Creating()=&w;}~Scope(){Creating()=previous;}} scope(witness);invoke(state);
   }
   // Diagnostic: the blocking import each native thread is currently inside.
@@ -440,7 +441,7 @@ class GameCollectorDelivery {
         // stable registry cycle. Do not interpret an unrelated lockword1 as it.
         // Once this target has begun the epoch, the coordinator can complete
         // and release its lock. Do not walk buckets again for late retries.
-        if(owner->certified_epoch!=epoch||!owner->certified_new_epoch||owner->begun_epoch==epoch||Read<uint64_t>(kStopped)!=1||Read<uint8_t>(0x879a62a8)!=1)return;
+        if(owner->certified_epoch!=epoch||!owner->certified_new_epoch||owner->begun_epoch==epoch||Read<uint64_t>(kStopped)!=1||Read<uint8_t>(GAME_PC(879a62a8))!=1)return;
         const auto record=Record(context.token);Check(record&&record==owner->record,"certified target record changed");
         if((Read<uint64_t>(record+0x10)&~uint64_t(1))==epoch)return;
       }
@@ -470,7 +471,7 @@ class GameCollectorDelivery {
       std::unique_lock claim(owner->socket_sender_mutex);
       if(!Pending(*owner)){owner->wait_live=false;return;}
       const auto epoch=Read<uint64_t>(kEpoch);
-      if(owner->certified_epoch!=epoch||!owner->certified_new_epoch||owner->begun_epoch==epoch||Read<uint64_t>(kStopped)!=1||Read<uint8_t>(0x879a62a8)!=1){
+      if(owner->certified_epoch!=epoch||!owner->certified_new_epoch||owner->begun_epoch==epoch||Read<uint64_t>(kStopped)!=1||Read<uint8_t>(GAME_PC(879a62a8))!=1){
         Check(managed,"finalizer wait exit has an uncertified pending collector delivery");
         RetainManagedKnown(*owner);owner->wait_live=false;return;
       }
@@ -489,17 +490,17 @@ class GameCollectorDelivery {
   }
   void BeforeKill(const State &state){
     if(auto owner=Lookup(state.gpr.x0.qword))if(auto*socket=owner->socket_wait.load()){
-      const auto signal=state.gpr.x1.dword;Check((signal==30||signal==24)&&state.gpr.x30.qword==(signal==30?0x825b2d1cULL:0x825b2f74ULL),"socket signal sender is outside original coordinator");
+      const auto signal=state.gpr.x1.dword;Check((signal==30||signal==24)&&state.gpr.x30.qword==(signal==30?GAME_PC64(825b2d1c):GAME_PC64(825b2f74)),"socket signal sender is outside original coordinator");
       Check(recomp::CurrentExecutionState()==&state&&!OpaqueDepth(),"socket sender is opaque or foreign State");Check(SenderRootsCovered(*recomp::CurrentExecutionState()),"socket sender has unqualified parent Runtime roots");
-      const auto epoch=Read<uint64_t>(kEpoch);Check(epoch&&!(epoch&1)&&Read<uint8_t>(0x879a62a8)==1&&threads_.Self()!=socket->Token(),"socket original sender epoch/lock/self differs");
+      const auto epoch=Read<uint64_t>(kEpoch);Check(epoch&&!(epoch&1)&&Read<uint8_t>(GAME_PC(879a62a8))==1&&threads_.Self()!=socket->Token(),"socket original sender epoch/lock/self differs");
       Check(signal==30?Read<uint64_t>(kStopped)==1:owner->stop_live&&owner->stop_epoch==epoch&&!Read<uint64_t>(kStopped),"socket stop/restart phase differs");Dispositions();
       const auto record=Record(socket->Token());Check(record&&(signal==30?state.gpr.x26.qword:state.gpr.x27.qword)==record,"socket original sender traversal differs");socket->ValidateRecord(record);owner->record=record;
       if(signal==30){owner->certified_new_epoch=(Read<uint64_t>(record+0x10)&~uint64_t(1))!=epoch;owner->certified_epoch=epoch;}return;
     }
     const auto token=state.gpr.x0.qword;const auto signal=state.gpr.x1.dword;Check(signal==30||signal==24,"only original stop/restart nonzero sends are supported");auto owner=Lookup(token);Check(owner&&ConditionRole(*owner)&&owner->context->CurrentPhase()==Lifecycle::Phase::entered,"send target is not a captured live creator-certified condition owner");
-    Check(state.gpr.x30.qword==(signal==30?0x825b2d1cULL:0x825b2f74ULL),"nonzero send is outside audited original caller");
+    Check(state.gpr.x30.qword==(signal==30?GAME_PC64(825b2d1c):GAME_PC64(825b2f74)),"nonzero send is outside audited original caller");
     auto *active=recomp::CurrentExecutionState();Check(active==&state&&!OpaqueDepth(),"collector sender is inside an opaque native continuation");Check(SenderRootsCovered(*active),"collector sender has unqualified parent Runtime roots");
-    const auto epoch=Read<uint64_t>(kEpoch);Check(epoch&&!(epoch&1)&&Read<uint8_t>(0x879a62a8)==1&&token!=threads_.Self(),"original epoch/registry-lock consistency differs");
+    const auto epoch=Read<uint64_t>(kEpoch);Check(epoch&&!(epoch&1)&&Read<uint8_t>(GAME_PC(879a62a8))==1&&token!=threads_.Self(),"original epoch/registry-lock consistency differs");
     if(owner->role==Role::managed_worker&&owner->queue_blocked.load()&&!owner->retiring.load()){
       // Short non-checkpointed provider waits (rwlock/once/unlisted locks):
       // the sender waits a bounded time for the target to resume guest code,
@@ -509,15 +510,15 @@ class GameCollectorDelivery {
       std::fprintf(stderr,"Game GC: managed stop target=%#llx waited %lld us for unqualified wait exit (still_blocked=%d)\n",(unsigned long long)token,(long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-begin).count(),int(owner->queue_blocked.load()));
     }
     if(owner->role==Role::managed_worker)Check(!owner->retiring&&!owner->queue_blocked,"managed stop target is retiring or inside an unsupported blocking phase");
-    if(signal==30)Check(state.gpr.x30.qword==0x825b2d1c&&(owner->role==Role::managed_worker||owner->wait_live)&&Read<uint64_t>(kStopped)==1,"original stop caller/live wait cycle differs");
-    else Check(state.gpr.x30.qword==0x825b2f74&&owner->stop_live&&owner->stop_epoch==epoch&&!Read<uint64_t>(kStopped),"original restart caller/owned stop differs");
+    if(signal==30)Check(state.gpr.x30.qword==GAME_PC(825b2d1c)&&(owner->role==Role::managed_worker||owner->wait_live)&&Read<uint64_t>(kStopped)==1,"original stop caller/live wait cycle differs");
+    else Check(state.gpr.x30.qword==GAME_PC(825b2f74)&&owner->stop_live&&owner->stop_epoch==epoch&&!Read<uint64_t>(kStopped),"original restart caller/owned stop differs");
     // Only the audited sender paths, paused under their original collector
     // registry lock, may authorize this host bucket walk.
     Dispositions();
     const auto record=Record(token);const auto actual=signal==30?state.gpr.x26.qword:state.gpr.x27.qword;
     Check(record&&actual==record&&Read<uint64_t>(record+8)==token&&Read<addr_t>(record+0x28)==owner->context->PreparedWorker().stack_high,"actual original traversal record/owned stack differs");
-    if(signal==30){Check(state.gpr.x30.qword==0x825b2d1c&&(owner->role==Role::managed_worker||owner->wait_live)&&Read<uint64_t>(kStopped)==1&&!(Read<uint8_t>(record+0x20)&1)&&!Read<uint8_t>(record+0x21),"original stop sender/eligible wait differs");}
-    else Check(state.gpr.x30.qword==0x825b2f74&&owner->stop_live&&owner->stop_epoch==epoch&&!Read<uint64_t>(kStopped),"original restart sender/owned stop differs");
+    if(signal==30){Check(state.gpr.x30.qword==GAME_PC(825b2d1c)&&(owner->role==Role::managed_worker||owner->wait_live)&&Read<uint64_t>(kStopped)==1&&!(Read<uint8_t>(record+0x20)&1)&&!Read<uint8_t>(record+0x21),"original stop sender/eligible wait differs");}
+    else Check(state.gpr.x30.qword==GAME_PC(825b2f74)&&owner->stop_live&&owner->stop_epoch==epoch&&!Read<uint64_t>(kStopped),"original restart sender/owned stop differs");
     owner->record=record;
     if(signal==30){owner->certified_new_epoch=(Read<uint64_t>(record+0x10)&~uint64_t(1))!=epoch;owner->certified_epoch=epoch;}
     if(!GameQuietTrace())std::fprintf(stderr,"Game GC: original request signal=%u target=%#llx record=%#llx epoch=%llu LR=%#llx; source validated before actual pthread_kill\n",signal,(unsigned long long)token,(unsigned long long)record,(unsigned long long)epoch,(unsigned long long)state.gpr.x30.qword);
@@ -573,8 +574,8 @@ class GameCollectorDelivery {
   }
   void BeforePost(const State &state){
     auto *owner=Current();if(!owner||!owner->depth)return;
-    if(auto*socket=owner->socket_wait.load()){Check(owner->depth==1&&owner->stop_live&&state.gpr.x0.qword==kAck&&state.gpr.x30.qword==(owner->posts?0x825b2c50ULL:0x825b2c04ULL)&&owner->posts<2,"socket acknowledgment caller differs");socket->PhysicalRoots(owner->interrupted,owner->frame_base,owner->record.load());return;}
-    Check(owner->depth==1&&owner->stop_live&&state.gpr.x0.qword==kAck&&state.gpr.x30.qword==(owner->posts?0x825b2c50ULL:0x825b2c04ULL)&&owner->posts<2,"unqualified acknowledgment path");
+    if(auto*socket=owner->socket_wait.load()){Check(owner->depth==1&&owner->stop_live&&state.gpr.x0.qword==kAck&&state.gpr.x30.qword==(owner->posts?GAME_PC64(825b2c50):GAME_PC64(825b2c04))&&owner->posts<2,"socket acknowledgment caller differs");socket->PhysicalRoots(owner->interrupted,owner->frame_base,owner->record.load());return;}
+    Check(owner->depth==1&&owner->stop_live&&state.gpr.x0.qword==kAck&&state.gpr.x30.qword==(owner->posts?GAME_PC64(825b2c50):GAME_PC64(825b2c04))&&owner->posts<2,"unqualified acknowledgment path");
     const auto record=owner->record.load();Check(Read<addr_t>(record+0x18)==owner->frame_base-0x30,"original published FP differs from real handler frame");
     const addr_t saved=owner->frame_base+recomp::signal_frame::kMachineOffset+8;
     for(unsigned i=0;i<31;++i){uint64_t value;std::memcpy(&value,reinterpret_cast<const uint8_t*>(&owner->interrupted.gpr)+i*16+8,8);Check(Read<uint64_t>(saved+i*8)==value,"interrupted GPR is not physically in original scan range");}
@@ -650,7 +651,7 @@ class GameCollectorDelivery {
     auto*owner=Current();if(!owner||!owner->socket_wait.load())return{};auto*socket=owner->socket_wait.load();
     return socket->Observe(observation,[&]{
       Check(!OpaqueDepth(),"socket checkpoint is opaque");socket->Validate(threads_,signals_);const auto epoch=Read<uint64_t>(kEpoch);
-      if(!SignalHost::NeedsPoll(owner->context->SignalThread())||owner->certified_epoch!=epoch||!owner->certified_new_epoch||owner->begun_epoch==epoch||Read<uint64_t>(kStopped)!=1||Read<uint8_t>(0x879a62a8)!=1)return GameSocketWaitContext::Decision{};
+      if(!SignalHost::NeedsPoll(owner->context->SignalThread())||owner->certified_epoch!=epoch||!owner->certified_new_epoch||owner->begun_epoch==epoch||Read<uint64_t>(kStopped)!=1||Read<uint8_t>(GAME_PC(879a62a8))!=1)return GameSocketWaitContext::Decision{};
       const auto record=Record(socket->Token());Check(record&&record==owner->record,"socket sender-certified worker record changed");GameSocketWaitContext::PollCertificate certificate(*socket,record,epoch);
       owner->socket_selected={};const SignalHost::Boundary boundary=[this](const auto&delivery){return Deliver(delivery);};owner->socket_boundary=&boundary;
       struct Scope{Owner&owner;~Scope(){owner.socket_boundary=nullptr;}}scope{*owner};

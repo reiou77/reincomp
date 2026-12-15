@@ -1,3 +1,4 @@
+#include "../../game/guest.h"
 #include "../../host/module_registry.h"
 #include "../../runtime/fast_tls.h"
 #include "../../host/pthread_host.h"
@@ -68,16 +69,16 @@ recomp::Runtime *guestRuntime;
 // Restarter.Start awaits ApplicationApi.Run, which ends in a direct jump to
 // AdjustUtility.Initialize. This jump retains the restart coroutine's LR.
 // Dispatch the desktop implementation before it unloads the transition scene.
-extern "C" Memory *__real_sub_836175ec(State &,addr_t,Memory *);
-extern "C" Memory *__wrap_sub_836175ec(State &state,addr_t address,Memory *memory) {
-    if(state.gpr.x30.qword==0x8279ac04)
+extern "C" Memory *GAME_REAL(836175ec)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_WRAP(836175ec)(State &state,addr_t address,Memory *memory) {
+    if(state.gpr.x30.qword==GAME_PC(8279ac04))
         return guestRuntime->Dispatch(state,address,memory);
-    return __real_sub_836175ec(state,address,memory);
+    return GAME_REAL(836175ec)(state,address,memory);
 }
 constexpr addr_t pluginMarker=0x7ffcba000000ULL,logMarker=pluginMarker+8,bunkerTapMarker=pluginMarker+16,engineBase=pluginMarker+0x100;
 // Real translated leaf addresses used as nested test callbacks in the
 // isolated GC test process. Their normal return behavior is retained.
-constexpr addr_t rootOuter=0x8254da08,rootInner=0x8254da14;
+constexpr addr_t rootOuter=GAME_PC(8254da08),rootInner=GAME_PC(8254da14);
 thread_local bool testingParents=false;
 void *pluginCallback,*logCallback;
 uint64_t registered;
@@ -217,11 +218,11 @@ extern "C" int __wrap__ZN6bunker7windows10SignalHost11BindCurrentEy(SignalHost *
 #include "unity-object.h"
 #include "download-menu.h"
 #include "ui-vertex.h"
-extern "C" Memory *sub_82b03d98(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(82b03d98)(State &,addr_t,Memory *);
 static Memory *setupEventTabContent(State &s,addr_t pc,Memory *memory) {
     // Only VerticalTab.Setup's per-row virtual call. Programmatic rebinds
     // and the deferred call through il2cpp_runtime_invoke run the original.
-    if (s.gpr.x30.qword == 0x82a340c4) {
+    if (s.gpr.x30.qword == GAME_PC(82a340c4)) {
         using Defer = bool(*)(void *, void *);
         static auto defer = reinterpret_cast<Defer>(GetProcAddress(GetModuleHandleW(L"GameAssembly.dll"), "DeferSubquestArtwork"));
         if (defer && defer(reinterpret_cast<void *>(s.gpr.x0.qword), reinterpret_cast<void *>(s.gpr.x1.qword))) {
@@ -229,9 +230,9 @@ static Memory *setupEventTabContent(State &s,addr_t pc,Memory *memory) {
             return memory;
         }
     }
-    return sub_82b03d98(s,pc,memory);
+    return GAME_SUB(82b03d98)(s,pc,memory);
 }
-extern "C" Memory *sub_830de5a0(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(830de5a0)(State &,addr_t,Memory *);
 static Memory *scrollContentChanged(State &s,addr_t pc,Memory *memory) {
     // CreateAsync can resume after leaving the Library. A disposed scroll
     // area has no content size to update. The original predicate reads its
@@ -242,9 +243,9 @@ static Memory *scrollContentChanged(State &s,addr_t pc,Memory *memory) {
         s.gpr.pc.qword = s.gpr.x30.qword;
         return memory;
     }
-    return sub_830de5a0(s,pc,memory);
+    return GAME_SUB(830de5a0)(s,pc,memory);
 }
-extern "C" Memory *sub_832da340(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(832da340)(State &,addr_t,Memory *);
 static Memory *resetMemoirFilter(State &s, addr_t pc, Memory *memory) {
     // Reset selects every secondary stat. Clear Perfect Match through the
     // visible toggle so the presenter also returns to matching any selected stat.
@@ -256,24 +257,24 @@ static Memory *resetMemoirFilter(State &s, addr_t pc, Memory *memory) {
                       ? field_metadata::read<addr_t>(view + 0x78) : 0;
     if (nativeUnityObjectAlive(reinterpret_cast<void *>(toggle)) &&
         field_metadata::read<uint8_t>(toggle + 0x118) &&
-        threads->Run(0x84913aa4, {toggle, 0})) { // Behaviour.get_isActiveAndEnabled
-        threads->Run(0x853c6b28, {toggle, 0, 0}); // Toggle.set_isOn(false)
+        threads->Run(GAME_PC(84913aa4), {toggle, 0})) { // Behaviour.get_isActiveAndEnabled
+        threads->Run(GAME_PC(853c6b28), {toggle, 0, 0}); // Toggle.set_isOn(false)
     }
-    return sub_832da340(s, pc, memory); // SortFilterDialogPresenter.OnTapResetButton
+    return GAME_SUB(832da340)(s, pc, memory); // SortFilterDialogPresenter.OnTapResetButton
 }
 
-extern "C" Memory *sub_830e3e20(State &,addr_t,Memory *);
-extern "C" Memory *sub_830e3fc4(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(830e3e20)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(830e3fc4)(State &,addr_t,Memory *);
 
 // SelectCancel removes the locked item from both lists and closes an empty
 // confirmation. When items remain, use the same SetData overload that opened
 // the dialog so its gold, medals and rarity warning follow the selection.
 static Memory *refreshSaleAfterRemoval(State &s, addr_t pc, Memory *memory) {
-    const bool weapon = pc == 0x830e3e20;
+    const bool weapon = pc == GAME_PC(830e3e20);
     const auto dialog = s.gpr.x0.qword;
     const auto caller = s.gpr.x30.qword;
     const auto stack = s.gpr.sp.qword;
-    auto remove = weapon ? sub_830e3e20 : sub_830e3fc4;
+    auto remove = weapon ? GAME_SUB(830e3e20) : GAME_SUB(830e3fc4);
     memory = remove(s, pc, memory);
     if (s.gpr.pc.qword != caller || s.gpr.sp.qword != stack) return memory;
 
@@ -282,25 +283,25 @@ static Memory *refreshSaleAfterRemoval(State &s, addr_t pc, Memory *memory) {
     const auto callback = field_metadata::read<addr_t>(dialog + (weapon ? 0xf8 : 0x100));
     // Only the List/Sell screen's own deselection delegate has this target.
     if (!callback || field_metadata::read<addr_t>(callback + 0x10) !=
-                     (weapon ? 0x82f3b978 : 0x82f3bd00)) return memory;
+                     (weapon ? GAME_PC(82f3b978) : GAME_PC(82f3bd00))) return memory;
     const auto screen = field_metadata::read<addr_t>(callback + 0x20);
     const auto rows = field_metadata::read<addr_t>(screen + (weapon ? 0x138 : 0x140));
     s.gpr.x0.qword = dialog;
     s.gpr.x1.qword = rows;
     s.gpr.x2.qword = callback;
     s.gpr.x3.qword = 0;
-    s.gpr.pc.qword = weapon ? 0x830e1cfc : 0x830e27e0;
+    s.gpr.pc.qword = weapon ? GAME_PC(830e1cfc) : GAME_PC(830e27e0);
     return guestRuntime->Dispatch(s, s.gpr.pc.qword, memory);
 }
 
-extern "C" Memory *sub_84d7fd7c(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(84d7fd7c)(State &,addr_t,Memory *);
 static Memory *summonCameraEulerAngles(State &s,addr_t pc,Memory *memory) {
     // GachaCameraProperty.RotateCamera waits for exact equality after converting
     // a quaternion back to Euler angles. Windows can return the adjacent float.
-    constexpr addr_t compareYaw = 0x83703d9c;
+    constexpr addr_t compareYaw = GAME_PC(83703d9c);
     const bool comparing = s.gpr.x30.qword == compareYaw;
     const auto camera = s.gpr.x20.qword;
-    memory = sub_84d7fd7c(s,pc,memory);
+    memory = GAME_SUB(84d7fd7c)(s,pc,memory);
     if (comparing && camera && s.gpr.pc.qword == compareYaw) {
         const float target = field_metadata::read<float>(camera + 0x64);
         float yaw;
@@ -317,56 +318,58 @@ extern "C" void __wrap__ZN6recomp21PublishGuestOverridesEv(){
     liveness_walk::installTestVisitors();
     battle_cleanup::install();
     real_time_battle::install();
-    recomp::AddGuestDirectEntry(0x84d7fd7c,summonCameraEulerAngles);
+    recomp::AddGuestDirectEntry(GAME_PC(84d7fd7c),summonCameraEulerAngles);
     if(std::getenv("REINCOMP_TRACE_GAME_PAGES")){
         struct Entry{addr_t address;const char *name;};
-        for(auto e:{Entry{0x82f11bf0,"Title.Notices"},Entry{0x82eb7740,"PreTitleMenu.Notices"},
-                    Entry{0x82b92190,"TitleMenu.Notices"},Entry{0x82ed8d08,"DialogHelper.ShowDialogWebView"},
-                    Entry{0x82b757b4,"WebViewDialog.Setup"},Entry{0x82b7641c,"WebViewDialog.SetFrame"}})
+        for(auto e:{Entry{GAME_PC(82f11bf0),"Title.Notices"},Entry{GAME_PC(82eb7740),"PreTitleMenu.Notices"},
+                    Entry{GAME_PC(82b92190),"TitleMenu.Notices"},Entry{GAME_PC(82ed8d08),"DialogHelper.ShowDialogWebView"},
+                    Entry{GAME_PC(82b757b4),"WebViewDialog.Setup"},Entry{GAME_PC(82b7641c),"WebViewDialog.SetFrame"}})
             recomp::AddGuestProbe(e.address,[e](State &){std::fprintf(stderr,"Game page: %s\n",e.name);std::fflush(stderr);});
     }
     if(std::getenv("REINCOMP_OPEN_SCREEN")){
         // OnChangeView can return normally while the field HUD is fading in.
         // Its synchronous call to OnOpenMomMenu confirms it accepted the tap.
-        recomp::AddGuestProbe(0x82cf3e0c,[](State &){++menuOpenRequests;});
+        recomp::AddGuestProbe(GAME_PC(82cf3e0c),[](State &){++menuOpenRequests;});
         // PlayNavigationCharacterText calls Play on this specific text player.
         // The completion delegate clears the coroutine's "waiting for text" bit.
-        recomp::AddGuestProbe(0x8288b9a4,[](State &s){
-            if(s.gpr.x30.qword!=0x8305f7cc || GetCurrentThreadId()!=owner)return;
+        recomp::AddGuestProbe(GAME_PC(8288b9a4),[](State &s){
+            if(s.gpr.x30.qword!=GAME_PC(8305f7cc) || GetCurrentThreadId()!=owner)return;
             releaseGuideText();
             guideTextHandle=static_cast<uint32_t>(threads->Run(modules->Symbol(handle,"il2cpp_gchandle_new_weakref"),{s.gpr.x0.qword,0}));
         });
-        recomp::AddGuestProbe(0x8305efbc,[](State &){if(GetCurrentThreadId()==owner)releaseGuideText();});
+        recomp::AddGuestProbe(GAME_PC(8305efbc),[](State &){if(GetCurrentThreadId()==owner)releaseGuideText();});
     }
     if(std::getenv("REINCOMP_NATIVE_CHECKPOINT")){
         bunker_events::install();
-        recomp::AddGuestDirectEntry(0x853e2f88,native_gallery::requestPermission);
+        recomp::AddGuestDirectEntry(GAME_PC(853e2f88),native_gallery::requestPermission);
         recomp::AddGuestDirectEntry(ui_vertex::addVert,ui_vertex::append);
         recomp::AddGuestDirectEntry(ui_vertex::addQuad,ui_vertex::appendQuad);
-        recomp::AddGuestDirectEntry(0x83d95984,download_menu::createQueue);
-        recomp::AddGuestDirectEntry(0x84c2c130,download_menu::addNames);
-        recomp::AddGuestDirectEntry(0x84c2c644,download_menu::pruneQueue);
-        recomp::AddGuestDirectEntry(0x84c2c76c,download_menu::totalBytes);
-        recomp::AddGuestDirectEntry(0x82bc85b8,download_menu::tap);
-        recomp::AddGuestDirectEntry(0x8328d8f8,download_menu::bundleNames);
+        recomp::AddGuestDirectEntry(GAME_PC(83d95984),download_menu::createQueue);
+        recomp::AddGuestDirectEntry(GAME_PC(84c2c130),download_menu::addNames);
+        recomp::AddGuestDirectEntry(GAME_PC(84c2c644),download_menu::pruneQueue);
+        recomp::AddGuestDirectEntry(GAME_PC(84c2c76c),download_menu::totalBytes);
+        recomp::AddGuestDirectEntry(GAME_PC(82bc85b8),download_menu::tap);
+        recomp::AddGuestDirectEntry(GAME_PC(8328d8f8),download_menu::bundleNames);
+#ifndef REINCOMP_JP
         recomp::AddGuestDirectEntry(0x8328e50c,download_menu::localizedAsset);
-        recomp::AddGuestDirectEntry(0x830de5a0,scrollContentChanged);
-        recomp::AddGuestDirectEntry(0x830e3e20,refreshSaleAfterRemoval);
-        recomp::AddGuestDirectEntry(0x832da340,resetMemoirFilter);
-        recomp::AddGuestDirectEntry(0x830e3fc4,refreshSaleAfterRemoval);
-        recomp::AddGuestDirectEntry(0x830df4e8,UpdateSnapPositionBunker);
-        master_table_queries::install([](uint32_t id){threads->Run(0x827bf094,{id,0});});
-        recomp::AddGuestDirectEntry(0x82b03d98,setupEventTabContent);
+#endif
+        recomp::AddGuestDirectEntry(GAME_PC(830de5a0),scrollContentChanged);
+        recomp::AddGuestDirectEntry(GAME_PC(830e3e20),refreshSaleAfterRemoval);
+        recomp::AddGuestDirectEntry(GAME_PC(832da340),resetMemoirFilter);
+        recomp::AddGuestDirectEntry(GAME_PC(830e3fc4),refreshSaleAfterRemoval);
+        recomp::AddGuestDirectEntry(GAME_PC(830df4e8),UpdateSnapPositionBunker);
+        master_table_queries::install([](uint32_t id){threads->Run(GAME_PC(827bf094),{id,0});});
+        recomp::AddGuestDirectEntry(GAME_PC(82b03d98),setupEventTabContent);
         if(std::getenv("REINCOMP_PROFILE_STORY_WORK"))
-            recomp::AddGuestDirectEntry(0x830cfc3c,[](State &s,addr_t pc,Memory *memory){
+            recomp::AddGuestDirectEntry(GAME_PC(830cfc3c),[](State &s,addr_t pc,Memory *memory){
                 return timeStoryWork(s,pc,memory,StartFollowPathRelease,"FollowPathController.StartFollowPath");
             });
-        else recomp::AddGuestDirectEntry(0x830cfc3c,StartFollowPathRelease);
+        else recomp::AddGuestDirectEntry(GAME_PC(830cfc3c),StartFollowPathRelease);
         const auto profile=std::getenv("REINCOMP_BENCH_PROFILE");
         if(!profile || !std::strcmp(profile,"native-checkpoint-field")){
-            recomp::AddGuestDirectEntry(0x83da6318,field_load_queue::canExecute);
-            recomp::AddGuestDirectEntry(0x83d8edcc,field_load_queue::prepare);
-            recomp::AddGuestDirectEntry(0x83d9921c,field_load_queue::paceInventory);
+            recomp::AddGuestDirectEntry(GAME_PC(83da6318),field_load_queue::canExecute);
+            recomp::AddGuestDirectEntry(GAME_PC(83d8edcc),field_load_queue::prepare);
+            recomp::AddGuestDirectEntry(GAME_PC(83d9921c),field_load_queue::paceInventory);
         }
     }
     if(std::getenv("REINCOMP_TRACE_METHOD_INFLATION"))traceMethodInflation();
@@ -389,7 +392,7 @@ extern "C" void __wrap__ZN6recomp21PublishGuestOverridesEv(){
     if(std::getenv("REINCOMP_NATIVE_CHECKPOINT")){
         if(auto f=std::fopen("route-trace.log","w"))std::fclose(f);
         if(std::getenv("REINCOMP_TRACE_LOAD_PROGRESS")){
-            recomp::AddGuestProbe(0x8306ea38,[previous=-1](State &s) mutable {
+            recomp::AddGuestProbe(GAME_PC(8306ea38),[previous=-1](State &s) mutable {
                 if(GetCurrentThreadId()!=owner)return;
                 float fraction;
                 std::memcpy(&fraction,&s.simd.v[0],sizeof(fraction));
@@ -404,32 +407,32 @@ extern "C" void __wrap__ZN6recomp21PublishGuestOverridesEv(){
             });
         }
         struct Probe {addr_t pc;const char *label;};
-        const Probe points[]={{0x82f10440,"Splash.Start"},{0x82f0e818,"Splash.NoteIn"},
-            {0x82f0e968,"Splash.NoteOut"},{0x82f0ea10,"Splash.LogoIn"},{0x82f0eab8,"Splash.LogoOut"},
-            {0x82f0eb60,"Splash.SoundIn"},{0x82f0ec08,"Splash.SoundOut"},{0x82f0e8c0,"Splash.Wait"},
-            {0x82f105f4,"Splash.Animation"},{0x82f106a8,"Splash.Tap"},
-            {0x82f102e4,"Title.WaitTap"},{0x82f1038c,"Title.Exit"},{0x8306e628,"Loading.In"},
-            {0x8306e6d4,"Loading.Out"},{0x8271e334,"Movie.TryGetTitleId"},{0x8271ea08,"Movie.GetTitlePath"},
-            {0x828a96e0,"Movie.TitleFlowMoveNext"},{0x8321dc14,"Movie.PlayTitleFlow"},
-            {0x8321cba8,"PreTitle.PlayMovieAsync"},{0x8321ce40,"PreTitle.Play"},{0x8321ce34,"PreTitle.Skip"},
-            {0x82f11ca4,"Title.MovieButton"},{0x82f11d58,"Title.Tap"}};
+        const Probe points[]={{GAME_PC(82f10440),"Splash.Start"},{GAME_PC(82f0e818),"Splash.NoteIn"},
+            {GAME_PC(82f0e968),"Splash.NoteOut"},{GAME_PC(82f0ea10),"Splash.LogoIn"},{GAME_PC(82f0eab8),"Splash.LogoOut"},
+            {GAME_PC(82f0eb60),"Splash.SoundIn"},{GAME_PC(82f0ec08),"Splash.SoundOut"},{GAME_PC(82f0e8c0),"Splash.Wait"},
+            {GAME_PC(82f105f4),"Splash.Animation"},{GAME_PC(82f106a8),"Splash.Tap"},
+            {GAME_PC(82f102e4),"Title.WaitTap"},{GAME_PC(82f1038c),"Title.Exit"},{GAME_PC(8306e628),"Loading.In"},
+            {GAME_PC(8306e6d4),"Loading.Out"},{GAME_PC(8271e334),"Movie.TryGetTitleId"},{GAME_PC(8271ea08),"Movie.GetTitlePath"},
+            {GAME_PC(828a96e0),"Movie.TitleFlowMoveNext"},{GAME_PC(8321dc14),"Movie.PlayTitleFlow"},
+            {GAME_PC(8321cba8),"PreTitle.PlayMovieAsync"},{GAME_PC(8321ce40),"PreTitle.Play"},{GAME_PC(8321ce34),"PreTitle.Skip"},
+            {GAME_PC(82f11ca4),"Title.MovieButton"},{GAME_PC(82f11d58),"Title.Tap"}};
         for(auto p:points)recomp::AddGuestProbe(p.pc,[p,count=0u](State &s) mutable {
-            if(p.pc==0x82f10440 && GetCurrentThreadId()==owner)field_load_queue::prewarm(false);
-            if(p.pc==0x82f102e4)waitingAtTitle=GetTickCount64();
-            if(p.pc==0x82f11d58 && GetCurrentThreadId()==owner){
+            if(p.pc==GAME_PC(82f10440) && GetCurrentThreadId()==owner)field_load_queue::prewarm(false);
+            if(p.pc==GAME_PC(82f102e4))waitingAtTitle=GetTickCount64();
+            if(p.pc==GAME_PC(82f11d58) && GetCurrentThreadId()==owner){
                 field_load_queue::prewarm(true);
                 field_load_queue::titleLoad=true;
                 field_load_queue::titleScanDeadline.store(GetTickCount64()+field_load_queue::maxTitleScanPacingMs,
                                                          std::memory_order_relaxed);
             }
-            if(p.pc==0x8306e628){
+            if(p.pc==GAME_PC(8306e628)){
                 loadingOut=0;
                 if(GetCurrentThreadId()==owner){
                     field_load_queue::loading=true;
                     field_metadata::begin();
                 }
             }
-            if(p.pc==0x8306e6d4){
+            if(p.pc==GAME_PC(8306e6d4)){
                 loadingOut=GetTickCount64();
                 if(GetCurrentThreadId()==owner){
                     field_load_queue::loading=false;
@@ -439,11 +442,11 @@ extern "C" void __wrap__ZN6recomp21PublishGuestOverridesEv(){
                     field_metadata::loading=false;
                 }
             }
-            if(p.pc==0x82f1038c || p.pc==0x82f11d58)waitingAtTitle=0;
+            if(p.pc==GAME_PC(82f1038c) || p.pc==GAME_PC(82f11d58))waitingAtTitle=0;
             if(count++>8)return;
             if(auto f=std::fopen("route-trace.log","a")){
                 std::fprintf(f,"%llu %s object=%llx",GetTickCount64(),p.label,s.gpr.x0.qword);
-                if(p.pc==0x8306e6d4){
+                if(p.pc==GAME_PC(8306e6d4)){
                     LARGE_INTEGER now,hz;QueryPerformanceCounter(&now);QueryPerformanceFrequency(&hz);
                     std::fprintf(f," qpcMs=%.4f",1000.*now.QuadPart/hz.QuadPart);
                 }
@@ -451,7 +454,7 @@ extern "C" void __wrap__ZN6recomp21PublishGuestOverridesEv(){
                 std::fclose(f);
             }
         });
-        recomp::AddGuestProbe(0x82d62444,[](State &s){
+        recomp::AddGuestProbe(GAME_PC(82d62444),[](State &s){
             static const bool traceInput=std::getenv("REINCOMP_TRACE_DESKTOP_INPUT")!=nullptr;
             if(traceInput){
                 static auto record=reinterpret_cast<void(*)(void *)>(GetProcAddress(GetModuleHandleW(L"GameAssembly.dll"),"TraceInputActor"));
@@ -482,11 +485,11 @@ extern "C" void __wrap__ZN6recomp21PublishGuestOverridesEv(){
     }
     recomp::AddGuestDirectEntry(reflection_lookup::findBucket,reflection_lookup::find);
     recomp::AddGuestDirectEntry(startup_block::entry,startup_block::run);
-    recomp::AddGuestDirectEntry(0x825aad50,native_gc::stop);
-    recomp::AddGuestDirectEntry(0x825aae3c,native_gc::start);
-    recomp::AddGuestDirectEntry(0x825b25d0,native_gc::scan);
-    recomp::AddGuestDirectEntry(0x825b25cc,native_gc::scan);
-    recomp::AddGuestDirectEntry(0x825b04a8,native_gc::section);
+    recomp::AddGuestDirectEntry(GAME_PC(825aad50),native_gc::stop);
+    recomp::AddGuestDirectEntry(GAME_PC(825aae3c),native_gc::start);
+    recomp::AddGuestDirectEntry(GAME_PC(825b25d0),native_gc::scan);
+    recomp::AddGuestDirectEntry(GAME_PC(825b25cc),native_gc::scan);
+    recomp::AddGuestDirectEntry(GAME_PC(825b04a8),native_gc::section);
     __real__ZN6recomp21PublishGuestOverridesEv();
 }
 extern "C" void PreparePlayerTraces(recomp::Runtime *runtime,recomp::Trace *traces,size_t count) {
@@ -517,10 +520,10 @@ static void enterWindowsPlayer(ModuleRegistry *registry,bool useAndroid){
             uint32_t tag=0x49;
             std::memcpy(library+32,&tag,sizeof tag);
             auto address=reinterpret_cast<addr_t>(library);
-            auto found=threads->Run(0x7041a214,{0x70ed01b3,address});
+            auto found=threads->Run(GAME_PC(7041a214),{GAME_PC(70ed01b3),address});
             if(!found)std::abort();
-            auto loaded=threads->Run(0x703b7650,{address});
-            threads->Run(0x700e0044,{address});
+            auto loaded=threads->Run(GAME_PC(703b7650),{address});
+            threads->Run(GAME_PC(700e0044),{address});
             if(!loaded)std::abort();
             androidReady=true;
         }
@@ -575,7 +578,7 @@ extern "C" addr_t __wrap__ZN6bunker7windows14ModuleRegistry4OpenEPKci(ModuleRegi
 extern "C" uint64_t __real__ZN6bunker7windows8Pthreads3RunEySt16initializer_listIyE(Pthreads *,addr_t,std::initializer_list<addr_t>);
 extern "C" uint64_t __wrap__ZN6bunker7windows8Pthreads3RunEySt16initializer_listIyE(Pthreads *instance,addr_t pc,std::initializer_list<addr_t> args){
     auto value=__real__ZN6bunker7windows8Pthreads3RunEySt16initializer_listIyE(instance,pc,args);
-    if(awaitingJni && pc==0x70439db0){
+    if(awaitingJni && pc==GAME_PC(70439db0)){
         auto registry=awaitingJni;
         awaitingJni=nullptr;
         enterWindowsPlayer(registry,true);
@@ -674,7 +677,7 @@ extern "C" __declspec(dllexport) bool AdvanceMenuGuide(){
     native_gc::GuestScope guestScope(enterPlayerCallback("menu guide tap").depth);
     auto player=threads->Run(modules->Symbol(handle,"il2cpp_gchandle_get_target"),{guideTextHandle});
     if(!player){releaseGuideText();return false;}
-    threads->Run(0x8288cb58,{player,0});
+    threads->Run(GAME_PC(8288cb58),{player,0});
     return true;
 }
 extern "C" __declspec(dllexport) uint64_t InvokeManaged(const uint64_t *arguments) {
@@ -727,11 +730,11 @@ extern "C" __declspec(dllexport) uint64_t InvokeOriginal(const char *name, const
     }
     if (!std::strcmp(name,"il2cpp_unity_install_unitytls_interface")) {
         if (count!=1 || !args[0]) std::abort();
-        auto table=threads->Run(0x707c9334);
-        if (table!=0x712d5e08 || std::memcmp(reinterpret_cast<void *>(table),
+        auto table=threads->Run(GAME_PC(707c9334));
+        if (table!=GAME_PC(712d5e08) || std::memcmp(reinterpret_cast<void *>(table),
             reinterpret_cast<void *>(args[0]),16)) std::abort();
         const auto *slots=reinterpret_cast<const addr_t *>(table);
-        for (int i=2;i<33;++i) if (slots[i]<0x707c9300 || slots[i]>0x707d0000) std::abort();
+        for (int i=2;i<33;++i) if (slots[i]<GAME_PC(707c9300) || slots[i]>GAME_PC(707d0000)) std::abort();
         args[0]=table;
     }
     if(report){

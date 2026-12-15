@@ -4,6 +4,11 @@ Select **Linux** in Bunker's web builder and supply the original Global 3.7.1
 ARM64 APK and `20240404193219.bin.e`. The browser checks both files, patches
 the master and metadata locally and produces `NieR-Reincarnation-Linux-x86_64.tar`.
 
+For [Japanese builds](japanese-desktop.md#linux), supply the Japanese 3.7.1
+ARM64 APK with `20240405123139.bin.e`. The corresponding names below are
+`NieR-Reincarnation-JP-Linux-x86_64.tar`, `reincomp-linux-jp-x86_64-<version>.tar.gz`
+and `.reincomp-jp`. Keep each edition in its own directory.
+
 Extract the TAR on an x86-64 Linux filesystem with executable permissions.
 Run `./Play.sh` in the extracted folder. On a desktop, Bunker opens its
 window when the runtime has the window helper (`bunker-window`). Click
@@ -108,7 +113,10 @@ python3 build/linux_player/web_runtime.py --stage "$tested_player" \
     --remill-license "$toolchain/LICENSE.remill.txt" --out "$artifacts"
 ```
 
-Copy the generated `linux-release.json` to Bunker's `web/`. Build a local
+For JP, use the Japanese kit's game plan and the tested JP assembly.
+The resulting `linux-jp-release.json` goes to [the JP release packer](../release/README.md#japanese-desktop-files).
+
+For Global, copy the generated `linux-release.json` to Bunker's `web/`. Build a local
 Pages site using its normal inputs and the additional
 `--linux-release web/linux-release.json` argument. Test it with a fresh
 browser profile.

@@ -9,8 +9,9 @@ section covers the experimental native player and the tested Proton path.
 On Windows x64, install Python 3.12+, Go 1.25.8, Node.js, Microsoft Edge, Git,
 MinGW-w64 GCC 15.2 and the complete LLVM 18.1.8 Windows distribution. Use
 Unity 2019.4.29f1's x64 non-development IL2CPP player and its matching public
-symbols. The build verifies the Unity files, the Global 3.7.1 ARM64 APK and
-the original Global master data before compiling.
+symbols. The build verifies the Unity files, the 3.7.1 ARM64 APK and its
+matching original master data before compiling. The example uses Global.
+For Japanese builds, see [the JP build and test steps](docs/japanese-desktop.md#building-from-source).
 
 ```powershell
 python build/portable.py --apk "game.apk" --master "20240404193219.bin.e" --unity-player "D:\Unity\win64_nondevelopment_il2cpp" --unity-symbols "D:\Unity\UnityPlayer_Win64_il2cpp_x64.pdb" --llvm "D:\LLVM-18.1.8\bin" --out "D:\reincomp-build"
@@ -118,7 +119,7 @@ python3 -m venv build-output/linux-python
 python -m pip install UnityPy==1.25.4
 python3 recompiler/linux/build_toolchain.py --out build-output/linux-tools
 python3 build/linux_player/build_game_assembly.py --lib "$install/data/native/libil2cpp.so" \
-    --unity "$unity" --toolchain build-output/linux-tools --out build-output/linux-assembly
+    --unity "$unity" --bunker "$bunker_checkout" --toolchain build-output/linux-tools --out build-output/linux-assembly
 python3 build/linux_player/stage.py --install "$install" --unity "$unity" \
     --game-assembly build-output/linux-assembly/GameAssembly.so --out build-output/linux-player
 build-output/linux-player/Reincarnation.x86_64 -batchmode -nographics -logFile /dev/stderr
@@ -178,7 +179,7 @@ an imported asset library, and a writable test copy of the matching Bunker save.
 
 ```sh
 python3 build/linux_player/build_game_assembly.py --lib "$install/data/native/libil2cpp.so" \
-    --unity "$unity" --toolchain build-output/linux-tools --heads game/heads-il2cpp.txt \
+    --unity "$unity" --bunker "$bunker_checkout" --toolchain build-output/linux-tools --heads game/heads-il2cpp.txt \
     --out build-output/linux-full-assembly
 python3 build/linux_player/stage.py --install "$install" --unity "$unity" \
     --game-assembly build-output/linux-full-assembly/GameAssembly.so \
@@ -278,6 +279,10 @@ Use `--toolchain` to reuse tools built from the same source.
 python build/from_apk.py --apk "game.apk" --master "20240404193219.bin.e" --assets "resource_dump_android.7z" --out "build-output"
 ```
 
+For the [JP folder build](docs/japanese-desktop.md#building-from-source), pass the
+Japanese APK and `20240405123139.bin.e` in the same command. It uses the portable
+compiler and imports the resource dump before publishing `build-output/reincomp-jp`.
+The steps below describe the original Global build.
 Use the original Global 3.7.1 build 152 ARM64 APK, the original Global master
 data and a 7z or ZIP resource dump. Pass `--unity-player` or `--clang` to
 override their locations. The build stages its work under `build-output/work`
@@ -385,6 +390,7 @@ out of this repository.
 ### Bunker's Windows web builder
 
 The Windows builder accepts the same original Global APK and master data.
+Builders with a [JP kit](docs/japanese-desktop.md) also take the Japanese pair.
 In full compilation mode the browser translates the APK's two ARM64 libraries to Windows x64 objects,
 applies the Bunker master-data patch, links the runtime and produces a single
 `Nier Reincarnation.exe`. Keep the builder tab open. Completed object groups

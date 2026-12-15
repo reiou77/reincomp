@@ -1,14 +1,15 @@
+#include "../../game/guest.h"
 namespace battle_cleanup {
-extern "C" Memory *sub_8327d014(State &,addr_t,Memory *);
-extern "C" Memory *sub_82f90584(State &,addr_t,Memory *);
-extern "C" Memory *sub_82800f78(State &,addr_t,Memory *);
-extern "C" Memory *sub_832d2738(State &,addr_t,Memory *);
-extern "C" Memory *sub_832d2c8c(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(8327d014)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(82f90584)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(82800f78)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(832d2738)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(832d2c8c)(State &,addr_t,Memory *);
 
-constexpr addr_t cleanAsync = 0x82800f78;
-constexpr addr_t forgetTask = 0x8410cf30;
-constexpr addr_t afterWaveDispose = 0x832d29d8;
-constexpr addr_t afterLoadingDispose = 0x830700dc;
+constexpr addr_t cleanAsync = GAME_PC(82800f78);
+constexpr addr_t forgetTask = GAME_PC(8410cf30);
+constexpr addr_t afterWaveDispose = GAME_PC(832d29d8);
+constexpr addr_t afterLoadingDispose = GAME_PC(830700dc);
 // The original Big Hunt loader requests a global unused-asset scan after each wave.
 static bool inBigHunt;
 static unsigned deferredScans;
@@ -21,7 +22,7 @@ static Memory *disposeHudPool(State &state, addr_t pc, Memory *memory) {
         DisposalScope() { ++disposingHudPools; }
         ~DisposalScope() { --disposingHudPools; }
     } scope;
-    return sub_8327d014(state, pc, memory);
+    return GAME_SUB(8327d014)(state, pc, memory);
 }
 
 static Memory *completeBattleProgressAnimation(State &state, addr_t pc, Memory *memory) {
@@ -32,7 +33,7 @@ static Memory *completeBattleProgressAnimation(State &state, addr_t pc, Memory *
         state.gpr.pc.qword = state.gpr.x30.qword;
         return memory;
     }
-    return sub_82f90584(state, pc, memory);
+    return GAME_SUB(82f90584)(state, pc, memory);
 }
 
 static void trace(const char *event) {
@@ -59,7 +60,7 @@ extern "C" __declspec(dllexport) void ServiceBattleCleanup() {
 
 static Memory *clean(State &state, addr_t pc, Memory *memory) {
     if (GetCurrentThreadId() != owner)
-        return sub_82800f78(state, pc, memory);
+        return GAME_SUB(82800f78)(state, pc, memory);
 
     const addr_t caller = state.gpr.x30.qword;
     if (inBigHunt && deferredScans < 3 && (caller == afterWaveDispose || caller == afterLoadingDispose)) {
@@ -77,7 +78,7 @@ static Memory *clean(State &state, addr_t pc, Memory *memory) {
     if (deferredScans) trace("collected-by-game");
     exitDeadline = 0;
     deferredScans = 0;
-    return sub_82800f78(state, pc, memory);
+    return GAME_SUB(82800f78)(state, pc, memory);
 }
 
 template<recomp::Entry dispose>
@@ -100,17 +101,17 @@ static Memory *finish(State &state, addr_t pc, Memory *memory) {
 }
 
 static void install() {
-    recomp::AddGuestDirectEntry(0x8327d014, disposeHudPool);
-    recomp::AddGuestDirectEntry(0x82f90584, completeBattleProgressAnimation);
+    recomp::AddGuestDirectEntry(GAME_PC(8327d014), disposeHudPool);
+    recomp::AddGuestDirectEntry(GAME_PC(82f90584), completeBattleProgressAnimation);
     // BigHunt.OnInitialize, pre-initialize asset load, and next-wave asset load.
-    for (addr_t pc : {0x832d2becull, 0x832d2688ull, 0x832d25c8ull})
+    for (addr_t pc : {GAME_PC64(832d2bec), GAME_PC64(832d2688), GAME_PC64(832d25c8)})
         recomp::AddGuestProbe(pc, [](State &) {
             if (GetCurrentThreadId() != owner) return;
             if (exitDeadline) flush();
             inBigHunt = true;
         });
     recomp::AddGuestDirectEntry(cleanAsync, clean);
-    recomp::AddGuestDirectEntry(0x832d2738, finish<sub_832d2738>); // TerminateBattle
-    recomp::AddGuestDirectEntry(0x832d2c8c, finish<sub_832d2c8c>); // OnDispose
+    recomp::AddGuestDirectEntry(GAME_PC(832d2738), finish<GAME_SUB(832d2738)>); // TerminateBattle
+    recomp::AddGuestDirectEntry(GAME_PC(832d2c8c), finish<GAME_SUB(832d2c8c)>); // OnDispose
 }
 }

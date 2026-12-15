@@ -106,7 +106,8 @@ def compile_adapter(work, dest, cxx, flags, original, bunker, abi):
         adapted = work/(name+'.c')
         adapted.write_text(source,encoding='utf-8')
         obj = work/(name+'.o')
-        run(cxx,'-x','c','-std=gnu11','-O2','-I'+str(mobile),'-c',adapted,'-o',obj)
+        region = ['-DBUNKER_GAME_REGION'] if '-DREINCOMP_JP' in flags else []
+        run(cxx,'-x','c','-std=gnu11','-O2',*region,'-I'+str(mobile),'-c',adapted,'-o',obj)
         modules.append(obj)
     adapted_module('battle_mods_settings',{
         'rename(temp, path) != 0': '!MoveFileExA(temp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)',

@@ -1,3 +1,4 @@
+#include "../../game/guest.h"
 // Continuations present at the bridge's original scene-progress transition.
 // Only the optional main-thread profiler installs these timing wrappers.
 #define BRIDGE_CONTINUATIONS(X) \
@@ -19,7 +20,7 @@
     X(84203148,"System.IO.File.OpenRead") \
     X(827e9d14,"CostumeEnhanceStatusIconChangeView.WaitAsync") \
     X(827c64bc,"DarkConsumableItemIcon.CheckCancel")
-#define DECLARE_ENTRY(pc,label) extern "C" Memory *sub_##pc(State &,addr_t,Memory *);
+#define DECLARE_ENTRY(pc,label) extern "C" Memory *GAME_SUB(pc)(State &,addr_t,Memory *);
 BRIDGE_CONTINUATIONS(DECLARE_ENTRY)
 #undef DECLARE_ENTRY
 
@@ -27,7 +28,7 @@ static std::atomic<State *> storyWorkState{};
 // The AOT registration lists the exact closed types known to this game build.
 // Record indices for types whose method arrays are first inflated during a walk.
 static void traceMethodInflation(){
-    recomp::AddGuestProbe(0x82576cd8,[](State &s){
+    recomp::AddGuestProbe(GAME_PC(82576cd8),[](State &s){
         const auto loaded=loadingOut.load(std::memory_order_relaxed);
         if(!loaded || GetCurrentThreadId()!=owner || !(actorConditions.load(std::memory_order_relaxed)&1))return;
         auto load=[](addr_t p){addr_t v;std::memcpy(&v,reinterpret_cast<void *>(p),sizeof(v));return v;};
@@ -122,13 +123,13 @@ static Memory *timeStoryWork(State &s,addr_t pc,Memory *memory,recomp::Entry ori
     static const auto frequency=[]{LARGE_INTEGER f;QueryPerformanceFrequency(&f);return f.QuadPart;}();
     LARGE_INTEGER begin,end;
     addr_t callback=0;
-    if(pc==0x82e5ce7c || pc==0x843e9ae0){
+    if(pc==GAME_PC(82e5ce7c) || pc==GAME_PC(843e9ae0)){
         addr_t delegate=s.gpr.x0.qword;
-        if(delegate && pc==0x82e5ce7c)std::memcpy(&delegate,reinterpret_cast<void *>(delegate),sizeof(delegate));
+        if(delegate && pc==GAME_PC(82e5ce7c))std::memcpy(&delegate,reinterpret_cast<void *>(delegate),sizeof(delegate));
         if(delegate)std::memcpy(&callback,reinterpret_cast<void *>(delegate+0x10),sizeof(callback));
     }
     const bool sample=sampleStoryStacks && loadingOut.load(std::memory_order_relaxed)!=0 &&
-        (pc==0x82820850 || pc==0x8281e018 || pc==0x82786ca0 || pc==0x82787cf0 || pc==0x83da6c84);
+        (pc==GAME_PC(82820850) || pc==GAME_PC(8281e018) || pc==GAME_PC(82786ca0) || pc==GAME_PC(82787cf0) || pc==GAME_PC(83da6c84));
     struct SampleScope {
         bool enabled;
         State *previous;
@@ -138,7 +139,7 @@ static Memory *timeStoryWork(State &s,addr_t pc,Memory *memory,recomp::Entry ori
     auto result=original(s,pc,memory);
     QueryPerformanceCounter(&end);
     const auto ticks=end.QuadPart-begin.QuadPart;
-    if(ticks*1000>=frequency || pc==0x830cfc3c){
+    if(ticks*1000>=frequency || pc==GAME_PC(830cfc3c)){
         static FILE *log=std::fopen("story-work.tsv","w");
         if(log){
             std::fprintf(log,"%.4f\t%.3f\t%s",1000.*begin.QuadPart/frequency,1000.*ticks/frequency,name);
@@ -151,8 +152,8 @@ static Memory *timeStoryWork(State &s,addr_t pc,Memory *memory,recomp::Entry ori
 }
 static void profileStoryWork(){
 #define TIME_ENTRY(pc,label) \
-    recomp::AddGuestDirectEntry(0x##pc,[](State &s,addr_t entry,Memory *memory){ \
-        return timeStoryWork(s,entry,memory,sub_##pc,label); \
+    recomp::AddGuestDirectEntry(GAME_PC(pc),[](State &s,addr_t entry,Memory *memory){ \
+        return timeStoryWork(s,entry,memory,GAME_SUB(pc),label); \
     });
     BRIDGE_CONTINUATIONS(TIME_ENTRY)
 #undef TIME_ENTRY

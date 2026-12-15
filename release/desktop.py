@@ -293,6 +293,9 @@ def player_members(previous, report):
 def new_pins(release_lock, bunker_lock, report, runtime_digest, kit, linux):
     """release.lock.json and bunker.lock.json for the new release."""
     release_lock, bunker_lock = copy.deepcopy(release_lock), copy.deepcopy(bunker_lock)
+    # The optional companion must be packed and tested against this exact
+    # version. Never carry over the previous release's JP player.
+    release_lock.pop('jp', None)
     portable = release_lock['portable']
     portable.update(bunkerVersion=report['bunker'], sha256=report['exe']['sha256'], size=report['exe']['size'],
                     runtimeManifestSHA256=runtime_digest, playerMembers=player_members(portable['playerMembers'], report))
@@ -411,6 +414,9 @@ def check_files(files, release):
                       (files/release['linux']['asset'], release['linux']['sha256'])):
         if not path.is_file() or sha256(path) != sha:
             raise SystemExit(f'{path.name} is missing or differs from release.json')
+    if 'jp' in release:
+        from jp_pages import check_files as check_jp
+        check_jp(files, release['jp'])
 
 
 def check_checkout(release):
@@ -432,6 +438,7 @@ def check_checkout(release):
             problems.append('changed since the build (rebuild to ship them): ' + ', '.join(sorted(extra)))
     portable = read(ROOT/'release.lock.json')
     pins = (portable['portable']['sha256'] == release['exe']['sha256']
+            and portable.get('jp') == release.get('jp')
             and portable['portable']['runtimeManifestSHA256'] == release['runtimeManifestSHA256']
             and portable['linuxRuntime']['sha256'] == release['linux']['sha256']
             and read(ROOT/'bunker.lock.json')['bunker']['browserKit'] == release['kit'])
@@ -475,6 +482,9 @@ def publish_runtime(files, release):
 def web_pins(release, revision):
     windows = {'bunkerVersion': release['bunker'], 'kitAsset': release['kit']['file'], 'runtimeRevision': revision,
                'runtimeManifestSHA256': release['runtimeManifestSHA256'], 'kitArchiveSHA256': release['kit']['sha256']}
+    if 'jp' in release:
+        from jp_pages import feed
+        windows['jp'] = feed(release['jp'])
     linux = {'reincompVersion': release['version'], **{key: release['linux'][key] for key in
              ('bunkerVersion', 'asset', 'sha256', 'size')}}
     return windows, linux
@@ -498,6 +508,9 @@ def publish_site(files, release, revision):
         raise SystemExit(f'The site builds Bunker\'s latest release, {latest}, not {release["bunkerRelease"]}')
     folder = files/'bunker-repo'
     clone(bunker, folder)
+    if 'jp' in release:
+        from jp_pages import check_workers
+        check_workers(folder/'web', release['jp'])
     windows, linux = web_pins(release, revision)
     write(folder/'web/windows-release.json', windows)
     write(folder/'web/linux-release.json', linux)
@@ -535,6 +548,7 @@ def check_live(site, release):
     def current():
         version = json.loads(get('version.json'))
         return (version.get('version') == release['bunker'] and version.get('reincompVersion') == release['version']
+                and version.get('jp') == web_pins(release, '')[0].get('jp')
                 and version.get('windowsRuntime') == release['runtimeManifestSHA256']
                 and version.get('linuxRelease', {}).get('sha256') == release['linux']['sha256'])
     wait_for('the live site to serve the release', current, 600, 30)
@@ -565,6 +579,13 @@ def publish(version, files):
     # The tag's Release workflow creates the release; its last job waits for the Linux tar and the site.
     wait_for(f'the {tag} release', lambda: gh('release', 'view', tag, '-R', reincomp, check=False).returncode == 0, 2400)
     upload(reincomp, tag, files/release['linux']['asset'], release['linux']['sha256'])
+    if 'jp' in release:
+        jp = release['jp']
+        upload(bunker, release['bunkerRelease'], files/jp['browserKit']['file'], jp['browserKit']['sha256'])
+        upload(reincomp, tag, files/jp['linuxRuntime']['asset'], jp['linuxRuntime']['sha256'])
+        upload(reincomp, tag, files/jp['offline']['file'], jp['offline']['sha256'])
+        from jp_pages import deploy
+        deploy(reincomp, tag, jp, gh, wait_for, live)
     site = publish_site(files, release, revision)
     check_live(site, release)
     log(f'Live: {site} serves reincomp {version} on Bunker {release["bunker"]}. '

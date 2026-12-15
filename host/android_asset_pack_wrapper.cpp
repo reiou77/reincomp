@@ -8,6 +8,11 @@ constexpr const char *kWrapper="com/unity3d/player/AssetPackManagerWrapper";
 constexpr const char *kWrapperType="Lcom/unity3d/player/AssetPackManagerWrapper;";
 constexpr const char *kInit="(Landroid/content/Context;)Lcom/unity3d/player/AssetPackManagerWrapper;";
 constexpr const char *kManager="Lcom/google/android/play/core/assetpacks/AssetPackManager;";
+#ifdef REINCOMP_JP
+constexpr const char *kApk="25b6326c610290dd1f581fc3b41e60efb1126172aae45804d5345caa0b653609";
+// JP contains just classes.dex.
+constexpr const char *kCatalog="4c5ed8be13373f8157563969825f6661e171e36cef26c3fd4928dff53e27d58b";
+#else
 constexpr const char *kApk="9ded0797ee607b6892b531ba3a02f4c4510774f5fe098ccada78ccff881c9209";
 // The verified asset-only variant sets AudioManager.m_DisableAudio. Its four
 // DEX containers and every other uncompressed APK entry remain identical.
@@ -20,6 +25,7 @@ constexpr const char *kLauncherApk="c9919b7799637455095738a57987255c79fb2669cdc8
 // The launcher's variant that leaves audio on.
 constexpr const char *kLauncherSoundApk="3eeada0a6e29b0833af7e8a3de5143dd8db83c68fad2741115a8125e50847377";
 constexpr const char *kCatalog="b2be67185a866f3489146d9864ca40d1de5c2668037f026609890afe12940689";
+#endif
 constexpr const char *kReinit="AssetPackManagerWrapper.init() should be called only once. Use getInstance() instead.";
 struct EmptyHashSet {std::unordered_set<uint64_t> contents;};
 addr_t Env(jni::Host &h,size_t slot,addr_t a=0,addr_t b=0,addr_t c=0){::State s{};s.gpr.x0.qword=h.EnvAddress();s.gpr.x1.qword=a;s.gpr.x2.qword=b;s.gpr.x3.qword=c;h.InvokeEnv(slot,s);return s.gpr.x0.qword;}
@@ -53,7 +59,12 @@ struct AndroidAssetPackWrapper::State {
   bool Missing(addr_t receiver){auto manager=host.GetObjectFieldValue(receiver,"b",kManager);Healthy(host);const bool missing=!manager;if(manager)host.DeleteLocalReference(manager);return missing;}
 };
 AndroidAssetPackWrapper::AndroidAssetPackWrapper(jni::Host &host,const Profile &profile){
-  if((profile.apk_sha256!=kApk&&profile.apk_sha256!=kAudioDisabledApk&&profile.apk_sha256!=kWindowsPresentationApk&&profile.apk_sha256!=kLauncherApk&&profile.apk_sha256!=kLauncherSoundApk)||profile.code_catalog_sha256!=kCatalog||!profile.apk_only_closed_application_code)
+  const bool supported=profile.apk_sha256==kApk
+#ifndef REINCOMP_JP
+    ||profile.apk_sha256==kAudioDisabledApk||profile.apk_sha256==kWindowsPresentationApk||profile.apk_sha256==kLauncherApk||profile.apk_sha256==kLauncherSoundApk
+#endif
+    ;
+  if(!supported||profile.code_catalog_sha256!=kCatalog||!profile.apk_only_closed_application_code)
     throw std::runtime_error("asset pack wrapper unsupported or unknown complete APK code-catalog profile");
   Healthy(host);state_=std::make_shared<State>(host);std::weak_ptr<State> weak=state_;
   auto get=[weak]{auto state=weak.lock();if(!state)throw std::runtime_error("asset pack wrapper adapter owner expired");return state;};

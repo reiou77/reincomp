@@ -10,6 +10,10 @@
 #include "class-hierarchy.h"
 #include "hdr-output.h"
 #include "unity-object.h"
+
+#ifdef REINCOMP_JP
+extern "C" { int bunker_game_japanese = 1; }
+#endif
 #include "../../runtime/fast_tls.h"
 #include <map>
 #include <unordered_set>

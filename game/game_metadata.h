@@ -352,7 +352,11 @@ static const GameImport kGameImports[]={
 }
 namespace il2cpp_image {
 #include "il2cpp_data.h"
+#ifdef REINCOMP_JP
+static const addr_t kConstructors[]={0x820824fc,0x820828c4,0x82082978,0x82082994,0x82082f84,0x820830b0,0x820831a0,0x82083214,0x82083370};
+#else
 static const addr_t kConstructors[]={0x820cc67c,0x820cca44,0x820ccaf8,0x820ccb14,0x820cd104,0x820cd230,0x820cd320,0x820cd394,0x820cd4f0};
+#endif
 static const GameImport kGameImports[]={
 {"strlen",false,false},
 {"poll",false,false},
@@ -637,6 +641,15 @@ static const GameImport kGameImports[]={
 };
 }
 struct GameRange {addr_t low,high;};
+#ifdef REINCOMP_JP
+static const GameRange kGameExecutableRanges[]={
+{0x700b8050,0x700b95f0},
+{0x700b95f0,0x70e782ec},
+{0x820802a0,0x820824a0},
+{0x820824a0,0x825d3a30},
+{0x825d3a30,0x85344ee0},
+};
+#else
 static const GameRange kGameExecutableRanges[]={
 {0x700b8050,0x700b95f0},
 {0x700b95f0,0x70e77d80},
@@ -644,3 +657,4 @@ static const GameRange kGameExecutableRanges[]={
 {0x820cc620,0x82628180},
 {0x82628180,0x85408660},
 };
+#endif

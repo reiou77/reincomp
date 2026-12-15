@@ -111,7 +111,7 @@ func splitPackage(exe string, f *os.File, start, size int64) error {
 		os.Remove(data + ".partial")
 		return err
 	}
-	stage, err := os.MkdirTemp(filepath.Dir(exe), ".bunker-update-")
+	stage, err := os.MkdirTemp(filepath.Dir(exe), updatePrefix)
 	if err != nil {
 		return err
 	}
@@ -218,7 +218,7 @@ func playerInstallation(exe string) (installation, error) {
 		return installation{}, errors.New("incomplete Windows player package")
 	}
 	fingerprint := fmt.Sprintf("%x", sha256.Sum256(raw))
-	install := filepath.Join(outer, ".bunker-player")
+	install := filepath.Join(outer, playerDirectory)
 	if err = os.MkdirAll(install, 0755); err != nil {
 		return installation{}, err
 	}
@@ -338,11 +338,17 @@ func playerInstallation(exe string) (installation, error) {
 		}
 	}
 	if seen["game/package_assets.py"] {
+		if err := checkOriginals(filepath.Join(incoming, "data", "game-sound.apk"), filepath.Join(incoming, "data", "original-master.bin.e")); err != nil {
+			return installation{}, err
+		}
 		// Browser builds carry the player's original assets once. Convert them
 		// in the verified staging directory before publishing this generation.
 		convert := exec.Command(filepath.Join(incoming, "pods", "python", "python.exe"), "-I", "-B", "-X", "utf8",
 			filepath.Join(incoming, "game", "package_assets.py"), filepath.Join(incoming, "data", "game-sound.apk"), incoming,
 			filepath.Join(incoming, "data", "storage", "files", "il2cpp", "Metadata", "global-metadata.dat"))
+		if gameRegion == "jp" {
+			convert.Args = append(convert.Args, "--jp")
+		}
 		hideHelperWindow(convert)
 		if out, e := convert.CombinedOutput(); e != nil {
 			return installation{}, fmt.Errorf("preparing the APK assets: %w\n%s", e, out)

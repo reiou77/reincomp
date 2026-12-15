@@ -138,9 +138,11 @@ extern "C" __declspec(dllexport) void DesktopPadSettings(const char *text,float 
 // A new player's voice language (Bunker's voice_language.c): the phones hook EventSystem.Update;
 // here the frame drives it, on Unity's main thread. Once per device: the marker lies beside the saves.
 static void desktopVoiceFrame(){
+#ifndef REINCOMP_JP
     static const bool ready=voice_language_init(bunkerApi,bunkerLog,"../data/server/voice_language.asked",0)==0 &&
                             voice_language_prepare()==0;
     if(ready)voice_language_frame();
+#endif
 }
 static void desktopPadFrame(){
     static const bool prepared=(bunker_pad_prepare(bunkerApi),true);

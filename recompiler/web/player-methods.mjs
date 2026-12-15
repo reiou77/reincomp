@@ -6,9 +6,13 @@ const livenessLoop = "1700f0d208f97f92150540f9b5f67e92350100b4b612c0da1f2003d580
 
 // Translate the desktop overrides from the supplied APK using the same
 // boundaries, ARM64 edits and renamed LLVM definitions as compile_player.py.
-export async function playerMethods(tools, original, patched, heads, springHeads, semantics) {
+export async function playerMethods(tools, original, patched, heads, springHeads, semantics, region="global") {
   const files = {}, numbers = (await heads.text()).trim().split(/\s+/).map(Number);
-  const walks = numbers.filter(n => n>=0x8257d5ac && n<0x8257dfa4);
+  const [follow,followEnd,skip,scroll,scrollEnd,snap,walk,walkEnd,loop,mark]={
+    global:[0x830cfc3c,0x830d0010,0x830cfe74, 0x830df4e8,0x830df69c,0x830df5a0, 0x8257d5ac,0x8257dfa4,0x8257d730,0x8257d9e8],
+    jp:    [0x83021924,0x83021cf8,0x83021b5c, 0x82ccaf18,0x82ccb0cc,0x82ccafd0, 0x82526e5c,0x82527854,0x82526fe0,0x82527298]
+  }[region];
+  const walks = numbers.filter(n => n>=walk && n<walkEnd);
   async function compile(name, image, address, entries, rename, editIR = ir=>ir) {
     const names = new Map(entries.map(n=>["sub_"+n.toString(16), rename(n)]));
     const lift = await tools.run("lift",["--arch","aarch64","--os","linux","--semantics_dir","/src",
@@ -24,14 +28,13 @@ export async function playerMethods(tools, original, patched, heads, springHeads
     files[name]=obj["group.o"];
   }
   const slice=(start,end)=>original.slice(start-base,end-base);
-  const follow=0x830cfc3c, scroll=0x830df4e8, walk=0x8257d5ac;
-  await compile("follow-path.o",applyPatches(slice(follow,0x830d0010),[{offset:0x830cfe74-follow,bytes:"4f000014"}]),
+  await compile("follow-path.o",applyPatches(slice(follow,followEnd),[{offset:skip-follow,bytes:"4f000014"}]),
     follow,[follow],()=>"StartFollowPathRelease");
-  await compile("snap-scroll.o",applyPatches(slice(scroll,0x830df69c),[{offset:0x830df5a0-scroll,bytes:"00102e1e"}]),
+  await compile("snap-scroll.o",applyPatches(slice(scroll,scrollEnd),[{offset:snap-scroll,bytes:"00102e1e"}]),
     scroll,[scroll],()=>"UpdateSnapPositionBunker");
-  await compile("walk.o",applyPatches(slice(walk,0x8257dfa4),[{offset:0x8257d730-walk,bytes:livenessLoop}]),
+  await compile("walk.o",applyPatches(slice(walk,walkEnd),[{offset:loop-walk,bytes:livenessLoop}]),
     walk,walks,n=>"sub_"+n.toString(16)+"_liveness",ir=>{
-      const marker=/^define ptr @sub_8257d9e8\([^\n]+\n(?:(?!^\}).)*?^poll\.continue:[^\n]*\n/ms;
+      const marker=new RegExp("^define ptr @sub_"+mark.toString(16)+"\\([^\\n]+\\n(?:(?!^\\}).)*?^poll\\.continue:[^\\n]*\\n","ms");
       if(!marker.test(ir))throw Error("Cannot locate the liveness entry poll");
       return ir.replace(marker,match=>match+"  %marked.in.place = call zeroext i1 @MarkLivenessInPlace(ptr %state)\n  br i1 %marked.in.place, label %mark.done, label %mark.original\nmark.done:\n  ret ptr %memory\nmark.original:\n")+"\ndeclare zeroext i1 @MarkLivenessInPlace(ptr)\n";
     });

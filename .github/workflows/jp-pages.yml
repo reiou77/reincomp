@@ -1,0 +1,72 @@
+name: JP desktop files
+run-name: JP desktop files for ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published re[in]comp tag with a pinned JP-only offline builder
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jp-pages
+  cancel-in-progress: false
+
+jobs:
+  site:
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Require a release tag
+        run: '[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - name: Get the tagged builder and check the release pins
+        env:
+          GH_TOKEN: ${{ github.token }}
+        id: inputs
+        run: |
+          version=$(cat launcher/VERSION)
+          test "v$version" = "$TAG"
+          asset="reincomp-builder-jp-$version.zip"
+          test "$asset" = "$(jq -er .jp.offline.file release.lock.json)"
+          bunker=$(jq -er .jp.portable.bunkerVersion release.lock.json)
+          [[ "$bunker" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release view "$TAG" --json isDraft,isPrerelease | jq -e '(.isDraft or .isPrerelease) | not'
+          gh release download "$TAG" --pattern "$asset"
+          echo "bunker=v$bunker" >> "$GITHUB_OUTPUT"
+          echo "asset=$asset" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: veritr1x/bunker
+          ref: ${{ steps.inputs.outputs.bunker }}
+          path: .bunker
+          sparse-checkout: web
+          persist-credentials: false
+      - name: Stage only the checked JP kit, runtime and notices
+        env:
+          BUILDER: ${{ steps.inputs.outputs.asset }}
+        run: python3 release/jp_pages.py "$BUILDER" --out site --bunker .bunker
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: site
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

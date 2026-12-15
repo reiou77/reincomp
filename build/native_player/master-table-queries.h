@@ -1,4 +1,5 @@
 #pragma once
+#include "../../game/guest.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -9,16 +10,16 @@
 // These TableBase<T>.All consumers filter on an integer master-data key.
 // Restrict their enumerator bounds before running the original LINQ predicates.
 namespace master_table_queries {
-extern "C" Memory *sub_847c006c(State &,addr_t,Memory *);
-extern "C" Memory *sub_827bf094(State &,addr_t,Memory *);
-extern "C" Memory *sub_8307e034(State &,addr_t,Memory *);
-constexpr addr_t firstRow=0x827bf158,groupRows=0x827bf21c;
+extern "C" Memory *GAME_SUB(847c006c)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(827bf094)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(8307e034)(State &,addr_t,Memory *);
+constexpr addr_t firstRow=GAME_PC(827bf158),groupRows=GAME_PC(827bf21c);
 // CalculatorQuest.IsValidEventQuestTerm filters schedule rows by QuestId,
 // then evaluates the date and cron rules for all matching rows.
-constexpr addr_t eventQuestSchedule=0x8273de30;
+constexpr addr_t eventQuestSchedule=GAME_PC(8273de30);
 // MainStoryHierarchy.GenerateQuestAndSceneTable filters EntityMQuestScene
 // by QuestId (row+0x14) for the EntityMQuest captured by its delegate in x22.
-constexpr addr_t scenesForQuest=0x8307e2a0;
+constexpr addr_t scenesForQuest=GAME_PC(8307e2a0);
 static thread_local bool compareOriginal=false;
 using VerifyQuery = void (*)(uint32_t);
 static VerifyQuery verifyQuery=nullptr;
@@ -74,16 +75,16 @@ struct SceneIndex {
 };
 static Memory *generateScenes(State &s,addr_t pc,Memory *memory){
     SceneIndex index;
-    return sub_8307e034(s,pc,memory);
+    return GAME_SUB(8307e034)(s,pc,memory);
 }
 
 static Memory *all(State &s,addr_t pc,Memory *memory){
     const auto caller=s.gpr.x30.qword;
     const bool weaponQuery=caller==firstRow || caller==groupRows;
     const bool story=caller==scenesForQuest;
-    if(!story && caller!=eventQuestSchedule && (!weaponQuery || compareOriginal))return sub_847c006c(s,pc,memory);
+    if(!story && caller!=eventQuestSchedule && (!weaponQuery || compareOriginal))return GAME_SUB(847c006c)(s,pc,memory);
     const auto destination=s.gpr.x8.qword,closure=story?s.gpr.x22.qword:s.gpr.x19.qword;
-    auto result=sub_847c006c(s,pc,memory);
+    auto result=GAME_SUB(847c006c)(s,pc,memory);
     if(s.gpr.pc.qword!=caller || !destination || !closure)return result;
     auto view=read<Range>(destination);
     if(!view.array || !view.hasValue || !view.ascending || view.first!=0 || view.last<0)return result;
@@ -136,14 +137,14 @@ static std::vector<int32_t> values(addr_t list){
 static Memory *verify(State &s,addr_t pc,Memory *memory){
     State initial=s;
     compareOriginal=true;
-    auto result=sub_827bf094(s,pc,memory);
+    auto result=GAME_SUB(827bf094)(s,pc,memory);
     compareOriginal=false;
     if(s.gpr.pc.qword!=initial.gpr.x30.qword)return result;
     const bool existed=s.gpr.x0.qword!=0;
     const auto expected=values(s.gpr.x0.qword);
     originalRows=candidateRows=0;
     s=initial;
-    result=sub_827bf094(s,pc,memory);
+    result=GAME_SUB(827bf094)(s,pc,memory);
     const bool equal=s.gpr.pc.qword==initial.gpr.x30.qword && existed==bool(s.gpr.x0.qword) && expected==values(s.gpr.x0.qword);
     static FILE *log=std::fopen("weapon-query-check.tsv","w");
     if(log){
@@ -160,12 +161,12 @@ static Memory *verify(State &s,addr_t pc,Memory *memory){
     return result;
 }
 static void install(VerifyQuery run=nullptr){
-    recomp::AddGuestDirectEntry(0x8307e034,generateScenes);
-    recomp::AddGuestDirectEntry(0x847c006c,all);
+    recomp::AddGuestDirectEntry(GAME_PC(8307e034),generateScenes);
+    recomp::AddGuestDirectEntry(GAME_PC(847c006c),all);
     if(run && std::getenv("REINCOMP_VERIFY_WEAPON_QUERY")){
         verifyQuery=run;
         verificationThread=std::this_thread::get_id();
-        recomp::AddGuestDirectEntry(0x827bf094,verify);
+        recomp::AddGuestDirectEntry(GAME_PC(827bf094),verify);
     }
 }
 }

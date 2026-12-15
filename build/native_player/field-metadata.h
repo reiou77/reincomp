@@ -1,8 +1,9 @@
+#include "../../game/guest.h"
 // Closed IL2CPP types first used when a field story update reaches the client.
 // Asking the original VM about assignability prepares the type hierarchy,
 // method arrays and generic context without invoking a managed constructor.
 namespace field_metadata {
-constexpr addr_t registrationSlot=0x879a5ec8;
+constexpr addr_t registrationSlot=GAME_PC(879a5ec8);
 constexpr unsigned questUpdateTypes[]={
     // WhereSelectArrayIterator, Buffer, List, Dictionary and IList for each row.
     61248,61253,58583,58590,56131, // EntityIUserMainQuestFlowStatus
@@ -17,8 +18,13 @@ template<class T> static T read(addr_t address){
 static size_t nextType=0;
 static bool loading=false;
 static void begin(){
+#ifdef REINCOMP_JP
+    // The optional Global benchmark prewarm uses Global type indices.
+    loading=false;
+#else
     const auto profile=std::getenv("REINCOMP_BENCH_PROFILE");
     loading=profile && !std::strcmp(profile,"native-checkpoint-field") && nextType<std::size(questUpdateTypes);
+#endif
 }
 static void prepareNext(){
     if(!loading || GetCurrentThreadId()!=owner)return;
@@ -31,7 +37,7 @@ static void prepareNext(){
     if(!types || count<=0 || index>=unsigned(count))return;
     const auto type=read<addr_t>(types+sizeof(addr_t)*index);
     if(!type || (read<uint32_t>(type+8)&0x40ff0000)!=0x00150000)return;
-    const auto klass=threads->Run(0x8254d1f4,{type}); // il2cpp_class_from_il2cpp_type
+    const auto klass=threads->Run(GAME_PC(8254d1f4),{type}); // il2cpp_class_from_il2cpp_type
     if(!klass)return;
     static const auto objectType=[]{
         const auto corlib=threads->Run(modules->Symbol(handle,"il2cpp_get_corlib"));
@@ -39,7 +45,7 @@ static void prepareNext(){
             {corlib,reinterpret_cast<addr_t>("System"),reinterpret_cast<addr_t>("Object")});
     }();
     if(!objectType)return;
-    const auto assignable=threads->Run(0x8254d1e4,{objectType,klass});
+    const auto assignable=threads->Run(GAME_PC(8254d1e4),{objectType,klass});
     if(std::getenv("REINCOMP_PROFILE_STORY_WORK")){
         static FILE *log=std::fopen("field-metadata.tsv","w");
         if(log){std::fprintf(log,"%u\t%d\n",index,bool(assignable));std::fflush(log);}

@@ -308,9 +308,9 @@ func startLauncher(root, server, assets, master, dump string, ready, inGameOnly 
 	master = launcherMaster(root, assets, master, ready)
 	if !regularFile(master) {
 		if l.linux {
-			return nil, fmt.Errorf("Missing %s. Extract the complete browser download before launching.", masterName)
+			return nil, fmt.Errorf("Missing %s. Extract the complete browser download before launching.", inputMasterName)
 		}
-		return nil, fmt.Errorf("The Windows player is missing its packaged Global master data.")
+		return nil, fmt.Errorf("The Windows player is missing its packaged master data.")
 	}
 	// A direct game launch needs the template only if the player opens Ctrl+B.
 	resourcePage := sync.OnceValues(func() ([]byte, error) {

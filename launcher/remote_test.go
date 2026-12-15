@@ -91,7 +91,7 @@ func TestLinuxRemotePlay(t *testing.T) {
 	wellKnownAssetPorts = []int{baseAssetPort + offset}
 	t.Cleanup(func() { wellKnownAssetPorts = nil })
 	write(t, filepath.Join(l.data, "launcher.json"), `{"serverHost":"127.0.0.2"}`, 0600)
-	write(t, filepath.Join(root, masterName), "master", 0644)
+	write(t, l.packagedMaster, "master", 0644)
 	write(t, filepath.Join(l.pods, "app", "desktop_runtime.py"), "", 0644)
 	write(t, l.server, forwarder(root, offset), 0755)
 	write(t, l.python, "#!/bin/sh\necho '<title>Bunker</title>'\n", 0755)

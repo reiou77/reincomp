@@ -16,7 +16,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from engine_signatures import engine_table
 from spring_methods import spring_entries
 
-APK_HASH = '9ded0797ee607b6892b531ba3a02f4c4510774f5fe098ccada78ccff881c9209'
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import game_regions
+
+APK_HASH = game_regions.PROFILES['global']['apkSHA256']
 PLAYER_HASH = '2c0409bc76f3c69f741a94e0bc8c167ecab231dfc1a62f7c20e5ca8160d781d5'
 PDB_HASH = '513ad9ff220565bfb202107256183b7960b39e7b7441f9e4de4138e274a55e99'
 ROOT = Path(__file__).resolve().parents[2]
@@ -62,6 +65,28 @@ class ArmImage:
         return result
 
 
+def jp_exports(apk, output):
+    """Generate the original JP function, data and absolute symbol addresses."""
+    with ZipFile(apk) as z:
+        arm = ArmImage(z.read('lib/arm64-v8a/libil2cpp.so'))
+    if hashlib.sha256(arm.data).hexdigest() != game_regions.PROFILES['jp']['il2cppSHA256']:
+        raise ValueError('Expected the original Japanese game library')
+    exports = {}
+    for section in arm.sections:
+        if section[1] != 11:  # SHT_DYNSYM
+            continue
+        strings = arm.sections[section[6]][4]
+        for pos in range(section[4], section[4]+section[5], section[9]):
+            name, info, _, index, addr, _ = struct.unpack_from('<IBBHQQ', arm.data, pos)
+            if index and name and info >> 4 in (1, 2):
+                start = strings + name
+                key = arm.data[start:arm.data.index(0, start)].decode('ascii')
+                exports[key] = addr if index == 0xfff1 else 0x80000000 + addr
+    if len(exports) != 2195:
+        raise ValueError('Unexpected Japanese ELF symbol table')
+    output.write_text(''.join(f'  {{"{name}",{addr:#x}}},\n' for name, addr in sorted(exports.items())))
+
+
 def player_apis(player, il2cpp, heads):
     names = {s[:-1].decode() for s in re.findall(rb'\b(?:il2cpp_[a-zA-Z0-9_]+|UnityPluginLoad|UnityPluginUnload)\x00', player)}
     exports = il2cpp.exports()
@@ -79,9 +104,10 @@ def signed(bits, width):
     return (bits ^ (1 << (width-1))) - (1 << (width-1))
 
 
-def android_jni(image):
+def android_jni(image, region='global'):
     # This pinned registration routine branches to wrappers that pass the
     # managed name in x0 and the function address in x1 to the registrar.
+    registrar = {'global': 0x3afe28, 'jp': 0x3b1eec}[region]
     def registration(wrapper):
         regs = {}
         for pc in range(wrapper, wrapper+64, 4):
@@ -91,7 +117,7 @@ def android_jni(image):
                 regs[word & 31] = (pc & ~4095) + signed(imm, 21) * 4096
             elif word & 0xffc00000 == 0x91000000 and ((word >> 5) & 31) in regs:  # ADD immediate
                 regs[word & 31] = regs[(word >> 5) & 31] + ((word >> 10) & 4095)
-            elif word >> 26 == 5 and pc + 4*signed(word & 0x3ffffff, 26) == 0x3afe28:
+            elif word >> 26 == 5 and pc + 4*signed(word & 0x3ffffff, 26) == registrar:
                 start = image.offset(regs[0])
                 name = image.data[start:image.data.index(0, start)]
                 if name.startswith((b'UnityEngine.AndroidJNI::', b'UnityEngine.AndroidJNIHelper::')):
@@ -217,16 +243,19 @@ def generate(apk, unity, llvm, out, pdb=None):
         if not (llvm/tool).is_file():
             raise ValueError(f'Missing {tool} in {llvm}. Use the complete LLVM Windows distribution.')
     pdb = pdb or unity/'UnityPlayer_Win64_il2cpp_x64.pdb'
-    for path, expected in [(apk, APK_HASH), (player, PLAYER_HASH), (pdb, PDB_HASH)]:
+    region = game_regions.check_pair(apk)
+    heads = game_regions.directory(region) / 'heads-il2cpp.txt'
+    hashes = JP_HASHES if region == 'jp' else HASHES
+    for path, expected in [(player, PLAYER_HASH), (pdb, PDB_HASH)]:
         check_file(path, expected)
     windows = WindowsPlayer(player.read_bytes())
     with ZipFile(apk) as z:
         arm = ArmImage(z.read('lib/arm64-v8a/libil2cpp.so'))
-        apis = player_apis(windows.data, arm, ROOT/'game/heads-il2cpp.txt')
-        jni = android_jni(ArmImage(z.read('lib/arm64-v8a/libunity.so')))
+        apis = player_apis(windows.data, arm, heads)
+        jni = android_jni(ArmImage(z.read('lib/arm64-v8a/libunity.so')), region)
         metadata = z.read('assets/bin/Data/Managed/Metadata/global-metadata.dat')
         layouts = managed_enum_layouts(metadata)
-        springs = spring_entries(arm,metadata,ROOT/'game/heads-il2cpp.txt')
+        springs = spring_entries(arm,metadata,heads)
     publics = subprocess.check_output([llvm/'llvm-pdbutil.exe', 'dump', '-publics', pdb]).decode(errors='replace')
     symbols = defaultdict(list)
     for key, section, offset in re.findall(r'S_PUB32 [^\n]*`([^`]+)`\r?\n\s*flags = function, addr = (\w+):(\d+)', publics):
@@ -235,7 +264,7 @@ def generate(apk, unity, llvm, out, pdb=None):
     contents = {'player-apis.csv': apis, 'original-android-jni.inc': lines(jni), 'engine-calls.inc': lines(engine)}
     out.mkdir(parents=True, exist_ok=True)
     for filename, data in contents.items():
-        if hashlib.sha256(data).hexdigest() != HASHES[filename]:
+        if hashlib.sha256(data).hexdigest() != hashes[filename]:
             raise ValueError(f'{filename} differs from the release ({len(data.splitlines())} rows)')
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         contents['spring_group.entries']=springs
@@ -254,6 +283,11 @@ HASHES = {
     'player-apis.csv': '8495fb3c9893508dd395df39bd25ac7d8c14be9017e2bd84ae79232aef517ec6',
     'original-android-jni.inc': '47952b6f24342cd1124c2541016a6dfe1ec2c0554fdb4d84b368fb4cdf33ca3b',
     'engine-calls.inc': 'a35326d5a1760208f086133efe811cde765e8efa8c20bc749b4991bb9cdfbefb',
+}
+JP_HASHES = {
+    **HASHES,
+    'player-apis.csv': '9fb7d3ab36ac1fea28d08237ec665f78c225242480fbc065dc51e401b9e58723',
+    'original-android-jni.inc': '0e151a243aafc8d6f0c447f3d1b7d13c5ff2d3fc1132185bcb247461f3e47f24',
 }
 
 if __name__ == '__main__':

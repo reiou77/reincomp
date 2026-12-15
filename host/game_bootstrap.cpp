@@ -1,3 +1,4 @@
+#include "../game/guest.h"
 // Winsock must precede <windows.h>.
 #include "octo_http.h"
 #include "avpro_video.h"
@@ -113,11 +114,11 @@ extern "C" void PreparePlayerTraces(recomp::Runtime *,recomp::Trace *,size_t);
 #include "../runtime/cooperative_poll.h"
 #include <condition_variable>
 #endif
-extern "C" Memory *__real_sub_825b0544(State &,addr_t,Memory *);
-extern "C" Memory *__real_sub_708d905c(State &,addr_t,Memory *);
-extern "C" Memory *__real_sub_70a8a5c4(State &,addr_t,Memory *);
-extern "C" Memory *__real_sub_70a8aa08(State &,addr_t,Memory *);
-extern "C" Memory *sub_7042cab4(State &,addr_t,Memory *);  // Unity core topology (lifted)
+extern "C" Memory *GAME_REAL(825b0544)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_REAL(708d905c)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_REAL(70a8a5c4)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_REAL(70a8aa08)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(7042cab4)(State &,addr_t,Memory *);  // Unity core topology (lifted)
 
 #ifdef REINCOMP_EMBEDDED_PLAYER
 extern "C" bool NativePlayerSenderRoots(State *const *,size_t);
@@ -226,7 +227,7 @@ bool &GameServerProfile(){static bool enabled=false;return enabled;}
 bool &GameSound(){static bool enabled=false;return enabled;}
 // --grpc-native PATH: official Grpc.Core 2.26.0 host native extension.
 std::string &GameGrpcNative(){static std::string path;return path;}
-constexpr addr_t kUnityTargetFrameRate=0x71241af8;
+constexpr addr_t kUnityTargetFrameRate=GAME_PC(71241af8);
 int32_t GameFrameCap(){static const int32_t cap=GameTargetFps()<0?DisplayRefreshFps():GameTargetFps();return cap;}
 void ApplyGameTargetFps(){
   const int32_t cap=GameFrameCap();if(!cap)return;
@@ -467,10 +468,10 @@ void DefineGameAndroidApiProfile(bunker::jni::Host &host){
   std::fprintf(stderr,"Game bootstrap: explicit Android13 compatibility profile SDK_INT=%d; APK targetSdk and host identity are separate\n",api_level);
 }
 }
-extern "C" Memory *__wrap_sub_825b0544(State &s,addr_t pc,Memory *memory){return GameOriginalSaveHelper(s,pc,memory);}
-extern "C" Memory *__wrap_sub_708d905c(State &s,addr_t pc,Memory *memory){return GameOriginalFontCmapHelper(s,pc,memory);}
-extern "C" Memory *__wrap_sub_70a8a5c4(State &s,addr_t pc,Memory *memory){return GameOriginalUnityDecodeOuter(s,pc,memory);}
-extern "C" Memory *__wrap_sub_70a8aa08(State &s,addr_t pc,Memory *memory){return GameOriginalUnityDecodeInner(s,pc,memory);}
+extern "C" Memory *GAME_WRAP(825b0544)(State &s,addr_t pc,Memory *memory){return GameOriginalSaveHelper(s,pc,memory);}
+extern "C" Memory *GAME_WRAP(708d905c)(State &s,addr_t pc,Memory *memory){return GameOriginalFontCmapHelper(s,pc,memory);}
+extern "C" Memory *GAME_WRAP(70a8a5c4)(State &s,addr_t pc,Memory *memory){return GameOriginalUnityDecodeOuter(s,pc,memory);}
+extern "C" Memory *GAME_WRAP(70a8aa08)(State &s,addr_t pc,Memory *memory){return GameOriginalUnityDecodeInner(s,pc,memory);}
 extern "C" void __bunker_set_fpsr_unobserved(bool) noexcept;  // whole/runtime.cpp
 int main(int argc,char **argv){
   SetErrorMode(SEM_FAILCRITICALERRORS|SEM_NOGPFAULTERRORBOX|SEM_NOOPENFILEERRORBOX);
@@ -550,6 +551,13 @@ int main(int argc,char **argv){
     auto apk=fs::canonical(fs::u8path(argv[2]));
     const auto firebase_dll=firebase_dll_argument?fs::canonical(fs::u8path(firebase_dll_argument)):fs::path{};
     const auto runtime_apk_sha256=Sha256(apk);
+#ifdef REINCOMP_JP
+    constexpr bool windows_presentation_apk=false;
+    constexpr const char *expected_collector="37a0335eb3eef53610c0cfab41ee4e210d5f1eb363d3ddd417845996e2643cda";
+    constexpr const char *code_catalog="4c5ed8be13373f8157563969825f6661e171e36cef26c3fd4928dff53e27d58b";
+#else
+    constexpr const char *expected_collector="ff5c66ad2fdaa957fa005f1957988b3277331abefcdedcdb0c82e59ba2e80522";
+    constexpr const char *code_catalog="b2be67185a866f3489146d9864ca40d1de5c2668037f026609890afe12940689";
     // This exact data-only Windows variant preserves the verified DEX/native catalog.
     // The second hash is the same variant as the launcher writes it (launcher/main.go):
     // identical entries, with the settings asset stored instead of deflated.
@@ -561,26 +569,27 @@ int main(int argc,char **argv){
       ||runtime_apk_sha256=="9ded0797ee607b6892b531ba3a02f4c4510774f5fe098ccada78ccff881c9209"
 #endif
       );
+#endif
     if(Sha256(library)!=kUnitySha256||Sha256(il2cpp_library)!=il2cpp_image::kIl2cppSha256||(runtime_apk_sha256!=kApkSha256&&!windows_presentation_apk))throw std::runtime_error("runtime original Unity/IL2CPP/APK SHA256 differs from verified translation/metadata");
-    if(collector_delivery)Require(std::string(il2cpp_image::kIl2cppSha256)=="ff5c66ad2fdaa957fa005f1957988b3277331abefcdedcdb0c82e59ba2e80522"&&il2cpp_image::kIl2cppBase==0x80000000,"original collector profile byte/base pins differ");
+    if(collector_delivery)Require(std::string(il2cpp_image::kIl2cppSha256)==expected_collector&&il2cpp_image::kIl2cppBase==0x80000000,"original collector profile byte/base pins differ");
     if(kExploratory)std::fprintf(stderr,"Unity bootstrap: EXPLORATORY DIAGNOSTIC ONLY: %zu unsupported translated traces remain; every real constructor will still execute\n",kUnsupportedTraces);
     else if(kUnsupportedTraces)throw std::runtime_error("strict bootstrap refuses unsupported translated traces");
     auto storage=fs::absolute(fs::u8path(argv[3]));fs::create_directories(storage);
     GameAutomaticEnvironments automatic_environments;game_environments=&automatic_environments;
-    automatic_environments.original=__real_sub_825b0544;
+    automatic_environments.original=GAME_REAL(825b0544);
     GameFontCmapEnvironments font_environments;game_font_environments=&font_environments;
-    font_environments.original=__real_sub_708d905c;
+    font_environments.original=GAME_REAL(708d905c);
     GameUnityDecodeEnvironments decode_environments;game_unity_decode_environments=&decode_environments;
-    decode_environments.original_outer=__real_sub_70a8a5c4;decode_environments.original_inner=__real_sub_70a8aa08;
-    std::vector<recomp::Trace> selected(std::begin(kTraces),std::end(kTraces));bool original_helper_present=false;for(auto &trace:selected)if(trace.address==0x825b0544){original_helper_present=true;trace.entry=GameOriginalSaveHelper;}
+    decode_environments.original_outer=GAME_REAL(70a8a5c4);decode_environments.original_inner=GAME_REAL(70a8aa08);
+    std::vector<recomp::Trace> selected(std::begin(kTraces),std::end(kTraces));bool original_helper_present=false;for(auto &trace:selected)if(trace.address==GAME_PC(825b0544)){original_helper_present=true;trace.entry=GameOriginalSaveHelper;}
     Require(original_helper_present,"current IL2CPP automatic save helper is absent from union");
-    bool font_helper_present=false;for(auto &trace:selected)if(trace.address==0x708d905c){font_helper_present=true;trace.entry=GameOriginalFontCmapHelper;}
+    bool font_helper_present=false;for(auto &trace:selected)if(trace.address==GAME_PC(708d905c)){font_helper_present=true;trace.entry=GameOriginalFontCmapHelper;}
     Require(font_helper_present,"current Unity font cmap helper is absent from union");
     bool decode_outer_present=false,decode_inner_present=false;
-    for(auto &trace:selected){if(trace.address==0x70a8a5c4){decode_outer_present=true;trace.entry=GameOriginalUnityDecodeOuter;}if(trace.address==0x70a8aa08){decode_inner_present=true;trace.entry=GameOriginalUnityDecodeInner;}}
+    for(auto &trace:selected){if(trace.address==GAME_PC(70a8a5c4)){decode_outer_present=true;trace.entry=GameOriginalUnityDecodeOuter;}if(trace.address==GAME_PC(70a8aa08)){decode_inner_present=true;trace.entry=GameOriginalUnityDecodeInner;}}
     Require(decode_outer_present&&decode_inner_present,"current Unity decode automatic owner helpers are absent from union");
     bool original_raise_present=false;
-    if(first_frame&&!GameQuietTrace())for(auto &trace:selected)if(trace.address==0x826263cc){
+    if(first_frame&&!GameQuietTrace())for(auto &trace:selected)if(trace.address==GAME_PC(826263cc)){
       GameExceptionDiagnostic::ConfigureRaise(trace.entry,true);
       trace.entry=GameExceptionDiagnostic::Raise;original_raise_present=true;
     }
@@ -620,7 +629,7 @@ int main(int argc,char **argv){
     // its height is the configured render height, keeping the game's aspect;
     // Unity then sizes its fixed buffers and the presenter scales to the window.
     if(render_height){
-      for(const addr_t entry:{addr_t(0x84d7801c),addr_t(0x84d78084),addr_t(0x84d780f4)})  // SetResolution(w,h,mode,rate)/(w,h,bool,rate)/(w,h,bool)
+      for(const addr_t entry:{addr_t(GAME_PC(84d7801c)),addr_t(GAME_PC(84d78084)),addr_t(GAME_PC(84d780f4))})  // SetResolution(w,h,mode,rate)/(w,h,bool,rate)/(w,h,bool)
         recomp::AddGuestProbe(entry,[render_width,render_height](State &s){
           const int32_t w=int32_t(s.gpr.x0.dword),h=int32_t(s.gpr.x1.dword);
           if(w<=0||h<=0||h==render_height)return;
@@ -640,8 +649,8 @@ int main(int argc,char **argv){
     // only one job worker ran and rendering stayed on UnityMain. Report the
     // host's logical processors as one cluster instead.
     if(!std::getenv("BUNKER_NO_CPU_TOPOLOGY"))
-      recomp::AddGuestDirectEntry(0x7042cab4,+[](State &s,addr_t pc,Memory *memory)->Memory *{
-        memory=sub_7042cab4(s,pc,memory);
+      recomp::AddGuestDirectEntry(GAME_PC(7042cab4),+[](State &s,addr_t pc,Memory *memory)->Memory *{
+        memory=GAME_SUB(7042cab4)(s,pc,memory);
         const uint32_t counted=s.gpr.x0.dword+uint32_t(s.gpr.x0.qword>>32),n=bunker::windows::cpu_topology::Count();
         if(counted<n){s.gpr.x0.qword=n;s.gpr.x1.qword=(n>=32?0xffffffffu:(1u<<n)-1u);}
         static std::atomic<bool> logged{false};
@@ -649,12 +658,12 @@ int main(int argc,char **argv){
         return memory;});
     // GfxDevice threading mode setter (libunity 5E9F68; 0 direct, 2 threaded
     // render thread): logged so a run shows which client Unity chose.
-    recomp::AddGuestProbe(0x705e9f68,[](State &s){
+    recomp::AddGuestProbe(GAME_PC(705e9f68),[](State &s){
       std::fprintf(stderr,"Game bootstrap: GfxDevice threading mode %u\n",s.gpr.x0.dword);});
-    recomp::AddGuestDirectEntry(0x825b0544,GameOriginalSaveHelper);
-    recomp::AddGuestDirectEntry(0x708d905c,GameOriginalFontCmapHelper);
-    recomp::AddGuestDirectEntry(0x70a8a5c4,GameOriginalUnityDecodeOuter);
-    recomp::AddGuestDirectEntry(0x70a8aa08,GameOriginalUnityDecodeInner);
+    recomp::AddGuestDirectEntry(GAME_PC(825b0544),GameOriginalSaveHelper);
+    recomp::AddGuestDirectEntry(GAME_PC(708d905c),GameOriginalFontCmapHelper);
+    recomp::AddGuestDirectEntry(GAME_PC(70a8a5c4),GameOriginalUnityDecodeOuter);
+    recomp::AddGuestDirectEntry(GAME_PC(70a8aa08),GameOriginalUnityDecodeInner);
     recomp::PublishGuestOverrides();
     if(GameServerProfile()){
       namespace sp=bunker::windows::server_profile;
@@ -771,7 +780,7 @@ int main(int argc,char **argv){
       for(const auto &part:relative)if(part=="..")return std::nullopt;
       return (packaged ? storage.parent_path()/"apk-assets" : storage)/relative;
     },movie_sound);
-    stage="asset-pack wrapper setup";AndroidAssetPackWrapper asset_packs(java,{runtime_apk_sha256,"b2be67185a866f3489146d9864ca40d1de5c2668037f026609890afe12940689",true});
+    stage="asset-pack wrapper setup";AndroidAssetPackWrapper asset_packs(java,{runtime_apk_sha256,code_catalog,true});
     stage="native providers setup";
     // Real policy/semaphores for explicitly bound threads. These cohorts are
     // without a delivery binding: unknown contexts fail rather than queueing
@@ -1421,7 +1430,7 @@ int main(int argc,char **argv){
         {GameWorkerObservation::NativeEnvironment native;
         token=current_signal_thread();
         if(!GameQuietTrace())std::fprintf(stderr,"Game bootstrap: original syscall ENTER token=%#llx native_tid=%lu PC=%#llx SP=%#llx LR=%#llx x0=%#llx x1=%#llx x2=%#llx x3=%#llx x4=%#llx x5=%#llx x6=%#llx; arguments only, not a blocked-state record\n",(unsigned long long)token,GetCurrentThreadId(),(unsigned long long)s.gpr.pc.qword,(unsigned long long)sp,(unsigned long long)caller,(unsigned long long)args[0],(unsigned long long)args[1],(unsigned long long)args[2],(unsigned long long)args[3],(unsigned long long)args[4],(unsigned long long)args[5],(unsigned long long)args[6]);
-        if(!GameQuietTrace()&&caller==0x702ad510&&args[0]==98&&uint32_t(args[2])==0x80){
+        if(!GameQuietTrace()&&caller==GAME_PC(702ad510)&&args[0]==98&&uint32_t(args[2])==0x80){
           AndroidThreadAttr attr{};const auto status=threads.GetAttr(token,&attr);
           const bool owned=!status&&attr.stack_base&&attr.stack_size<=UINT64_MAX-attr.stack_base;
           const auto high=owned?attr.stack_base+attr.stack_size:0;

@@ -71,7 +71,7 @@ func linuxInstall(t *testing.T) (root, runtimeDir string) {
 	if resolved, err := filepath.EvalSymlinks(root); err == nil {
 		root = resolved
 	}
-	runtimeDir = filepath.Join(root, ".reincomp", "digest")
+	runtimeDir = filepath.Join(root, linuxState, "digest")
 	if err := os.MkdirAll(filepath.Join(runtimeDir, "tools"), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -111,12 +111,12 @@ func TestLayouts(t *testing.T) {
 	}
 	root, runtimeDir := linuxInstall(t)
 	linux := at(root)
-	state := filepath.Join(root, ".reincomp")
+	state := filepath.Join(root, linuxState)
 	want := layout{linux: true, data: state, serverLeaf: "save", assets: filepath.Join(state, "resources"),
 		server: filepath.Join(runtimeDir, "bunker-server"), pods: filepath.Join(runtimeDir, "pods"),
 		python: filepath.Join(runtimeDir, "python", "bin", "python3"), scripts: filepath.Join(runtimeDir, "tools"),
 		window: filepath.Join(runtimeDir, "bunker-window"), archive: filepath.Join(runtimeDir, "tools", "archive-media"),
-		packagedMaster: filepath.Join(root, masterName)}
+		packagedMaster: filepath.Join(root, inputMasterName)}
 	if linux != want || linux.serverData() != filepath.Join(state, "save") || defaultAssetPort() != 8080 {
 		t.Fatalf("Linux layout = %+v", linux)
 	}
@@ -226,7 +226,7 @@ func TestLinuxResourceSources(t *testing.T) {
 	if _, err := linuxLibrary(root, "assets", shared); err == nil {
 		t.Fatal("a library was served without the master data beside Play.sh")
 	}
-	write(t, filepath.Join(root, masterName), "patched master", 0644)
+	write(t, filepath.Join(root, inputMasterName), "patched master", 0644)
 	write(t, filepath.Join(root, "notices.zip"), "notice pack", 0644)
 	assets, err := linuxLibrary(root, "assets", shared)
 	if err != nil {
@@ -273,7 +273,7 @@ func TestLinuxDirectPlay(t *testing.T) {
 	l := at(root)
 	library(t, l.assets)
 	write(t, filepath.Join(l.assets, "assets", "release", masterName), "master", 0644)
-	write(t, filepath.Join(root, masterName), "master", 0644)
+	write(t, filepath.Join(root, inputMasterName), "master", 0644)
 	write(t, filepath.Join(root, "notices.zip"), "notice pack", 0644)
 	write(t, filepath.Join(l.pods, "app", "desktop_runtime.py"), "", 0644)
 	write(t, filepath.Join(l.pods, "VERSION"), "Bunker 9.9.9\n", 0644)
@@ -410,7 +410,7 @@ i=0; while [ ! -f "$out/release-player" ] && [ $i -lt 40 ]; do sleep 0.25; i=$((
 		t.Fatal(err)
 	}
 	names, info := zipNames(t, archive.Bytes())
-	if !strings.Contains(names, ".reincomp/server.log") || !strings.Contains(names, ".reincomp/game.log") || !strings.Contains(info, "Bunker 9.9.9") {
+	if !strings.Contains(names, linuxState+"/server.log") || !strings.Contains(names, linuxState+"/game.log") || !strings.Contains(info, "Bunker 9.9.9") {
 		t.Fatalf("exported logs hold %s and %q", names, info)
 	}
 }

@@ -1,0 +1,26 @@
+[
+  {
+    "address": "0x8366b5d4",
+    "bytes": "1f2003d5",
+    "original": "80010036",
+    "why": "Use the patched local API hostname even when the JP scene has a serialized hostname, as in Bunker's JP profile."
+  },
+  {
+    "address": "0x83021b5c",
+    "bytes": "4f000014",
+    "original": "c90d0290",
+    "why": "Field navigation (StartFollowPath): skip the block that boxes the path's scalars, formats every Vector3 as a string and calls String.Format for a result that is overwritten at once; resume at the class-init check, as the Windows player's follow-path method does."
+  },
+  {
+    "address": "0x82ccafd0",
+    "bytes": "00102e1e",
+    "original": "001940bd",
+    "why": "Snap scroll arrival (Bunker display_patch.c kSnapArrive, as the Windows player's snap-scroll method): compare against 1.0 instead of the layout unit, so a long banner list that stops within one unit at a high frame rate still enables taps."
+  },
+  {
+    "address": "0x82526fe0",
+    "bytes": "1700f0d208f97f92150540f9b5f67e92350100b4b612c0da1f2003d5807a76f8e10313aaa5000094e826d69ab502288a35ffffb5ff031feb",
+    "original": "f617003208f97f92150540f9f7030032e822d69a1f0115ea80000054800240f9e10313aaa5000094d60600d1df0600f194220091e1feff54",
+    "why": "IL2CPP liveness bitmap walk: visit the set reference bits with CLZ instead of testing all 62, in the same order, with the visitor BL and saved registers at their original addresses (the Windows player's liveness walkers)."
+  }
+]

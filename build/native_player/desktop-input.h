@@ -1,3 +1,4 @@
+#include "../../game/guest.h"
 namespace desktop_input {
 using bunker::desktop_touch::Contact;
 using bunker::desktop_touch::Point;
@@ -953,7 +954,7 @@ static void count(State &s,void *){
     // A keyboard/stick drag belongs to that collector. Passing the same
     // contact to UGUI makes the full-screen HUD claim its pointer ID before
     // the original field gesture detector checks IsPointerOverGameObject.
-    const bool fieldGestures=s.gpr.x30.qword==0x827da4f0;
+    const bool fieldGestures=s.gpr.x30.qword==GAME_PC(827da4f0);
     s.gpr.x0.qword=realCount+pointer.visible+padPointer.visible+(fieldGestures && movement.visible);
 }
 static void touch(State &s,void *fn){
@@ -1003,7 +1004,7 @@ static Call bind(const char *keyName,void *fn){
         // Global 3.7.1 StandaloneInputModule.Process, immediately after its
         // BaseInput.mousePresent call. Only its idle ProcessMouseEvent raycast
         // can be deferred. Every other consumer sees physical mouse presence.
-        if(sparseMouse && s.gpr.x30.qword==0x83d27ba0){
+        if(sparseMouse && s.gpr.x30.qword==GAME_PC(83d27ba0)){
             advance();++mouseChecks;
             if(!needMouse && !realCount && !pointer.visible && !padPointer.visible && !movement.visible){
                 s.gpr.x0.qword=0;++idleChecks;return;

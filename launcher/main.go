@@ -41,9 +41,6 @@ var embeddedVersion string
 
 var version = strings.TrimSpace(embeddedVersion)
 
-// The game APK this port was made from.
-const gameAPK = "9ded0797ee607b6892b531ba3a02f4c4510774f5fe098ccada78ccff881c9209"
-
 // Two settings in the APK's assets/bin/Data/globalgamemanagers change, one byte
 // each; no code changes. Swappy (Android frame pacing) has nothing to pace
 // against here, and -nosound switches audio off.
@@ -60,8 +57,19 @@ var settings = []struct {
 
 var libraries = []string{"libil2cpp.so", "libunity.so"}
 
-// The master data file the server reads.
+// Lunar Tear always imports to this internal path, even when the original
+// file is inputMasterName from the Japanese release.
 const masterName = "20240404193219.bin.e"
+
+func checkOriginals(apk, master string) error {
+	if sum, err := fileSHA256(apk); err != nil || sum != gameAPK {
+		return fmt.Errorf("This %s player requires its original 3.7.1 ARM64 APK. Rebuild the download with the matching game files.", gameRegion)
+	}
+	if sum, err := fileSHA256(master); err != nil || sum != originalMasterHash {
+		return fmt.Errorf("This %s player requires the original %s.", gameRegion, inputMasterName)
+	}
+	return nil
+}
 
 func main() {
 	if linuxPlayer {
@@ -102,11 +110,7 @@ func main() {
 			} else if *exportSave != "" || *importSave != "" {
 				e = saves(installed.root, *exportSave, *importSave)
 			} else if hosting != "" && hosting != "false" {
-				if *assets == "" {
-					if e = recoverPendingImport(filepath.Join(installed.root, "data", "assets")); e == nil {
-						*assets = locateResources(installed.root, filepath.Dir(self))
-					}
-				}
+				*assets, e = windowsAssets(installed.root, filepath.Dir(self), *assets)
 				if e == nil {
 					// A portable EXE's folder is held no longer, so the same EXE can play on this server.
 					release()
@@ -176,11 +180,8 @@ func run(root, resourceDir, assets, fps, render string, prepareOnly, fullscreen,
 	if !desktop && fps == "" {
 		fps = "165"
 	}
-	if assets == "" {
-		if err := recoverPendingImport(filepath.Join(root, "data", "assets")); err != nil {
-			return err
-		}
-		assets = locateResources(root, resourceDir)
+	if assets, e = windowsAssets(root, resourceDir, assets); e != nil {
+		return e
 	}
 	var setup *resourceWindow
 	view := filepath.Join(data, "bunker-view.json")
@@ -954,7 +955,7 @@ func originalMaster(root, data, assets string) string {
 		}
 	} else {
 		if _, e := os.Stat(master); e != nil {
-			master = filepath.Join(root, masterName)
+			master = filepath.Join(root, inputMasterName)
 		}
 		if _, e := os.Stat(master); e != nil {
 			master = filepath.Join(assets, "assets", "release", masterName)
@@ -998,7 +999,7 @@ func resourcesReady(assets string) bool {
 	return regularFile(filepath.Join(assets, "assets", "release", masterName)) && revisionReady(assets)
 }
 
-// revisionReady reports the Global revision catalog and its two file trees.
+// revisionReady reports the Android revision catalog and its two file trees.
 func revisionReady(assets string) bool {
 	base := filepath.Join(assets, "assets", "revisions", "0")
 	for _, leaf := range []string{"", "android"} {
@@ -1015,6 +1016,11 @@ func revisionReady(assets string) bool {
 
 func locateResources(root, resourceDir string) string {
 	local := filepath.Join(root, "data", "assets")
+	// Never pick up another edition's writable master beside a JP download.
+	// Shared revision folders can still be selected in the resource picker.
+	if gameRegion == "jp" {
+		return local
+	}
 	for _, dir := range []string{local, filepath.Join(resourceDir, "data", "assets"), filepath.Join(resourceDir, "assets"), resourceDir} {
 		if resourcesReady(dir) {
 			return dir
@@ -1032,7 +1038,7 @@ func resourceInputs(resourceDir, root string) (string, string) {
 		}
 		return ""
 	}
-	dump, master := first("resource_dump*.7z", "resource_dump*.zip"), first(masterName)
+	dump, master := first("resource_dump*.7z", "resource_dump*.zip"), first(inputMasterName)
 	if dump == "" {
 		// An unambiguously named archive can also sit beside the downloaded EXE.
 		var found []string
@@ -1060,7 +1066,7 @@ func resourceInputs(resourceDir, root string) (string, string) {
 
 func importArchive(ctx context.Context, server, assets, master, dump string, progress func(string)) error {
 	if !regularFile(dump) || !regularFile(master) {
-		return fmt.Errorf("Put these two files next to this program, then start it again:\n  %s (the master data)\n  resource_dump_android.7z (the resource dump)\nOr pass a folder that already holds the imported game files with -assets.", masterName)
+		return fmt.Errorf("Put these two files next to this program, then start it again:\n  %s (the master data)\n  resource_dump_android.7z (the resource dump)\nOr pass a folder that already holds the imported game files with -assets.", inputMasterName)
 	}
 	progress("Importing " + filepath.Base(dump))
 	args := []string{"import", "-assets", assets, "-dump", dump}
@@ -1095,7 +1101,7 @@ func importArchive(ctx context.Context, server, assets, master, dump string, pro
 		return fmt.Errorf("The game files were not imported: %s", strings.TrimSpace(problem.String()))
 	}
 	if !resourcesReady(assets) {
-		return errors.New("The imported resources are missing the Global revision catalog or master data.")
+		return errors.New("The imported resources are missing the Android revision catalog or master data.")
 	}
 	return nil
 }

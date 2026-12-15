@@ -1,3 +1,4 @@
+#include "../../game/guest.h"
 #include <shlobj.h>
 
 namespace native_gallery {
@@ -80,12 +81,12 @@ static void install(Host &host) {
         });
 }
 
-extern "C" Memory *sub_853e2f88(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(853e2f88)(State &,addr_t,Memory *);
 static Memory *requestPermission(State &s,addr_t pc,Memory *memory) {
     // Windows needs no Android permission dialog. Let SaveMedia perform the
     // write and deliver its success or failure through the game's callback.
-    if(s.gpr.x30.qword!=0x853e3650 || s.gpr.x0.dword!=1)
-        return sub_853e2f88(s,pc,memory);
+    if(s.gpr.x30.qword!=GAME_PC(853e3650) || s.gpr.x0.dword!=1)
+        return GAME_SUB(853e2f88)(s,pc,memory);
     s.gpr.x0.qword=1;
     s.gpr.pc.qword=s.gpr.x30.qword;
     return memory;

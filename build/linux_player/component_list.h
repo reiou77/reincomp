@@ -1,4 +1,5 @@
 #pragma once
+#include "../../game/guest.h"
 // Unity 2019's GetComponentsForListInternal (Component.GetComponents(Type, List<T>))
 // clears the entire unused capacity of the output List<T>, one
 // il2cpp_gc_wbarrier_set_field per slot. Unity UI pools these lists, so one
@@ -31,8 +32,8 @@ struct Engine {
 // game code. Other lists can hold null entries for missing scripts, which a
 // single-component lookup cannot count.
 inline bool interfaceQuery(uint64_t caller) {
-    return caller == 0x844f4e38 || caller == 0x844f5c04   // ILayoutGroup, ILayoutController
-        || caller == 0x83d33400 || caller == 0x83d32670;  // IMeshModifier, IMaterialModifier
+    return caller == GAME_PC(844f4e38) || caller == GAME_PC(844f5c04)   // ILayoutGroup, ILayoutController
+        || caller == GAME_PC(83d33400) || caller == GAME_PC(83d32670);  // IMeshModifier, IMaterialModifier
 }
 
 // Fills the list as Unity does when its backing array has more than 64 slots,

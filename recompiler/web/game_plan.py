@@ -11,6 +11,7 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'build'))
 import from_apk
+import game_regions
 import native_release
 sys.path.insert(0,str(ROOT/'build/native_player'))
 from generate_abi import ArmImage
@@ -19,7 +20,7 @@ from spring_methods import spring_entries
 
 def edits(source, patched):
     if len(source) != len(patched):
-        raise ValueError('A fixed-size Global patch unexpectedly changed the file length')
+        raise ValueError('A fixed-size patch unexpectedly changed the file length')
     result = []
     for base in range(0, len(source), 65536):
         before, after = source[base:base + 65536], patched[base:base + 65536]
@@ -38,8 +39,9 @@ def edits(source, patched):
 
 
 def prepare(apk, bunker, cxx, out):
-    if native_release.digest(apk) != from_apk.APK:
-        raise ValueError('Expected the original Global 3.7.1 ARM64 APK')
+    region = game_regions.check_pair(apk)
+    game = game_regions.directory(region)
+    original = game_regions.PROFILES[region]
     release = json.loads((ROOT / 'bunker.lock.json').read_text())['bunker']['release']
     if 'v' + (bunker / 'VERSION').read_text().strip() != release:
         raise ValueError(f'Expected Bunker {release}')
@@ -49,19 +51,28 @@ def prepare(apk, bunker, cxx, out):
         metadata_path = 'assets/bin/Data/Managed/Metadata/global-metadata.dat'
         metadata = archive.read(metadata_path)
         il2cpp = archive.read('lib/arm64-v8a/libil2cpp.so')
-        (out/'spring_group.entries').write_bytes(spring_entries(ArmImage(il2cpp),metadata,ROOT/'game/heads-il2cpp.txt'))
-        profile = patch.identify(il2cpp, metadata, 'global')
-        info = {'format': 1, 'apkSHA256': from_apk.APK, 'libraries': [],
+        (out/'spring_group.entries').write_bytes(spring_entries(ArmImage(il2cpp),metadata,game/'heads-il2cpp.txt'))
+        profile = patch.identify(il2cpp, metadata, region)
+        info = {'format': 1, 'apkSHA256': original['apkSHA256'], 'libraries': [],
                 'metadata': {'path': metadata_path, **edits(metadata, patch.patch_metadata(metadata, profile, 30000))}}
+        # Preserve the original Global plan byte-for-byte for existing shard caches.
+        if region != 'global':
+            info.update(region=region, masterSHA256=original['masterSHA256'], masterName=original['masterName'])
         for key, name, bias, heads in from_apk.LIBRARIES:
             path = 'lib/arm64-v8a/' + name
             source = il2cpp if key == 'il2cpp' else archive.read(path)
             patched = native_release.patch_runtime_library(
-                patch.patch_library(source, profile, 30000), bunker, Path(work), cxx) if key == 'il2cpp' else source
-            shutil.copyfile(ROOT / heads, out / Path(heads).name)
+                patch.patch_library(source, profile, 30000), bunker, Path(work), cxx, region) if key == 'il2cpp' else source
+            shutil.copyfile(game / Path(heads).name, out / Path(heads).name)
             info['libraries'].append({'name': key, 'path': path, 'bias': int(bias, 0),
                                       'heads': Path(heads).name, **edits(source, patched)})
-    info['patches'] = json.loads((ROOT / 'game/patches.json').read_text())
+    info['patches'] = json.loads((game / 'patches.json').read_text())
+    for edit in info['patches']:
+        if 'original' in edit:
+            pos = int(edit['address'], 16) - 0x80000000
+            expected = bytes.fromhex(edit['original'])
+            if il2cpp[pos:pos+len(expected)] != expected:
+                raise ValueError(f"Unexpected {region} instruction at {edit['address']}")
     (out / 'game-plan.json').write_text(json.dumps(info, separators=(',', ':')), encoding='utf-8')
 
 

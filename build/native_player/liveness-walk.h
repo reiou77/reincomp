@@ -1,12 +1,13 @@
+#include "../../game/guest.h"
 #include <tuple>
 
 namespace liveness_walk {
-extern "C" Memory *sub_8257dde0_liveness(State &,addr_t,Memory *);
-extern "C" Memory *sub_8257de30_liveness(State &,addr_t,Memory *);
-extern "C" Memory *sub_8257d710_liveness(State &,addr_t,Memory *);
-extern "C" Memory *sub_8257d710(State &,addr_t,Memory *);
-extern "C" Memory *sub_8257d9e8(State &,addr_t,Memory *);
-extern "C" Memory *sub_8257d9e8_liveness(State &,addr_t,Memory *);
+extern "C" Memory *GAME_LIVENESS(8257dde0)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_LIVENESS(8257de30)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_LIVENESS(8257d710)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(8257d710)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(8257d9e8)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_LIVENESS(8257d9e8)(State &,addr_t,Memory *);
 
 template<class T> static T read(addr_t address){
     T value;
@@ -70,18 +71,18 @@ static thread_local bool referenceMark;
 static unsigned registeredWalkers;
 
 static recomp::Entry publicWalker(addr_t pc){
-    if(pc==0x8254da4c)return enter<0x8257dde0,sub_8257dde0_liveness>;
-    if(pc==0x8254da50)return enter<0x8257de30,sub_8257de30_liveness>;
+    if(pc==GAME_PC(8254da4c))return enter<GAME_PC(8257dde0),GAME_LIVENESS(8257dde0)>;
+    if(pc==GAME_PC(8254da50))return enter<GAME_PC(8257de30),GAME_LIVENESS(8257de30)>;
     return nullptr;
 }
 static void installTestVisitors(){
     if(!std::getenv("REINCOMP_CHECK_LIVENESS"))return;
-    recomp::AddGuestDirectEntry(0x8257d710,[](State &s,addr_t pc,Memory *mem){
+    recomp::AddGuestDirectEntry(GAME_PC(8257d710),[](State &s,addr_t pc,Memory *mem){
         bool original=checking?checking->original:referenceMark;
-        return (original?sub_8257d710:sub_8257d710_liveness)(s,pc,mem);
+        return (original?GAME_SUB(8257d710):GAME_LIVENESS(8257d710))(s,pc,mem);
     });
-    recomp::AddGuestDirectEntry(0x8257d9e8,[](State &s,addr_t pc,Memory *mem){
-        if(!checking)return (referenceMark?sub_8257d9e8:sub_8257d9e8_liveness)(s,pc,mem);
+    recomp::AddGuestDirectEntry(GAME_PC(8257d9e8),[](State &s,addr_t pc,Memory *mem){
+        if(!checking)return (referenceMark?GAME_SUB(8257d9e8):GAME_LIVENESS(8257d9e8))(s,pc,mem);
         if(s.gpr.x1.qword!=reinterpret_cast<addr_t>(checking))std::abort();
         checking->calls.push_back(s.gpr.x0.qword);
         s.gpr.x0.qword=1;
@@ -92,7 +93,7 @@ static void installTestVisitors(){
 
 extern "C" __declspec(dllexport) void ReferenceLivenessRoot(addr_t root,addr_t state){
     referenceMark=true;
-    threads->Run(0x8257dde0,{root,state});
+    threads->Run(GAME_PC(8257dde0),{root,state});
     referenceMark=false;
 }
 
@@ -113,7 +114,7 @@ extern "C" __declspec(dllexport) unsigned CheckLivenessDescriptors(){
         auto run=[&](bool original){
             check.original=original;
             check.calls.clear();
-            return threads->Run(0x8257d710,{reinterpret_cast<addr_t>(slots.data()),reinterpret_cast<addr_t>(&check)});
+            return threads->Run(GAME_PC(8257d710),{reinterpret_cast<addr_t>(slots.data()),reinterpret_cast<addr_t>(&check)});
         };
         auto result=run(true);
         auto expected=check.calls;
@@ -149,7 +150,7 @@ extern "C" __declspec(dllexport) bool CheckLivenessMarks(){
             classBytes[0x128]=(flags&8)?1:3;
             hierarchy[1]=(flags&16)?state[2]:0;
             object=address(klass.data())|((flags&32)?1:0);
-            auto visit=[&](addr_t obj){return threads->Run(0x8257d9e8,{obj,address(state.data())});};
+            auto visit=[&](addr_t obj){return threads->Run(GAME_PC(8257d9e8),{obj,address(state.data())});};
             auto nullResult=visit(0);
             auto initial=visit(address(&object));
             auto repeated=visit(address(&object));
