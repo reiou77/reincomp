@@ -33,7 +33,7 @@ add_library(GameAssembly SHARED api.S asset_bundles.cpp bunker_events.cpp engine
     "${root}/host/signal_host.cpp" "${root}/host/semaphore_host.cpp" "${root}/host/nonlocal_jmp.cpp"
     "${root}/host/signal_delivery.cpp" "${root}/runtime/signal_frame.cpp"
     "${root}/host/module_registry.cpp" "${root}/host/module_registry_elf.cpp" "${root}/host/firebase_app.cpp" ${objects})
-target_sources(GameAssembly PRIVATE hdr_linux.cpp ../native_player/scene-shadows.cpp)
+target_sources(GameAssembly PRIVATE hdr_linux.cpp upscaler.cpp ../native_player/scene-shadows.cpp)
 target_compile_features(GameAssembly PRIVATE cxx_std_17)
 target_compile_options(GameAssembly PRIVATE -O2 -fvisibility=hidden)
 target_compile_definitions(GameAssembly PRIVATE ADDRESS_SIZE_BITS=64)

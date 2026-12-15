@@ -1,4 +1,9 @@
+#ifdef _WIN32
 #define VK_USE_PLATFORM_WIN32_KHR
+#else
+#include <GL/glx.h>
+#include <unistd.h>
+#endif
 #include "fsr31-interop.h"
 #include <algorithm>
 #include <array>
@@ -16,21 +21,57 @@ void glCheck(const char *where) {
     if (auto err = glGetError()) throw std::runtime_error(std::string(where)+" GL error "+std::to_string(err));
 }
 template<class F> F proc(const char *name) {
+#ifdef _WIN32
     auto addr = reinterpret_cast<uintptr_t>(wglGetProcAddress(name));
+#else
+    auto addr = reinterpret_cast<uintptr_t>(glXGetProcAddressARB(reinterpret_cast<const GLubyte *>(name)));
+#endif
     if (addr <= 3 || addr == UINTPTR_MAX) throw std::runtime_error(std::string("OpenGL driver lacks ")+name);
     return reinterpret_cast<F>(addr);
 }
+#ifdef _WIN32
+constexpr auto memoryHandle = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+constexpr auto semaphoreHandle = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+#else
+constexpr auto memoryHandle = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+constexpr auto semaphoreHandle = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT;
+bool glExtension(const char *name) {
+    const auto get = proc<PFNGLGETSTRINGIPROC>("glGetStringi");
+    GLint count = 0;
+    glGetIntegerv(GL_NUM_EXTENSIONS, &count);
+    for (int i = 0; i < count; ++i) {
+        const auto ext = get(GL_EXTENSIONS, i);
+        if (ext && !std::strcmp(reinterpret_cast<const char *>(ext), name)) return true;
+    }
+    return false;
+}
+// Successful imports transfer the file descriptor to OpenGL.
+void imported(int fd, const char *where) {
+    if (auto error = glGetError()) {
+        close(fd);
+        throw std::runtime_error(std::string(where)+" GL error "+std::to_string(error));
+    }
+}
+#endif
 struct GL {
     PFNGLGETUNSIGNEDBYTEI_VEXTPROC uuid = proc<decltype(uuid)>("glGetUnsignedBytei_vEXT");
     PFNGLCREATEMEMORYOBJECTSEXTPROC createMemory = proc<decltype(createMemory)>("glCreateMemoryObjectsEXT");
     PFNGLMEMORYOBJECTPARAMETERIVEXTPROC memoryParam = proc<decltype(memoryParam)>("glMemoryObjectParameterivEXT");
+#ifdef _WIN32
     PFNGLIMPORTMEMORYWIN32HANDLEEXTPROC importMemory = proc<decltype(importMemory)>("glImportMemoryWin32HandleEXT");
+#else
+    PFNGLIMPORTMEMORYFDEXTPROC importMemory = proc<decltype(importMemory)>("glImportMemoryFdEXT");
+#endif
     PFNGLDELETEMEMORYOBJECTSEXTPROC deleteMemory = proc<decltype(deleteMemory)>("glDeleteMemoryObjectsEXT");
     PFNGLCREATETEXTURESPROC createTextures = proc<decltype(createTextures)>("glCreateTextures");
     PFNGLTEXTURESTORAGEMEM2DEXTPROC storage = proc<decltype(storage)>("glTextureStorageMem2DEXT");
     PFNGLTEXTUREPARAMETERIPROC textureParam = proc<decltype(textureParam)>("glTextureParameteri");
     PFNGLGENSEMAPHORESEXTPROC genSignals = proc<decltype(genSignals)>("glGenSemaphoresEXT");
+#ifdef _WIN32
     PFNGLIMPORTSEMAPHOREWIN32HANDLEEXTPROC importSignal = proc<decltype(importSignal)>("glImportSemaphoreWin32HandleEXT");
+#else
+    PFNGLIMPORTSEMAPHOREFDEXTPROC importSignal = proc<decltype(importSignal)>("glImportSemaphoreFdEXT");
+#endif
     PFNGLDELETESEMAPHORESEXTPROC deleteSignals = proc<decltype(deleteSignals)>("glDeleteSemaphoresEXT");
     PFNGLWAITSEMAPHOREEXTPROC wait = proc<decltype(wait)>("glWaitSemaphoreEXT");
     PFNGLSIGNALSEMAPHOREEXTPROC signal = proc<decltype(signal)>("glSignalSemaphoreEXT");
@@ -51,6 +92,10 @@ void Interop::selectDevice() {
             throw std::runtime_error("NVIDIA DLSS needs an NVIDIA GPU, and this one is from " + (name.empty() ? std::string("an unknown vendor") : name) +
                                      ": the game plays without an upscaler. Choose AMD FSR in Pod Programs > Display instead");
     }
+#ifndef _WIN32
+    if (!glExtension("GL_EXT_memory_object_fd"))
+        throw std::runtime_error("OpenGL lacks external memory FD support");
+#endif
     uint8_t uuid[VK_UUID_SIZE]{};
     gl().uuid(GL_DEVICE_UUID_EXT, 0, uuid);
     glCheck("OpenGL GPU UUID");
@@ -60,6 +105,11 @@ void Interop::selectDevice() {
     // DLSS names the extensions it needs before the instance exists.
     std::vector<std::string> instanceWanted, deviceWanted;
     Upscaler::extensions(choice_, instanceWanted, deviceWanted);
+#ifndef _WIN32
+    // The Vulkan backend emits labels when the loader returns the entry points.
+    if (std::find(instanceWanted.begin(), instanceWanted.end(), VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == instanceWanted.end())
+        instanceWanted.emplace_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+#endif
     uint32_t available = 0;
     vkEnumerateInstanceExtensionProperties(nullptr, &available, nullptr);
     std::vector<VkExtensionProperties> instanceHas(available);
@@ -116,10 +166,28 @@ void Interop::selectDevice() {
     if (has(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME)) chain(&sync2);
     if (has(VK_AMD_DEVICE_COHERENT_MEMORY_EXTENSION_NAME)) chain(&coherent);
     vkGetPhysicalDeviceFeatures2(gpu_, &features);
+#ifndef _WIN32
+    // NGX can request the old EXT spelling. Vulkan 1.2 forbids enabling
+    // that extension alongside the core bufferDeviceAddress feature.
+    if (v12.bufferDeviceAddress) {
+        for (auto& name : deviceWanted)
+            if (name == VK_EXT_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME) name = VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME;
+    }
+#endif
     // The 3.1 provider resolves the KHR spellings even on devices where these
     // commands are already part of Vulkan 1.1.
-    std::vector<const char*> extensions = {VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME, VK_KHR_EXTERNAL_SEMAPHORE_WIN32_EXTENSION_NAME,
+    std::vector<const char*> extensions = {
+#ifdef _WIN32
+        VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME, VK_KHR_EXTERNAL_SEMAPHORE_WIN32_EXTENSION_NAME,
+#else
+        VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
+#endif
         VK_KHR_GET_MEMORY_REQUIREMENTS_2_EXTENSION_NAME, VK_KHR_DEDICATED_ALLOCATION_EXTENSION_NAME, VK_KHR_BIND_MEMORY_2_EXTENSION_NAME};
+#ifndef _WIN32
+    useSemaphores_ = has(VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME) && glExtension("GL_EXT_semaphore_fd");
+    if (useSemaphores_) extensions.push_back(VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME);
+    else status("Shared semaphores unavailable, synchronizing shared textures with fences");
+#endif
     // AMD's FidelityFX backend uses each of these when the GPU lists it, and
     // asks for their commands by their extension names: enable what is there.
     // Leaving subgroup size control off crashed FSR 3 and 4 on a Radeon RX 6600.
@@ -146,7 +214,7 @@ void Interop::selectDevice() {
 
 void Interop::share(unsigned slot, uint32_t w, uint32_t h, VkFormat format, GLenum glFormat) {
     VkExternalMemoryImageCreateInfo external{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
-    external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+    external.handleTypes = memoryHandle;
     static const char *const names[] = {"color", "depth", "motion", "output"};
     const char *const name = slot < 4 ? names[slot] : "frame";
     auto& image = images_[slot];
@@ -175,17 +243,28 @@ void Interop::share(unsigned slot, uint32_t w, uint32_t h, VkFormat format, GLen
     view.image = image.handle; view.viewType = VK_IMAGE_VIEW_TYPE_2D; view.format = format;
     view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     vkCheck(vkCreateImageView(device_, &view, nullptr, &image.view), "create shared texture view");
+    gl().createMemory(1, &glMemory_[slot]);
+    GLint yes = GL_TRUE;
+    gl().memoryParam(glMemory_[slot], GL_DEDICATED_MEMORY_OBJECT_EXT, &yes);
+    glCheck("create OpenGL memory object");
+#ifdef _WIN32
     const auto get = reinterpret_cast<PFN_vkGetMemoryWin32HandleKHR>(vkGetDeviceProcAddr(device_, "vkGetMemoryWin32HandleKHR"));
     VkMemoryGetWin32HandleInfoKHR hi{VK_STRUCTURE_TYPE_MEMORY_GET_WIN32_HANDLE_INFO_KHR, nullptr, memory_[slot], VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT};
     HANDLE handle = nullptr;
     vkCheck(get(device_, &hi, &handle), "export frame texture");
     status("Shared %s texture %ux%u: created in Vulkan and exported", name, w, h);
-    gl().createMemory(1, &glMemory_[slot]);
-    GLint yes = GL_TRUE;
-    gl().memoryParam(glMemory_[slot], GL_DEDICATED_MEMORY_OBJECT_EXT, &yes);
     shared_.push_back(handle);
     gl().importMemory(glMemory_[slot], required.size, GL_HANDLE_TYPE_OPAQUE_WIN32_EXT, handle);
     glCheck("glImportMemoryWin32HandleEXT");
+#else
+    const auto get = reinterpret_cast<PFN_vkGetMemoryFdKHR>(vkGetDeviceProcAddr(device_, "vkGetMemoryFdKHR"));
+    if (!get) throw std::runtime_error("missing vkGetMemoryFdKHR");
+    VkMemoryGetFdInfoKHR hi{VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR, nullptr, memory_[slot], memoryHandle};
+    int fd = -1;
+    vkCheck(get(device_, &hi, &fd), "export frame texture");
+    gl().importMemory(glMemory_[slot], required.size, GL_HANDLE_TYPE_OPAQUE_FD_EXT, fd);
+    imported(fd, "glImportMemoryFdEXT");
+#endif
     status("Shared %s texture: memory imported into OpenGL", name);
     gl().createTextures(GL_TEXTURE_2D, 1, &textures_[slot]);
     gl().storage(textures_[slot], 1, glFormat, w, h, glMemory_[slot], 0);
@@ -209,21 +288,7 @@ void Interop::open(Choice choice, uint32_t w, uint32_t h, uint32_t outW, uint32_
     cmd_=commands_[slot_];
     vkCheck(vkResetFences(device_,1,&submitted_[slot_]),"initialize FSR fence");
     status("Vulkan command buffers and fences created");
-    VkExportSemaphoreCreateInfo external{VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO, nullptr, VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT};
-    VkSemaphoreCreateInfo sem{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &external};
-    const auto get = reinterpret_cast<PFN_vkGetSemaphoreWin32HandleKHR>(vkGetDeviceProcAddr(device_, "vkGetSemaphoreWin32HandleKHR"));
-    gl().genSignals(2, glSignals_.data());
-    for (unsigned i = 0; i < 2; ++i) {
-        vkCheck(vkCreateSemaphore(device_, &sem, nullptr, &signals_[i]), "create shared semaphore");
-        VkSemaphoreGetWin32HandleInfoKHR hi{VK_STRUCTURE_TYPE_SEMAPHORE_GET_WIN32_HANDLE_INFO_KHR, nullptr, signals_[i], VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT};
-        HANDLE handle = nullptr;
-        vkCheck(get(device_, &hi, &handle), "export shared semaphore");
-        status("Shared semaphore %u: created in Vulkan and exported", i);
-        shared_.push_back(handle);
-        gl().importSignal(glSignals_[i], GL_HANDLE_TYPE_OPAQUE_WIN32_EXT, handle);
-    }
-    glCheck("import shared semaphores");
-    status("Shared semaphores imported into OpenGL");
+    if (useSemaphores_) shareSemaphores();
     share(Color,w,h,VK_FORMAT_R16G16B16A16_SFLOAT,GL_RGBA16F);
     share(Depth,w,h,VK_FORMAT_R32_SFLOAT,GL_R32F);
     share(Motion,w,h,VK_FORMAT_R16G16_SFLOAT,GL_RG16F);
@@ -239,6 +304,38 @@ void Interop::open(Choice choice, uint32_t w, uint32_t h, uint32_t outW, uint32_
     initialized_ = true;
 }
 
+void Interop::shareSemaphores() {
+    VkExportSemaphoreCreateInfo external{VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO, nullptr, semaphoreHandle};
+    VkSemaphoreCreateInfo sem{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &external};
+#ifdef _WIN32
+    const auto get = reinterpret_cast<PFN_vkGetSemaphoreWin32HandleKHR>(vkGetDeviceProcAddr(device_, "vkGetSemaphoreWin32HandleKHR"));
+#else
+    const auto get = reinterpret_cast<PFN_vkGetSemaphoreFdKHR>(vkGetDeviceProcAddr(device_, "vkGetSemaphoreFdKHR"));
+    if (!get) throw std::runtime_error("missing vkGetSemaphoreFdKHR");
+#endif
+    gl().genSignals(2, glSignals_.data());
+    glCheck("create OpenGL semaphores");
+    for (unsigned i = 0; i < 2; ++i) {
+        vkCheck(vkCreateSemaphore(device_, &sem, nullptr, &signals_[i]), "create shared semaphore");
+#ifdef _WIN32
+        VkSemaphoreGetWin32HandleInfoKHR hi{VK_STRUCTURE_TYPE_SEMAPHORE_GET_WIN32_HANDLE_INFO_KHR, nullptr, signals_[i], VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT};
+        HANDLE handle = nullptr;
+        vkCheck(get(device_, &hi, &handle), "export shared semaphore");
+        status("Shared semaphore %u: created in Vulkan and exported", i);
+        shared_.push_back(handle);
+        gl().importSignal(glSignals_[i], GL_HANDLE_TYPE_OPAQUE_WIN32_EXT, handle);
+#else
+        VkSemaphoreGetFdInfoKHR hi{VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR, nullptr, signals_[i], semaphoreHandle};
+        int fd = -1;
+        vkCheck(get(device_, &hi, &fd), "export shared semaphore");
+        gl().importSignal(glSignals_[i], GL_HANDLE_TYPE_OPAQUE_FD_EXT, fd);
+        imported(fd, "glImportSemaphoreFdEXT");
+#endif
+    }
+    glCheck("import shared semaphores");
+    status("Shared semaphores imported into OpenGL");
+}
+
 void Interop::barriers(bool acquire, bool first) {
     std::array<VkImageMemoryBarrier,4> transitions{};
     for (unsigned i=0; i<4; ++i) {
@@ -247,7 +344,13 @@ void Interop::barriers(bool acquire, bool first) {
         b.image = images_[i].handle;
         b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
         const auto passLayout = i == Output ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-        b.oldLayout = first ? VK_IMAGE_LAYOUT_UNDEFINED : passLayout;
+        // Without a GL semaphore layout transition the shared images stay
+        // in GENERAL until Vulkan acquires them for the next dispatch.
+        b.oldLayout = first ? VK_IMAGE_LAYOUT_UNDEFINED : (acquire && !useSemaphores_ ? VK_IMAGE_LAYOUT_GENERAL : passLayout);
+#ifndef _WIN32
+        // The upscaler overwrites the entire output. It never reads GL's copy.
+        if (acquire && i == Output) b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+#endif
         b.newLayout = acquire ? passLayout : VK_IMAGE_LAYOUT_GENERAL;
         b.srcQueueFamilyIndex = acquire ? VK_QUEUE_FAMILY_EXTERNAL : family_;
         b.dstQueueFamilyIndex = acquire ? family_ : VK_QUEUE_FAMILY_EXTERNAL;
@@ -263,9 +366,13 @@ void Interop::submit(bool first) {
     vkCheck(vkEndCommandBuffer(cmd_), "end FSR commands");
     const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-    submit.waitSemaphoreCount = first ? 0 : 1; submit.pWaitSemaphores = &signals_[0]; submit.pWaitDstStageMask = &stage;
-    submit.commandBufferCount = 1; submit.pCommandBuffers = &cmd_; submit.signalSemaphoreCount = 1; submit.pSignalSemaphores = &signals_[1];
+    submit.waitSemaphoreCount = first || !useSemaphores_ ? 0 : 1; submit.pWaitSemaphores = &signals_[0]; submit.pWaitDstStageMask = &stage;
+    submit.commandBufferCount = 1; submit.pCommandBuffers = &cmd_; submit.signalSemaphoreCount = useSemaphores_ ? 1 : 0; submit.pSignalSemaphores = &signals_[1];
     vkCheck(vkQueueSubmit(queue_, 1, &submit, submitted_[slot_]), "submit FSR to GPU");
+    if (!useSemaphores_) {
+        vkCheck(vkWaitForFences(device_, 1, &submitted_[slot_], VK_TRUE, 5000000000ULL), "wait for upscaler output");
+        return;
+    }
     // Between this line and the next one in open() is OpenGL's wait on the shared semaphore alone.
     if (first) status("First Vulkan commands submitted; OpenGL waits for them next");
     gl().wait(glSignals_[1],0,nullptr,4,textures_.data(),writeLayouts);
@@ -276,7 +383,8 @@ void Interop::dispatch(float x, float y, float ms, float nearClip, float farClip
     if (!initialized_) throw std::logic_error("FSR is not initialized");
     // Signal flushes Unity's pending GL writes. Let the GPU finish them
     // while the CPU recycles and records this frame's Vulkan commands.
-    gl().signal(glSignals_[0],0,nullptr,4,textures_.data(),inputLayouts);
+    if (!useSemaphores_) glFinish();
+    else gl().signal(glSignals_[0],0,nullptr,4,textures_.data(),inputLayouts);
     glCheck("release scene inputs to FSR");
     slot_=(slot_+1)%commands_.size();
     cmd_=commands_[slot_];
@@ -301,10 +409,12 @@ Interop::~Interop() {
         glDeleteTextures(4,textures_.data());
         if (glMemory_[0]) gl().deleteMemory(4,glMemory_.data());
         if (glSignals_[0]) gl().deleteSignals(2,glSignals_.data());
+#ifdef _WIN32
         // After the OpenGL objects made from them (see shared_).
         glFinish();
         for (auto handle : shared_) CloseHandle(handle);
         shared_.clear();
+#endif
         for (unsigned i=0; i<4; ++i) {
             if (images_[i].view) vkDestroyImageView(device_,images_[i].view,nullptr);
             if (images_[i].handle) vkDestroyImage(device_,images_[i].handle,nullptr);

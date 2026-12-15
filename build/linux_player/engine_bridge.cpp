@@ -43,8 +43,8 @@ static std::u16string packagedUrl(std::u16string_view url,const std::filesystem:
     return u"file://"+path.u16string();
 }
 
-// Display's Supersampling (supersample.cpp) wraps the few calls it hangs on.
-Callback wrapLinuxSupersample(const char *name,Callback call);
+// An upscaler or supersampling can wrap the same camera and command-buffer calls.
+Callback wrapLinuxDisplay(const char *name,Callback call);
 
 Callback bindUnityMethod(const char *name, void *function, unsigned assetPort, const std::filesystem::path &streaming) {
     // Preserve the FP16 buffers before LWRP releases them at the end of
@@ -61,14 +61,14 @@ Callback bindUnityMethod(const char *name, void *function, unsigned assetPort, c
         };
     }
     if (hdr::requested && !std::strcmp(name,"UnityEngine.Rendering.ScriptableRenderContext::ExecuteCommandBuffer_Internal_Injected")) {
-        return [function](State &s) {
+        return wrapLinuxDisplay(name, [function](State &s) {
             auto cmd=reinterpret_cast<P>(s.gpr.x1.qword);
             if (cmd && post==cmd) {
                 post=nullptr;
                 hdr::postProcess(hdr::record,cmd);
             }
             reinterpret_cast<void(*)(P,P)>(function)(reinterpret_cast<P>(s.gpr.x0.qword),cmd);
-        };
+        });
     }
     if (!std::strcmp(name,"UnityEngine.Rendering.CommandBuffer::SetGlobalVector_Injected")) {
         return [function](State &s) {
@@ -102,5 +102,5 @@ Callback bindUnityMethod(const char *name, void *function, unsigned assetPort, c
     }
     auto it = std::lower_bound(std::begin(methods), std::end(methods), name,
         [](const EngineMethod &a, const char *b) { return std::strcmp(a.name,b) < 0; });
-    return wrapLinuxSupersample(name,it != std::end(methods) && !std::strcmp(it->name,name) ? it->bind(function) : Callback{});
+    return wrapLinuxDisplay(name,it != std::end(methods) && !std::strcmp(it->name,name) ? it->bind(function) : Callback{});
 }

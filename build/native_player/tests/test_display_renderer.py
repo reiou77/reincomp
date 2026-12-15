@@ -76,17 +76,24 @@ def stand_in_display(folder):
 
 @unittest.skipIf(FastAPI is None, "needs fastapi, jinja2 and python-multipart")
 class RendererPage(unittest.TestCase):
-    def page(self, conf=None, software=True, upscalers=True):
+    def page(self, conf=None, software=True, upscalers=True, nvidia=True, dlss=True):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         folder = Path(tmp.name)
         if conf is not None:
             (folder/"display.conf").write_text(conf)
         display, text = stand_in_display(folder)
-        present = mock.patch.object(Path, "is_file", lambda path: upscalers)
-        with mock.patch.dict(sys.modules, {"android_display": display, "bunker_text": text}), present, \
+        if upscalers:
+            for name in ("Fsr31.dll", "amd_fidelityfx_loader_vk.dll", "amd_fidelityfx_upscaler_vk.dll",
+                         "Fsr31.so", "libffx_backend_vk_x64.so"):
+                (folder/name).touch()
+            if dlss:
+                for name in ("DlssBridge.dll", "nvngx_dlss.dll", "libnvidia-ngx-dlss.so.310.9.16"):
+                    (folder/name).touch()
+        with mock.patch.dict(sys.modules, {"android_display": display, "bunker_text": text}), \
+                mock.patch.object(desktop_display, "__file__", str(folder/"desktop_display.py")), \
                 mock.patch.object(desktop_display, "offer_software", lambda *_: software), \
-                mock.patch.object(desktop_display, "gpu_ids", lambda: None):
+                mock.patch.object(desktop_display, "gpu_ids", lambda: ["VEN_10DE" if nvidia else "VEN_1002"]):
             desktop_display.install(None, "")
         app = FastAPI()
         app.include_router(display.router)
@@ -109,6 +116,23 @@ class RendererPage(unittest.TestCase):
         self.assertIn('<option value="software">Software (slow, for troubleshooting)</option>', html)
         self.assertIn('<div id="software-note" hidden>', html)
         self.assertIn('<div id="upscaler">', html)
+
+    def test_linux_upscalers(self):
+        with mock.patch.object(sys, "platform", "linux"):
+            client = self.page()
+            for choice in ("fsr31", "dlss"):
+                response = client.post("/display", data=self.form(upscale=choice, fsr_quality=0, fsr_sharpness=37))
+                self.assertIn(f'<option value="{choice}" selected>', response.text)
+                self.assertIn("fsr_quality=0\nfsr_sharpness=37\n", self.conf.read_text())
+                self.assertNotIn('value="fsr4"', response.text)
+                self.assertIn("restart the game", response.text)
+            for options in ({"nvidia": False}, {"dlss": False}):
+                html = self.page(**options).get("/display").text
+                self.assertIn('value="fsr31"', html)
+                self.assertNotIn('value="dlss"', html)
+            self.assertNotIn('id="upscaler"', self.page(upscalers=False).get("/display").text)
+        with mock.patch.object(sys, "platform", "win32"):
+            self.assertIn('value="fsr4"', self.page().get("/display").text)
 
     def test_hdr(self):
         client = self.page(upscalers=False)

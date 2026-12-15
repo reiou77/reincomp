@@ -27,7 +27,7 @@ typedef struct DlssBridgeImage {
 typedef struct DlssBridgeOpenDesc {
     uint32_t version;  // DLSS_BRIDGE_VERSION
     const wchar_t *dataPath;     // writable folder for NGX logs and its cache
-    const wchar_t *runtimePath;  // folder holding nvngx_dlss.dll
+    const wchar_t *runtimePath;  // folder holding the DLSS runtime
     VkInstance instance;
     VkPhysicalDevice gpu;
     VkDevice device;
@@ -60,6 +60,13 @@ typedef int (*PFN_DlssBridgeEvaluate)(VkCommandBuffer commands, const DlssBridge
                                       char *message, size_t size);
 // Releases the feature and shuts NGX down for the device. The device must be idle.
 typedef void (*PFN_DlssBridgeClose)(VkDevice device);
+
+#ifndef _WIN32
+int DlssBridgeExtensions(uint32_t *, const char *const **, uint32_t *, const char *const **, char *, size_t);
+int DlssBridgeOpen(const DlssBridgeOpenDesc *, char *, size_t, char *, size_t);
+int DlssBridgeEvaluate(VkCommandBuffer, const DlssBridgeFrame *, char *, size_t);
+void DlssBridgeClose(VkDevice);
+#endif
 
 #ifdef __cplusplus
 }

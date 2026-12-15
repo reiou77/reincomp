@@ -77,7 +77,11 @@
                     t("pods.display.option.fsr_quality_2", default="Balanced"), t("pods.display.option.fsr_quality_3", default="Performance"),
                     t("pods.display.option.fsr_quality_4", default="Ultra Performance")] %}
     <div id="fsr-controls"{% if settings.upscale == "off" %} hidden{% endif %}>
+      {% if linux %}
+      <p id="upscale-note">FSR 3.1 uses Vulkan.{% if "dlss" in dict(upscalers) %} DLSS requires a GeForce RTX GPU and the NVIDIA driver.{% endif %} Save and restart the game to apply upscaling, quality or sharpening changes.</p>
+      {% else %}
       <p id="upscale-note">FSR 4 runs on Radeon RX 6000 cards and newer, and DLSS on GeForce RTX cards. On other GPUs they use FSR 3.1.</p>
+      {% endif %}
       <div class="setting"><label for="fsr-quality">Quality</label>
         <input type="range" name="fsr_quality" id="fsr-quality" min="0" max="4" step="1" value="{{ settings.fsr_quality }}">
         <output for="fsr-quality">{{ modes[settings.fsr_quality] }}</output></div>

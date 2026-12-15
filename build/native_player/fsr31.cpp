@@ -3,8 +3,13 @@
 #include "fsr31-gpu.h"
 #include "fsr31-sharpen.h"
 #include "fsr31-sharpen.spv.h"
+#ifdef _WIN32
 #include <ffx_api/ffx_upscale.h>
 #include <ffx_api/vk/ffx_api_vk.h>
+#else
+#include <dlfcn.h>
+#include "../linux_player/fsr_context.h"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -15,6 +20,14 @@
 
 namespace fsr31 {
 namespace {
+#ifndef _WIN32
+std::filesystem::path pluginFolder() {
+    Dl_info info{};
+    if (!dladdr(reinterpret_cast<void *>(&pluginFolder), &info)) throw std::runtime_error("missing upscaler directory");
+    return std::filesystem::canonical(info.dli_fname).parent_path();
+}
+#endif
+#ifdef _WIN32
 void check(uint32_t result, const char *operation) {
     if (result != FFX_API_RETURN_OK)
         throw std::runtime_error(std::string(operation) + " returned " + std::to_string(result));
@@ -61,6 +74,15 @@ Bridge& bridge() {
     }();
     return b;
 }
+#else
+struct Bridge {
+    PFN_DlssBridgeExtensions extensions = DlssBridgeExtensions;
+    PFN_DlssBridgeOpen open = DlssBridgeOpen;
+    PFN_DlssBridgeEvaluate evaluate = DlssBridgeEvaluate;
+    PFN_DlssBridgeClose close = DlssBridgeClose;
+};
+Bridge& bridge() { static Bridge b; return b; }
+#endif
 // DLSS 4's transformer model at every quality (dlss-bridge.h).
 constexpr uint32_t dlssPreset = DLSS_BRIDGE_PRESET_K;
 DlssBridgeImage bridged(const Image& image) {
@@ -191,21 +213,28 @@ void Upscaler::renderSize(unsigned quality, uint32_t width, uint32_t height, uin
 Upscaler::Upscaler() = default;
 Upscaler::~Upscaler() { close(); }
 void Upscaler::close() {
+#ifdef _WIN32
     if (context_) reinterpret_cast<PfnFfxDestroyContext>(destroy_)(&context_, nullptr);
     if (library_) FreeLibrary(library_);
+    context_ = nullptr;
+    library_ = nullptr;
+#else
+    fsr_.reset();
+#endif
     sharpen_.reset();
     sharpenFailed_ = false;
     if (dlss_ && bridge().close) bridge().close(dlssDevice_);
-    context_ = nullptr;
-    library_ = nullptr;
     dlss_ = false;
     dlssDevice_ = nullptr;
+    name_.clear();
 }
 
 void Upscaler::extensions(Choice choice, std::vector<std::string>& instance, std::vector<std::string>& device) {
     if (choice != Choice::Dlss) return;
     auto& b = bridge();
+#ifdef _WIN32
     if (!b.library) return;
+#endif
     uint32_t ic = 0, dc = 0;
     const char *const *ie = nullptr, *const *de = nullptr;
     char message[256]{};
@@ -219,7 +248,7 @@ void Upscaler::extensions(Choice choice, std::vector<std::string>& instance, std
 
 void Upscaler::open(Choice choice, const Device& device, VkCommandBuffer commands,
                     uint32_t w, uint32_t h, uint32_t outW, uint32_t outH, bool reversed) {
-    if (library_ || dlss_) throw std::logic_error("upscaler already opened");
+    if (dlss_ || !name_.empty()) throw std::logic_error("upscaler already opened");
     status("Upscaler asked for: %s", choice == Choice::Dlss ? "DLSS" : choice == Choice::Fsr4 ? "FSR 4" : "FSR 3");
     if (choice == Choice::Dlss) {
         try {
@@ -235,10 +264,16 @@ void Upscaler::open(Choice choice, const Device& device, VkCommandBuffer command
 void Upscaler::openDlss(const Device& device, VkCommandBuffer commands,
                         uint32_t w, uint32_t h, uint32_t outW, uint32_t outH, bool reversed) {
     auto& b = bridge();
+#ifdef _WIN32
     if (!b.library) throw std::runtime_error(b.error);
     const auto runtime = gameFolder();
     const auto data = _wgetenv(L"REINCOMP_PLAYER_DATA");
     const std::wstring dataPath = data && *data ? data : runtime.wstring();
+#else
+    const auto runtime = pluginFolder();
+    const auto data = std::getenv("REINCOMP_PLAYER_DATA");
+    const auto dataPath = (data && *data ? std::filesystem::path(data) : runtime).wstring();
+#endif
     DlssBridgeOpenDesc desc{};
     desc.version = DLSS_BRIDGE_VERSION;
     desc.dataPath = dataPath.c_str();
@@ -262,6 +297,12 @@ void Upscaler::openDlss(const Device& device, VkCommandBuffer commands,
 }
 
 void Upscaler::openFfx(bool preferFsr4, const Device& device, uint32_t w, uint32_t h, uint32_t outW, uint32_t outH, bool reversed) {
+#ifndef _WIN32
+    (void)preferFsr4;
+    fsr_ = std::make_unique<FsrContext>();
+    fsr_->open(device, w, h, outW, outH, reversed);
+    name_ = "AMD FSR " REINCOMP_FSR_VERSION;
+#else
     library_ = load(gameFolder() / L"amd_fidelityfx_loader_vk.dll");
     if (!library_) throw std::runtime_error("could not load the AMD FidelityFX Vulkan loader");
     const auto create = symbol<PfnFfxCreateContext>(library_, "ffxCreateContext");
@@ -325,6 +366,7 @@ void Upscaler::openFfx(bool preferFsr4, const Device& device, uint32_t w, uint32
     name_ = std::string("AMD FSR ") + names[chosen];
     // A crash after this line is not in the creation (a Radeon RX 6600 crashed in its OpenGL driver right after it).
     status("%s created", name_.c_str());
+#endif
 }
 
 void Upscaler::record(VkCommandBuffer commands, const Frame& frame) {
@@ -356,6 +398,7 @@ void Upscaler::record(VkCommandBuffer commands, const Frame& frame) {
         if (sharpen) sharpen_->record(commands, strength);
         return;
     }
+#ifdef _WIN32
     auto resource = [](const Image& image, uint32_t state) {
         return ffxApiGetResourceVK(image.handle, ffxApiGetImageResourceDescriptionVK(image.handle, image.description, 0), state);
     };
@@ -366,6 +409,9 @@ void Upscaler::record(VkCommandBuffer commands, const Frame& frame) {
     pass.depth = resource(frame.depth, FFX_API_RESOURCE_STATE_COMPUTE_READ);
     pass.motionVectors = resource(frame.motion, FFX_API_RESOURCE_STATE_COMPUTE_READ);
     pass.output = resource(frame.output, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
+#else
+    auto pass = fsr_->dispatch(commands, frame);
+#endif
     pass.renderSize = {input.width, input.height};
     pass.upscaleSize = {output.width, output.height};
     pass.motionVectorScale = {float(input.width), float(input.height)};
@@ -379,6 +425,10 @@ void Upscaler::record(VkCommandBuffer commands, const Frame& frame) {
     pass.cameraFar = frame.farClip;
     pass.cameraFovAngleVertical = frame.verticalFov;
     pass.viewSpaceToMetersFactor = 1.f;
+#ifdef _WIN32
     check(reinterpret_cast<PfnFfxDispatch>(dispatch_)(&context_, &pass.header), "ffxDispatch");
+#else
+    fsr_->record(pass);
+#endif
 }
 }

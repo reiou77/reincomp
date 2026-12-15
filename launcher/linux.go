@@ -473,6 +473,17 @@ func linuxCommand(game, root, data, view, home string, window bool, display disp
 	cmd.Dir = filepath.Dir(game)
 	cmd.Env = append(os.Environ(), "REINCOMP_INSTALL_ROOT="+root, "REINCOMP_PLAYER_DATA="+data,
 		"REINCOMP_LAUNCHER_URL="+home, "REINCOMP_VIEW_STATE="+view, "REINCOMP_DISPLAY_FILE="+linuxDisplayFile(data), display.colorEnvironment())
+	// The camera hooks are selected once, when Unity registers its calls.
+	// Override any inherited choice, especially after switching to Software.
+	choice := display.upscaler
+	if display.software || (choice != "fsr31" && choice != "dlss") {
+		choice = ""
+	}
+	cmd.Env = append(cmd.Env, "REINCOMP_UPSCALER="+choice)
+	if choice != "" {
+		cmd.Env = append(cmd.Env, "REINCOMP_FSR_QUALITY="+strconv.Itoa(display.fsrQuality),
+			"REINCOMP_FSR_SHARPNESS="+strconv.Itoa(display.sharpness))
+	}
 	if window {
 		cmd.Env = append(cmd.Env, "REINCOMP_VIEW_SOCKET="+linuxViewSocket(data))
 	}

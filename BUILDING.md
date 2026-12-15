@@ -125,6 +125,26 @@ python3 build/linux_player/stage.py --install "$install" --unity "$unity" \
 build-output/linux-player/Reincarnation.x86_64 -batchmode -nographics -logFile /dev/stderr
 ```
 
+To add native FSR 3.1 and DLSS to a staged player, install Git, CMake 3.23+
+with Vulkan version detection, a C++20 compiler, the Vulkan 1.3.250+ development
+files and `glslangValidator` (`libvulkan-dev glslang-tools` on Ubuntu 24.04).
+The following command builds the plugin and runs the offscreen GLX/Vulkan
+test. Add `--test-dlss` on a Linux RTX machine to verify DLSS and DLAA,
+including a check that neither fell back to FSR. Omit `--test` on a build
+machine without a display.
+
+```sh
+python3 build/linux_player/upscalers.py --out build-output/linux-player --test
+```
+
+The builder caches the pinned Linux FidelityFX source, compiled shaders
+and verified NGX files under `build-output/linux-upscalers`. Use `--work` to
+place the cache on a native Linux filesystem. Only the compiled libraries
+and their licences go into the player. To test a direct launch without
+Bunker, set `REINCOMP_UPSCALER=fsr31` or `REINCOMP_UPSCALER=dlss` and use
+`REINCOMP_FSR_QUALITY=0` for native AA or `1` through `4` for upscaling.
+The sharpening range is `REINCOMP_FSR_SHARPNESS=0` through `100`.
+
 The default build compiles the VM bootstrap, managed core library, render pipeline,
 and scene-load initializers to x86-64 ELF. To compile the entire game method inventory, pass
 `--heads game/heads-il2cpp.txt` to the assembly build and use a separate output

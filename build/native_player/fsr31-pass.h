@@ -1,4 +1,9 @@
 #pragma once
+#ifdef _WIN32
+#define FSR_CALLBACK __stdcall
+#else
+#define FSR_CALLBACK
+#endif
 #include <array>
 #include <cstdint>
 
@@ -18,8 +23,8 @@ struct SceneFrame {
 enum RenderEvent { Composite, MenuScene };
 bool menuReady(uint32_t index);
 uint32_t sharedOutput(uint32_t generation);
-void __stdcall renderEvent(int event, void *data);
-void __stdcall releasePass(int event);
+void FSR_CALLBACK renderEvent(int event, void *data);
+void FSR_CALLBACK releasePass(int event);
 void disable(const char *reason);
 void status(const char *format, ...);
 }

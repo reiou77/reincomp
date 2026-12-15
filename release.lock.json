@@ -299,10 +299,19 @@
       }
     }
   },
+  "linux_fsr_sdk": {
+    "repository": "ychwch/FidelityFX-SDK-Linux",
+    "commit": "2c90b7f4b877b97e5779aa4d09d338c1e29cb75c",
+    "upscaler": "3.1.4"
+  },
   "dlss_sdk": {
     "repository": "NVIDIA/DLSS",
     "release": "v310.9.16",
     "commit": "9981c6350dc58c0ce21f024fd65e31e851c31689",
+    "linux_files": {
+      "lib/Linux_x86_64/libnvsdk_ngx.a": "d3c50bb0d9624fc35e502a8e929b8fc1e2b505017ebdb84c0d5b627e11a235df",
+      "lib/Linux_x86_64/rel/libnvidia-ngx-dlss.so.310.9.16": "30982c937afed85c96b8d313323de9a650a2eec6de1bb0f714b21750f4ce98f6"
+    },
     "files": {
       "include/nvsdk_ngx.h": "dc38e7467cf415379c9d12ae1b6e4a494c453ed92720fb53e92aecb523e7b848",
       "include/nvsdk_ngx_defs.h": "ea23f33497cd274860d1c25a97644fce807dcb0037c594547203343103fad03e",

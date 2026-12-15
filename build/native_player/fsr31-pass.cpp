@@ -1,3 +1,6 @@
+#ifndef _WIN32
+#define GL_GLEXT_PROTOTYPES
+#endif
 #include "fsr31-pass.h"
 #include "fsr31-interop.h"
 #include <algorithm>
@@ -9,11 +12,20 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#ifndef _WIN32
+#include <dlfcn.h>
+#include <GL/glx.h>
+#include <unistd.h>
+#endif
 
 namespace fsr31 {
 namespace {
 template<class F> F entry(const char *name){
+#ifdef _WIN32
     auto fn=reinterpret_cast<uintptr_t>(wglGetProcAddress(name));
+#else
+    auto fn=reinterpret_cast<uintptr_t>(glXGetProcAddressARB(reinterpret_cast<const GLubyte *>(name)));
+#endif
     if(fn<=3 || fn==UINTPTR_MAX)throw std::runtime_error(std::string("missing ")+name);
     return reinterpret_cast<F>(fn);
 }
@@ -71,20 +83,30 @@ GLuint shader(GLenum type,const char *code){
 // different choice or another install of Fsr31.dll (an update) tries again.
 namespace crash_guard {
 std::filesystem::path marker() {
+#ifdef _WIN32
     const auto data=_wgetenv(L"REINCOMP_PLAYER_DATA");
+#else
+    const auto data=std::getenv("REINCOMP_PLAYER_DATA");
+#endif
     return data && *data ? std::filesystem::path(data)/L"fsr31.starting" : std::filesystem::path();
 }
 std::string stamp() {
     const auto choice=requestedChoice();
     std::string text=choice==Choice::Dlss?"DLSS":choice==Choice::Fsr4?"FSR 4":"FSR 3";
     // This DLL's size and time stand for the installed build.
+#ifdef _WIN32
     HMODULE self{};wchar_t name[MAX_PATH]{};
     if(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                           reinterpret_cast<LPCWSTR>(&marker),&self) && GetModuleFileNameW(self,name,MAX_PATH)){
+#else
+    Dl_info info{};
+    if (dladdr(reinterpret_cast<void *>(&marker), &info)) {
+        const auto name=info.dli_fname;
+#endif
         std::error_code error;
         const auto size=std::filesystem::file_size(name,error);
         const auto time=std::filesystem::last_write_time(name,error).time_since_epoch().count();
-        text+=", Fsr31.dll "+std::to_string(size)+" "+std::to_string(time);
+        text+=", "+std::filesystem::path(name).filename().string()+" "+std::to_string(size)+" "+std::to_string(time);
     }
     return text;
 }
@@ -99,7 +121,11 @@ void begin() {
     std::ofstream(path,std::ios::trunc)<<stamp()<<'\n';
     status("Upscaler start marker: %s",stamp().c_str());
     // runtime.log's crash report names the thread that crashed: the same number means the crash was in this setup.
+#ifdef _WIN32
     status("Upscaler setup runs on thread %lu",GetCurrentThreadId());
+#else
+    status("Upscaler setup runs on thread %d",gettid());
+#endif
 }
 void end() {
     std::error_code ignored;
@@ -204,12 +230,30 @@ auto lastFrame=std::chrono::steady_clock::time_point{};
 void fallback(const SceneFrame& f, GLuint destination){
     // Frames already recorded by Unity must still have a valid final blit
     // when the device rejects external sharing or the AMD context.
-    auto& g=gl();GLuint pair[2]{};g.framebuffers(2,pair);
-    g.attach(pair[0],GL_COLOR_ATTACHMENT0,f.sceneColor,0);g.attach(pair[1],GL_COLOR_ATTACHMENT0,destination,0);
+    GLuint pair[2]{};
     const auto scissor=glIsEnabled(GL_SCISSOR_TEST);if(scissor)glDisable(GL_SCISSOR_TEST);
+#ifdef _WIN32
+    auto& g=gl();g.framebuffers(2,pair);
+    g.attach(pair[0],GL_COLOR_ATTACHMENT0,f.sceneColor,0);g.attach(pair[1],GL_COLOR_ATTACHMENT0,destination,0);
     g.blit(pair[0],pair[1],0,0,f.renderWidth,f.renderHeight,0,0,f.width,f.height,GL_COLOR_BUFFER_BIT,GL_LINEAR);
-    if(scissor)glEnable(GL_SCISSOR_TEST);
     g.deleteFramebuffers(2,pair);
+#else
+    // Unity can also start on an older Linux GL context. The fallback must
+    // work even when the 4.5 direct-state-access commands aren't available.
+    GLint read,draw;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&read);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&draw);
+    glGenFramebuffers(2,pair);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,pair[0]);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,f.sceneColor,0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,pair[1]);
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,destination,0);
+    glBlitFramebuffer(0,0,f.renderWidth,f.renderHeight,0,0,f.width,f.height,GL_COLOR_BUFFER_BIT,GL_LINEAR);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,read);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,draw);
+    glDeleteFramebuffers(2,pair);
+#endif
+    if(scissor)glEnable(GL_SCISSOR_TEST);
 }
 void fallback(const SceneFrame& f) {
     if(f.copyOutput)fallback(f,f.destination);
@@ -251,15 +295,15 @@ uint32_t sharedOutput(uint32_t generation) {
     const auto value=publishedOutput.load(std::memory_order_acquire);
     return uint32_t(value>>32)==generation ? uint32_t(value) : 0;
 }
-void __stdcall releasePass(int) {
+void FSR_CALLBACK releasePass(int) {
     publishedOutput.store(0,std::memory_order_release);
     delete active;
     active=nullptr;
 }
-void __stdcall renderEvent(int event,void *data){
+void FSR_CALLBACK renderEvent(int event,void *data){
     std::unique_ptr<SceneFrame> owner(static_cast<SceneFrame*>(data));
     auto& frame=*owner;
-    if(stopped){fallback(frame);return;}
+    if(stopped){if(event!=MenuScene)fallback(frame);return;}
     try{
         // Unity and the plugin share a GL context. In particular, swapping
         // Unity's backbuffer can leave an error set before this event runs.
@@ -270,6 +314,14 @@ void __stdcall renderEvent(int event,void *data){
             static bool logged=false;
             if(!logged){status("OpenGL error %u preceding the FSR event",prior);logged=true;}
         }
+#ifndef _WIN32
+        if (!active) {
+            GLint major=0,minor=0;
+            glGetIntegerv(GL_MAJOR_VERSION,&major);
+            glGetIntegerv(GL_MINOR_VERSION,&minor);
+            if (major<4 || (major==4 && minor<5)) throw std::runtime_error("upscaling needs OpenGL 4.5");
+        }
+#endif
         auto& g=gl();
         const auto w=frame.renderWidth,h=frame.renderHeight;
         const bool menu=event==MenuScene;
@@ -333,7 +385,7 @@ void __stdcall renderEvent(int event,void *data){
     }catch(const std::exception& error){
         stopped=true;disable(error.what());publishedOutput.store(0,std::memory_order_release);
         // Already submitted draws can still sample the external image.
-        fallback(frame);
+        if(event!=MenuScene)fallback(frame);
     }
 }
 }

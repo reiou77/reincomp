@@ -1,6 +1,8 @@
 #pragma once
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -65,12 +67,17 @@ private:
     void openFfx(bool preferFsr4, const Device& device, uint32_t w, uint32_t h, uint32_t outW, uint32_t outH, bool reversed);
     void openDlss(const Device& device, VkCommandBuffer commands, uint32_t w, uint32_t h, uint32_t outW, uint32_t outH, bool reversed);
     struct Sharpen;
+#ifdef _WIN32
     HMODULE library_{};
     void *context_{};
+    void *dispatch_{}, *destroy_{};
+#else
+    struct FsrContext;
+    std::unique_ptr<FsrContext> fsr_;
+#endif
     Device device_{};
     std::unique_ptr<Sharpen> sharpen_;
     bool sharpenFailed_{};
-    void *dispatch_{}, *destroy_{};
     VkDevice dlssDevice_{};
     bool dlss_{};
     std::string name_;

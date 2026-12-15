@@ -35,7 +35,13 @@ DISPLAY_CLASS = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc
 
 
 def gpu_ids(registry=None):
-    """The PCI IDs (PCI\\VEN_xxxx&DEV_xxxx...) of the display adapters Windows has drivers for, or None if unreadable."""
+    """Display adapter PCI IDs, or None if unreadable."""
+    if registry is None and sys.platform == "linux":
+        try:
+            return ["VEN_" + path.read_text().strip().removeprefix("0x")
+                    for path in Path("/sys/class/drm").glob("card[0-9]*/device/vendor")]
+        except OSError:
+            return None
     if registry is None:
         try:
             import winreg as registry
@@ -85,13 +91,20 @@ def install(control, token):
         ("native", "pods.display.option.res_native")]
     def present(*names):
         return all(Path(__file__).with_name(name).is_file() for name in names)
-    fsr = present("Fsr31.dll", "amd_fidelityfx_loader_vk.dll", "amd_fidelityfx_upscaler_vk.dll")
-    display.UPSCALE = [("off", "pods.display.option.upscale_off")]
-    if fsr:
-        display.UPSCALE += [("fsr31", "AMD FSR 3.1"), ("fsr4", "AMD FSR 4")]
-        if present("DlssBridge.dll", "nvngx_dlss.dll") and offer_dlss(gpu_ids()):
-            display.UPSCALE.append(("dlss", "NVIDIA DLSS"))
     linux = sys.platform == "linux"
+    display.UPSCALE = [("off", "pods.display.option.upscale_off")]
+    if linux:
+        fsr = present("Fsr31.so", "libffx_backend_vk_x64.so")
+        dlss = any(path.is_file() for path in Path(__file__).parent.glob("libnvidia-ngx-dlss.so.*"))
+    else:
+        fsr = present("Fsr31.dll", "amd_fidelityfx_loader_vk.dll", "amd_fidelityfx_upscaler_vk.dll")
+        dlss = present("DlssBridge.dll", "nvngx_dlss.dll")
+    if fsr:
+        display.UPSCALE.append(("fsr31", "AMD FSR 3.1"))
+        if not linux:
+            display.UPSCALE.append(("fsr4", "AMD FSR 4"))
+        if dlss and offer_dlss(gpu_ids()):
+            display.UPSCALE.append(("dlss", "NVIDIA DLSS"))
     # On Windows the plugin sets the render scale; the Linux player does it itself (linux_player/supersample.cpp).
     supersampling = linux or present("Fsr31.dll")
     renderers = RENDERERS if offer_software(Path(__file__).parent, linux) else {"gpu": RENDERERS["gpu"]}
@@ -217,6 +230,9 @@ def install(control, token):
         if renderer != previous["renderer"]:
             # The renderer is chosen as the player starts; a running game keeps its own.
             return display.redirect(message="Saved. The renderer changes the next time the game starts.")
+        if linux and (upscale != previous["upscale"] or (upscale != "off" and
+                      (fsr_quality != previous["fsr_quality"] or fsr_sharpness != previous["fsr_sharpness"]))):
+            return display.redirect(message="Saved. Restart the game to apply the upscaling settings.")
         return display.redirect(message=bunker_text.t("pods.runtime.saved", next=bunker_text.t("pods.runtime.deploy")))
 
     display.router = router

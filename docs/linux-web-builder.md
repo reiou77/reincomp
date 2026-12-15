@@ -41,6 +41,18 @@ Bunker's **Display** page sets the window size, the window mode and the frame
 rate as on Windows. Unity's own `-screen-*` arguments after `--` replace them
 for that start.
 
+In a runtime with upscalers, open **Pod Programs → Display**, choose **GPU**
+and select **AMD FSR 3.1** or **NVIDIA DLSS**. Save and restart the game.
+Use **Native AA** for full-resolution anti-aliasing (DLAA with DLSS) or
+**Quality** to render fewer pixels. An upscaler takes priority over
+supersampling. **Off** keeps the original renderer.
+
+Both upscalers need OpenGL 4.5 and Vulkan on the same GPU with external
+memory sharing. DLSS needs a GeForce RTX GPU and the NVIDIA Linux driver.
+If NGX cannot start on an NVIDIA GPU, the plugin tries FSR 3.1. If the
+driver cannot share textures, the game resumes native rendering.
+Check `.reincomp/fsr31.log` for the active upscaler, render size or failure.
+
 The first launch downloads a versioned native runtime from the reincomp
 release and checks its SHA-256. The archive includes the native Unity
 player, the translated x86-64 game code in `GameAssembly.so`, the Bunker
@@ -102,6 +114,11 @@ metadata patch an update applies. `--window` is the folder
 `build/linux_player/bundle_webkit.py` makes (`bunker-window` and `webkit/`).
 `bunker_runtime.py` adds the same Bunker parts to an
 unpacked runtime, for testing a change to them.
+
+By default `web_runtime.py` builds the [Linux upscaler plugin](../BUILDING.md#linux)
+and packages it in `tools/` beside the Display page. Pass `--upscaler-work DIR`
+to reuse a build cache, or `--without-upscalers` for a runtime without
+these optional dependencies.
 
 ```sh
 "$python_prefix/bin/python3" -m pip wheel -r build/linux_player/converter-requirements.txt \

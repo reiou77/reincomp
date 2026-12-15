@@ -58,11 +58,18 @@ AMD distributes those two DLLs in binary form under the licence in
 `third_party/fidelityfx-api/LICENSE-runtime.txt`. The Vulkan C headers come
 from Khronos Vulkan-Headers v1.2.198 (Apache-2.0).
 
+The native Linux plugin builds FSR 3.1.4 and its Vulkan backend from the
+[Linux port of FidelityFX SDK 1.1.4](https://github.com/ychwch/FidelityFX-SDK-Linux/tree/2c90b7f4b877b97e5779aa4d09d338c1e29cb75c)
+(MIT, `licenses/LICENSE.fidelityfx-linux.txt` in the runtime). The build
+disables the unused Windows swapchain callback and permits unified GPU memory
+when a dedicated heap is unavailable.
+
 DLSS comes from NVIDIA's DLSS SDK 310.9.16 under the NVIDIA RTX SDKs licence
 (`third_party/dlss/LICENSE.txt`). The build downloads the SDK's NGX headers and
-static library at the pinned revision and compiles them into DlssBridge.dll; it
-ships NVIDIA's nvngx_dlss.dll unchanged. The SDK files are not part of this
-repository.
+static library at the pinned revision and links them into `DlssBridge.dll`
+on Windows or `Fsr31.so` on Linux. It ships NVIDIA's `nvngx_dlss.dll` or
+`libnvidia-ngx-dlss.so.310.9.16` unchanged. The SDK files stay outside
+this repository.
 
 ## Mesa (software rendering)
 

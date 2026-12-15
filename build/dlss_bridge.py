@@ -1,6 +1,6 @@
 """Build DlssBridge.dll, the MSVC-compiled link to NVIDIA DLSS.
 
-NVIDIA's NGX library ships only for MSVC, so it cannot join the MinGW-built
+NVIDIA's Windows NGX library targets MSVC, so it cannot join the MinGW-built
 Fsr31.dll. This script fetches the pinned NGX headers and static library from
 NVIDIA's DLSS SDK, checks them against release.lock.json and compiles
 build/native_player/dlss-bridge.cpp with cl.exe. Run it from a Visual Studio

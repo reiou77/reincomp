@@ -1,9 +1,14 @@
-// DlssBridge.dll: NVIDIA DLSS Super Resolution for the Windows player.
+// NVIDIA DLSS Super Resolution. Linux links this into the upscaler plugin directly.
 // Built with MSVC against NVIDIA's NGX static library (nvsdk_ngx_s.lib),
 // which the release fetches from NVIDIA's DLSS SDK at its pinned version.
 // Fsr31.dll loads this file only when the player chose DLSS.
+#ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
+#define DLSS_EXPORT __declspec(dllexport)
+#else
+#define DLSS_EXPORT
+#endif
 #include "dlss-bridge.h"
 #include <nvsdk_ngx_vk.h>
 #include <nvsdk_ngx_helpers_vk.h>
@@ -32,6 +37,10 @@ NVSDK_NGX_Resource_VK resource(const DlssBridgeImage& image, bool writable) {
 
 void fileVersion(const wchar_t *folder, char *out, size_t size) {
     if (!out || !size) return;
+#ifndef _WIN32
+    (void)folder;
+    std::snprintf(out, size, "%s", REINCOMP_DLSS_VERSION);
+#else
     std::snprintf(out, size, "unknown");
     std::wstring path = std::wstring(folder) + L"\\nvngx_dlss.dll";
     DWORD ignored = 0, length = GetFileVersionInfoSizeW(path.c_str(), &ignored);
@@ -43,6 +52,7 @@ void fileVersion(const wchar_t *folder, char *out, size_t size) {
         VerQueryValueW(block.data(), L"\\", reinterpret_cast<void**>(&info), &infoSize) && info)
         std::snprintf(out, size, "%u.%u.%u", HIWORD(info->dwFileVersionMS), LOWORD(info->dwFileVersionMS),
                       HIWORD(info->dwFileVersionLS));
+#endif
 }
 
 void shutdown() {
@@ -55,7 +65,7 @@ void shutdown() {
 }
 }
 
-extern "C" __declspec(dllexport) int DlssBridgeExtensions(uint32_t *instanceCount, const char *const **instance,
+extern "C" DLSS_EXPORT int DlssBridgeExtensions(uint32_t *instanceCount, const char *const **instance,
                                                           uint32_t *deviceCount, const char *const **device,
                                                           char *message, size_t size) {
     unsigned int ic = 0, dc = 0;
@@ -67,7 +77,7 @@ extern "C" __declspec(dllexport) int DlssBridgeExtensions(uint32_t *instanceCoun
     return 0;
 }
 
-extern "C" __declspec(dllexport) int DlssBridgeOpen(const DlssBridgeOpenDesc *open, char *version, size_t versionSize,
+extern "C" DLSS_EXPORT int DlssBridgeOpen(const DlssBridgeOpenDesc *open, char *version, size_t versionSize,
                                                     char *message, size_t size) {
     if (!open || open->version != DLSS_BRIDGE_VERSION) return fail(message, size, "DLSS bridge version mismatch");
     if (initialized) return fail(message, size, "DLSS is already open");
@@ -115,7 +125,7 @@ extern "C" __declspec(dllexport) int DlssBridgeOpen(const DlssBridgeOpenDesc *op
     return 0;
 }
 
-extern "C" __declspec(dllexport) int DlssBridgeEvaluate(VkCommandBuffer commands, const DlssBridgeFrame *frame,
+extern "C" DLSS_EXPORT int DlssBridgeEvaluate(VkCommandBuffer commands, const DlssBridgeFrame *frame,
                                                         char *message, size_t size) {
     if (!feature) return fail(message, size, "DLSS is not open");
     auto color = resource(frame->color, false), depth = resource(frame->depth, false);
@@ -139,6 +149,6 @@ extern "C" __declspec(dllexport) int DlssBridgeEvaluate(VkCommandBuffer commands
     return 0;
 }
 
-extern "C" __declspec(dllexport) void DlssBridgeClose(VkDevice device) {
+extern "C" DLSS_EXPORT void DlssBridgeClose(VkDevice device) {
     if (device == initialized) shutdown();
 }

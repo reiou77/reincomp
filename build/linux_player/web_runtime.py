@@ -13,6 +13,7 @@ import tempfile
 
 from bunker_runtime import add_bunker, check
 from stage import FIREBASE_LINUX_SHA256, GRPC_LINUX_SHA256, UNITY_FILES, check_assembly
+from upscalers import build_upscalers
 import game_regions
 
 HERE = Path(__file__).resolve().parent
@@ -107,6 +108,8 @@ def package(args):
                         scripts / "unity-common-strings.json"], check=True)
         # The launcher, Pod Programs with its packages, and the Archive helper.
         add_bunker(runtime, args.bunker, work / "bunker-build", args.wheels, args.go, args.window, args.game_plan)
+        if not args.without_upscalers:
+            build_upscalers(runtime, args.upscaler_work.resolve())
         check(runtime)
         packed = work / "download"
         with packed.open("wb") as dest, gzip.GzipFile(filename="", fileobj=dest, mode="wb", mtime=0, compresslevel=5) as gz, tarfile.open(fileobj=gz, mode="w|") as tar:
@@ -135,4 +138,6 @@ if __name__ == "__main__":
     p.add_argument("--window", type=Path, help="folder with bunker-window and webkit/ (default: a runtime without the Bunker window)")
     p.add_argument("--go", help="Go 1.25, to compile the server, launcher and Archive helper (default: go on PATH)")
     p.add_argument("--assembly-sha256", required=True, help="SHA-256 of the gameplay-tested GameAssembly.so")
+    p.add_argument("--upscaler-work", type=Path, default=ROOT / "build-output/linux-upscalers")
+    p.add_argument("--without-upscalers", action="store_true", help="omit the optional FSR and DLSS plugin")
     package(p.parse_args())

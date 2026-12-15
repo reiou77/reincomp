@@ -22,6 +22,27 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+func TestLinuxUpscaler(t *testing.T) {
+	t.Setenv("REINCOMP_UPSCALER", "dlss")
+	for _, tc := range []struct{ saved, want string }{
+		{"dlss", "dlss"}, {"fsr31", "fsr31"}, {"off", ""}, {"fsr4", ""}, {"dlss\nrenderer=software", ""},
+	} {
+		display := desktopDisplay("upscale="+tc.saved+"\nfsr_quality=0\nfsr_sharpness=78\nsupersample=200", "", "", displayMode)
+		cmd := linuxCommand("/player/game", "root", "data", "", "", false, display)
+		env := make(map[string]string)
+		for _, entry := range cmd.Environ() {
+			key, value, _ := strings.Cut(entry, "=")
+			env[key] = value
+		}
+		if env["REINCOMP_UPSCALER"] != tc.want {
+			t.Errorf("%q selected %q", tc.saved, env["REINCOMP_UPSCALER"])
+		}
+		if tc.want != "" && (env["REINCOMP_FSR_QUALITY"] != "0" || env["REINCOMP_FSR_SHARPNESS"] != "78" || display.supersample != 0) {
+			t.Errorf("%q lost the quality or sharpening settings or enabled supersampling", tc.saved)
+		}
+	}
+}
+
 func TestLinuxGalliumThread(t *testing.T) {
 	t.Setenv("GALLIUM_THREAD", "")
 	if err := os.Unsetenv("GALLIUM_THREAD"); err != nil {

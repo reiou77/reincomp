@@ -3,21 +3,31 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwctype>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#ifdef _WIN32
+#define FSR_EXPORT extern "C" __declspec(dllexport)
+#else
+#include "../linux_player/upscaler.h"
+#include <dlfcn.h>
+#define FSR_EXPORT static
+#endif
 
 namespace fsr31 {
 namespace {
 using Object = void*;
+#ifdef _WIN32
 using Visit = void(*)(void(*)(const char*,void*));
 std::map<std::string,void*> functions;
 template<class Function> Function icall(const char *name) {
@@ -42,6 +52,36 @@ int property(const wchar_t *name) {
     static const auto id = icall<int(*)(Object)>("UnityEngine.Shader::PropertyToID");
     return id(make(name,int(wcslen(name))));
 }
+#else
+Object assemblyHandle{};
+template<class Function> Function exported(const char *name) {
+    auto result=dlsym(assemblyHandle,name);
+    if (!result) throw std::runtime_error(std::string("Missing IL2CPP export ")+name);
+    return reinterpret_cast<Function>(result);
+}
+template<class Function> Function icall(const char *name) {
+    static const auto resolve=exported<Object(*)(const char*)>("il2cpp_resolve_icall");
+    auto result=resolve(name);
+    if (!result) throw std::runtime_error(std::string("Missing Unity function ")+name);
+    return reinterpret_cast<Function>(result);
+}
+// Unity strings are always UTF-16. Linux wchar_t is 32 bits.
+std::wstring text(Object value) {
+    if (!value) return {};
+    static const auto length=exported<int(*)(Object)>("il2cpp_string_length");
+    static const auto chars=exported<const char16_t*(*)(Object)>("il2cpp_string_chars");
+    const int n=length(value);
+    if (n<=0 || n>=256) return {};
+    const auto first=chars(value);
+    return {first,first+n};
+}
+int property(std::wstring_view name) {
+    static const auto make=exported<Object(*)(const char16_t*,int)>("il2cpp_string_new_utf16");
+    static const auto id=icall<int(*)(Object)>("UnityEngine.Shader::PropertyToID");
+    std::u16string utf16(name.begin(),name.end());
+    return id(make(utf16.data(),int(utf16.size())));
+}
+#endif
 struct Target {
     int type=2, name=-1, instance=0;
     void *buffer=nullptr;
@@ -124,17 +164,17 @@ struct ExternalOutput {
 std::array<uint32_t,4> dimensions{};
 bool resizing(uint32_t width,uint32_t height) {
     static std::array<uint32_t,2> pending{};
-    static ULONGLONG since=0;
+    static std::chrono::steady_clock::time_point since{};
     if(!generation || (dimensions[2]==width && dimensions[3]==height)){
         pending={};
         return false;
     }
     const std::array<uint32_t,2> size{width,height};
-    const auto now=GetTickCount64();
+    const auto now=std::chrono::steady_clock::now();
     if(size!=pending){pending=size;since=now;}
     // Render natively while a drag is changing the client size. Recreating
     // the Vulkan device for every intermediate WM_SIZE stalls the render queue.
-    return now-since<160;
+    return now-since<std::chrono::milliseconds(160);
 }
 void prepareTargets(const SceneFrame& data,bool inPlace=false) {
     std::array<uint32_t,4> next={data.renderWidth,data.renderHeight,data.width,data.height};
@@ -220,12 +260,16 @@ float halton(unsigned index,unsigned base) {
 // pixel is the average of several drawn ones: the game has no anti-aliasing
 // of its own, and this smooths its stair-stepped edges.
 int supersample() {
+#ifndef _WIN32
+    return 0; // Linux handles live supersampling separately when the plugin is off.
+#else
     static const int percent=[]{
         const char *value=std::getenv("REINCOMP_SUPERSAMPLE");
         const int n=value ? std::atoi(value) : 0;
         return n==150 || n==200 ? n : 0;
     }();
     return percent;
+#endif
 }
 bool supersampleBroken=false;
 void restore() {
@@ -275,7 +319,7 @@ void prepare(Object cam) {
     if(!asset)return;
     static const auto klass=exported<Object(*)(Object)>("il2cpp_object_get_class");
     static const auto field=exported<Object(*)(Object,const char*)>("il2cpp_class_get_field_from_name");
-    static const auto offset=exported<int(*)(Object)>("il2cpp_field_get_offset");
+    static const auto offset=exported<size_t(*)(Object)>("il2cpp_field_get_offset");
     static Object verified=nullptr;
     if(klass(asset)!=verified){
         auto type=klass(asset), scale=field(type,"m_RenderScale"), depth=field(type,"m_RequireDepthTexture");
@@ -359,8 +403,13 @@ void prepare(Object cam) {
 
 void status(const char *format,...) {
     static FILE *log=[]() -> FILE* {
+#ifdef _WIN32
         const auto data = _wgetenv(L"REINCOMP_PLAYER_DATA");
         return data && *data ? _wfopen((std::filesystem::path(data)/L"fsr31.log").c_str(),L"w") : nullptr;
+#else
+        const auto data = std::getenv("REINCOMP_PLAYER_DATA");
+        return data && *data ? std::fopen((std::filesystem::path(data)/"fsr31.log").c_str(),"w") : stderr;
+#endif
     }();
     if(!log)return;
     va_list args;va_start(args,format);std::vfprintf(log,format,args);va_end(args);
@@ -440,10 +489,10 @@ void supersampleExecuted(Object cmd) {
         status("Supersampling switched off: %s",error.what());
     }
 }
-extern "C" __declspec(dllexport) void FsrBeforeCull(Object cam) {
+FSR_EXPORT void FsrBeforeCull(Object cam) {
     try {prepare(cam);} catch(const std::exception& error){disable(error.what());}
 }
-extern "C" __declspec(dllexport) const Target* FsrSetTexture(Object cmd,int id,const Target *target) {
+FSR_EXPORT const Target* FsrSetTexture(Object cmd,int id,const Target *target) {
     if(!camera || menuCamera || failed.load(std::memory_order_relaxed) || !target)return target;
     try {
         static const int blit=property(L"_BlitTex");
@@ -482,7 +531,7 @@ extern "C" __declspec(dllexport) const Target* FsrSetTexture(Object cmd,int id,c
 // The two staging blits above target internal-resolution textures. The
 // fullscreen mesh in LWRP's final pass must cover the camera output even if
 // Unity retained the last staging viewport across a target switch or resize.
-extern "C" __declspec(dllexport) void FsrFinalViewport(Object cmd) {
+FSR_EXPORT void FsrFinalViewport(Object cmd) {
     if (supersample()) { if (camera) supersampleDraw(cmd); return; }
     if (!camera || !command || cmd != command) return;
     static const auto set = icall<void(*)(Object,const float*)>(
@@ -490,7 +539,7 @@ extern "C" __declspec(dllexport) void FsrFinalViewport(Object cmd) {
     const float viewport[] = {0.f, 0.f, float(frame.width), float(frame.height)};
     set(cmd, viewport);
 }
-extern "C" __declspec(dllexport) const Target* FsrBlitSource(Object cmd,const Target *target) {
+FSR_EXPORT const Target* FsrBlitSource(Object cmd,const Target *target) {
     if(supersample())return target;
     if(cmd==command && camera && target && target->type==source.type && target->name==source.name &&
        target->instance==source.instance && !failed.load(std::memory_order_relaxed)){
@@ -501,7 +550,7 @@ extern "C" __declspec(dllexport) const Target* FsrBlitSource(Object cmd,const Ta
     }
     return target;
 }
-extern "C" __declspec(dllexport) Object FsrDrawProperties(Object cmd,Object block) {
+FSR_EXPORT Object FsrDrawProperties(Object cmd,Object block) {
     if(!camera || cmd!=command || !recording)return block;
     if(!block && !failed.load(std::memory_order_relaxed)){
         try {
@@ -537,7 +586,7 @@ static void menuCommand(Object cmd) {
     pending.release();
     if(jittered)setProjection(cmd,originalProjection.data());
 }
-extern "C" __declspec(dllexport) void FsrExecute(Object cmd) {
+FSR_EXPORT void FsrExecute(Object cmd) {
     if(cmd && menuCamera && uiCommands<2 && !failed.load(std::memory_order_relaxed)){
         try {menuCommand(cmd);} catch(const std::exception& error){disable(error.what());}
     }
@@ -557,3 +606,20 @@ extern "C" __declspec(dllexport) void FsrExecute(Object cmd) {
     }
 }
 }
+
+#ifndef _WIN32
+namespace fsr31 {
+extern "C" __attribute__((visibility("default"))) const LinuxUpscaler *BindLinuxUpscaler(void *assembly) {
+    assemblyHandle=assembly;
+    static const LinuxUpscaler api{
+        FsrBeforeCull,
+        [](void *cmd,int id,const void *target)->const void * { return FsrSetTexture(cmd,id,static_cast<const Target *>(target)); },
+        [](void *cmd,const void *target)->const void * { return FsrBlitSource(cmd,static_cast<const Target *>(target)); },
+        [](void *cmd,void *block) { FsrFinalViewport(cmd); return FsrDrawProperties(cmd,block); },
+        FsrExecute
+    };
+    status("Linux upscaler loaded: %s",requestedChoice()==Choice::Dlss ? "DLSS" : "FSR 3.1");
+    return &api;
+}
+}
+#endif
