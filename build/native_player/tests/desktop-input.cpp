@@ -15,6 +15,7 @@
 #include <string_view>
 #include "../../../host/real_time_controls.h"
 #include "../desktop-touch.h"
+#include "../battle-mouse.h"
 #include "../desktop-gamepad.h"
 #include "../../../host/keyboard_touch.h"
 #include "../../../host/web_controller.h"
@@ -159,6 +160,7 @@ static bool down,held,up;
 static std::array<bool,512> keys{};
 static std::array<bool,512> pressed{};
 static bool sideDown,sideHeld,sideUp;
+static bool rightDown,rightHeld;
 static std::array<int,2> deviceIds{100,101};
 static void readPhysical(int i,desktop_input::Touch *out){
     auto &t=*out;
@@ -206,8 +208,8 @@ int main(){
     using namespace bunker::desktop_touch;
     frame=[] {return tick;};width=[] {return w;};height=[] {return h;};deltaTime=[] {return .01f;};
     physicalCount=[] {return physical;};physicalTouch=readPhysical; mousePosition=[](float *p){p[0]=x;p[1]=y;p[2]=0;};
-    mouseHeld=[](int i)->uint8_t{return i==3?sideHeld:(i==0&&held);};
-    mouseDown=[](int i)->uint8_t{return i==3?sideDown:(i==0&&down);};
+    mouseHeld=[](int i)->uint8_t{return i==3?sideHeld:i==1?rightHeld:(i==0&&held);};
+    mouseDown=[](int i)->uint8_t{return i==3?sideDown:i==1?rightDown:(i==0&&down);};
     mouseUp=[](int i)->uint8_t{return i==3?sideUp:(i==0&&up);};keyHeld=[](int k)->uint8_t{return keys.at(k);};
     keyDown=[](int k)->uint8_t{return pressed.at(k);};
     auto read=[](int i){State s{};Touch result{};s.gpr.x0.qword=i;s.gpr.x1.qword=uintptr_t(&result);
@@ -689,6 +691,54 @@ int main(){
     windowsKey='K';next();frame();assert(input.dodge && !input.held);
     next();frame();assert(!input.dodge);
     windowsKey=0;next();frame();
+    // One movement sample must reverse the stick, without dragging it
+    // back through the centre over several attack frames.
+    keys['a']=true;next();frame();
+    assert(next()==1 && read(0).position.x<h*.2f);frame();
+    keys['a']=false;keys['d']=true;
+    assert(next()==1 && read(0).position.x>h*.2f);frame();
+    keys['d']=false;next();frame();next();frame();
+    // A press belongs to either the HUD or the arena until it ends.
+    x=w*.5f;y=h*.5f;
+    down=held=true;
+    assert(next()==0);frame();assert(input.attack && input.held && !input.pad);
+    State raw{};
+    mouseButton(raw,reinterpret_cast<void *>(mouseHeld));assert(!raw.gpr.x0.qword);
+    down=false;y=h*.12f;
+    assert(next()==0);frame();assert(!input.attack && input.held);
+    rightDown=rightHeld=true;
+    assert(next()==0);frame();assert(input.dodge && input.held);
+    rightDown=false;
+    assert(next()==0);frame();assert(!input.dodge);
+    held=rightHeld=false;up=true;assert(next()==0);frame();assert(!input.held);
+    up=false;next();frame();
+    for(auto place:{Point{.5f,.12f},Point{.1f,.5f},Point{.92f,.94f}}){
+        x=w*place.x;y=h*place.y;down=held=true;
+        assert(next()==1 && read(0).phase==Began);frame();assert(!input.attack && !input.held);
+        down=false;x=w*.5f;y=h*.5f;
+        assert(next()==1);frame();assert(!input.held);
+        held=false;up=true;assert(next()==1);up=false;next();frame();
+    }
+    // Native taps between frames still work without a Unity button edge.
+    mouseEdge(true,.55f,.5f);mouseEdge(false,.55f,.5f);
+    assert(next()==0 && next()==0);frame();assert(input.attack && !input.held);
+    rightDown=true;next();rightDown=false;next();frame();assert(input.dodge);
+    freeCam.active=[]{return 1;};
+    rightDown=rightHeld=true;next();frame();assert(input.cancel && !input.dodge);
+    freeCam.active=nullptr;rightDown=false;
+    next();frame();assert(!input.dodge);
+    rightHeld=false;next();frame();
+    dashboardOpen=true;down=held=rightDown=true;
+    next();frame();assert(input.cancel && !input.attack && !input.dodge);
+    dashboardOpen=down=held=rightDown=false;next();frame();
+    physical=1;down=held=true;
+    assert(next()==1);frame();assert(!input.attack && !input.held);
+    physical=0;down=held=false;next();frame();
+    down=held=true;assert(next()==0);frame();assert(input.attack);
+    combat.frame(nullptr,nullptr,clockMs);
+    down=false;assert(next()==0);
+    held=false;up=true;assert(next()==0);
+    up=false;frame();next();frame();
     pad.wButtons=XINPUT_GAMEPAD_RIGHT_THUMB;next();frame();assert(input.cycle && input.pad);
     pad.wButtons=XINPUT_GAMEPAD_RIGHT_SHOULDER;next();frame();assert(input.change==1);
     pad.wButtons=XINPUT_GAMEPAD_LEFT_SHOULDER;next();frame();assert(input.change==-1);

@@ -51,6 +51,7 @@ struct Frame {
     bool covered=false;      // the Bunker pane or one of the game's pages lies over the game
     Point mouse;             // Unity's mouse position, from the bottom left
     bool mouseUsed=false;    // the mouse moved, pressed or scrolled
+    unsigned battleButtons=0; // mouse presses captured in the real-time arena
     float wheel=0;           // Unity's mouseScrollDelta.y
     std::function<bool(int)> key;  // a Unity key held, or pressed during this frame
     bool pageEscape=false;   // Escape pressed in one of the game's pages, which gave the keyboard back (Unity never saw it)
@@ -243,7 +244,7 @@ public:
         using Actions=bunker::battle::Controls;
         if (combat) {
             const auto now=uint64_t(f.now*1000);
-            unsigned keys=0,buttons=0;
+            unsigned keys=f.battleButtons,buttons=0;
             const struct { int key,button; unsigned bit; } bindings[]={
                 {'j',X,Actions::Attack},{'k',B,Actions::Dodge},{'q',LB,Actions::Previous},
                 {'e',RB,Actions::Next},{'t',R3,Actions::Target}};

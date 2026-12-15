@@ -1,5 +1,5 @@
-// Global 3.7.1, ARM64. Interpose on the order conductor, leaving the Unity
-// state machines, skill selection, skill playback and battle results intact.
+// Global and JP 3.7.1, ARM64. Keep Unity's native battle state machines,
+// skill effects and results. Schedule manual actions and time enemy contacts.
 #pragma once
 #include "../../game/guest.h"
 #include <fstream>
@@ -10,6 +10,7 @@ using namespace bunker::battle;
 
 extern "C" Memory *GAME_SUB(82a5f604)(State &,addr_t,Memory *);
 extern "C" Memory *GAME_SUB(832852c4)(State &,addr_t,Memory *);
+extern "C" Memory *GAME_SUB(82bb1d8c)(State &,addr_t,Memory *);
 extern "C" Memory *GAME_SUB(832852d4)(State &,addr_t,Memory *);
 extern "C" Memory *GAME_SUB(82c96430)(State &,addr_t,Memory *);
 extern "C" Memory *GAME_SUB(8324bb4c)(State &,addr_t,Memory *);
@@ -89,6 +90,85 @@ static Memory *chooseAttacker(State &s,addr_t pc,Memory *memory) {
     return memory;
 }
 
+// The native default-skill table has parallel attack and probability slots,
+// ordered by hit count. Start immediately with one hit and extend only
+// after the player has held through the preceding motion.
+static Memory *basicVariant(State &s,addr_t pc,Memory *memory) {
+    const auto slots=s.gpr.x1.qword;
+    const bool manual=scheduled && dequeued && slots && hash(scheduled)==fight.control;
+    const int size=manual ? field_metadata::read<int>(slots+0x18) : 0;
+    int index=-1;
+    if (size>0 && size<=32) {
+        index=std::min(fight.chain,size-1);
+        while (index>=0 && !field_metadata::read<addr_t>(slots+32+index*8)) --index;
+    }
+    // Consume the ordinary roll to keep the game's random sequence intact.
+    memory=GAME_SUB(82bb1d8c)(s,pc,memory);
+    if (index>=0 && s.gpr.pc.qword==GAME_PC(8324aea0)) {
+        trace("variant",fight.control,index,size);
+        s.gpr.x0.qword=index;
+    }
+    return memory;
+}
+
+// CalculateAttack normally subtracts HP while building the hit list,
+// before the animation even starts. Delay only the controlled fighter's
+// damage. The hit token is an identity, never dereferenced across frames.
+static void prepareHit(State &s) {
+    if (GetCurrentThreadId()!=owner || !enabled || s.gpr.x30.qword!=GAME_PC(83241b5c)) return;
+    const auto info=s.gpr.x21.qword;
+    const int damage=int(s.gpr.x2.qword);
+    if (!info || damage<=0 || !field_metadata::read<uint8_t>(info+0x18)) return;
+    const Id from=field_metadata::read<Id>(info+0x10), to=field_metadata::read<Id>(info+0x14);
+    if (to!=hash(s.gpr.x1.qword) || damage!=field_metadata::read<int>(info+0x28)) return;
+    if (fight.defer(info,from,to,damage)) {
+        trace("windup",from,to,damage);
+        s.gpr.x2.qword=0;
+    }
+}
+
+static void land(const Battle::Hit &hit) {
+    auto map=get(GAME_PC(8327fa5c));
+    auto actor=map ? threads->Run(GAME_PC(8328395c),{map,hit.to,0}) : 0;
+    auto status=actor ? get(GAME_PC(83281498)) : 0;
+    if (!status) return;
+    int hp=int(field(GAME_PC(83e7608c),actor));
+    if (hp<=0) return;
+    auto amount=addr_t(std::min(hit.damage,hp));
+    threads->Run(GAME_PC(832478e4),{status,actor,amount,amount,0,1,0});
+    trace("land",hit.from,hit.to,hp,field(GAME_PC(83e7608c),actor));
+}
+
+// The animation publishes one list per impact. Consume each hit once,
+// even when multiple listeners ask for the action key in the same frame.
+static void impactList(addr_t action) {
+    if (GetCurrentThreadId()!=owner || !enabled || !action) return;
+    const auto list=field_metadata::read<addr_t>(action+0x10);
+    if (!list) return;
+    auto n=field_metadata::read<int>(list+0x18);
+    auto items=field_metadata::read<addr_t>(list+0x10);
+    if (!items || n<=0 || n>256 || field_metadata::read<int>(items+0x18)<n) return;
+    for (int i=0;i<n;++i) {
+        const auto info=field_metadata::read<addr_t>(items+32+i*8);
+        if (!info) continue;
+        const auto hit=fight.take(info);
+        if (!hit.token) continue;
+        if (!fight.evading(hit.to) || field_metadata::read<Id>(info+0x10)!=hit.from ||
+            field_metadata::read<Id>(info+0x14)!=hit.to || field_metadata::read<int>(info+0x1c)!=2) {
+            land(hit);
+            continue;
+        }
+        // Report a miss to the normal reaction, damage-number and hit FX
+        // listeners. Leave references and other actors' results untouched.
+        std::memset(reinterpret_cast<void *>(info+0x18),0,1); // IsHit
+        // Power, UnClampedPower, RatioOfDamageToMaxHp and IsCritical.
+        std::memset(reinterpret_cast<void *>(info+0x28),0,3*sizeof(int32_t)+1);
+        fight.clock(hit.to)->evadedAt=fight.tick;
+        trace("evade",hit.from,hit.to,hit.damage);
+    }
+}
+static void impactKey(State &s) { impactList(s.gpr.x0.qword); }
+static void impactListener(State &s) { impactList(s.gpr.x1.qword); }
 static void flowChanged(State &s) {
     if (GetCurrentThreadId()!=owner || !enabled) return;
     const auto actor = s.gpr.x1.qword;
@@ -98,6 +178,11 @@ static void flowChanged(State &s) {
         trace("reserve",id);
     } else if (!actor && s.gpr.x30.qword==GAME_PC(833cf354)) {
         const Id id = hash(field(GAME_PC(8315c1cc),s.gpr.x0.qword));
+        // Some nonvisual flows don't dispatch a timeline event.
+        for (auto &h:fight.hits) if (h.token && h.from==id) {
+            trace("fallback",id,h.to);
+            land(fight.take(h.token));
+        }
         fight.release(id);
         trace("release",id);
     }
@@ -106,8 +191,17 @@ static void flowChanged(State &s) {
 static void playing(State &s) {
     if (GetCurrentThreadId()!=owner || !enabled || s.gpr.x30.qword!=GAME_PC(833c194c)) return;
     const Id id = hash(s.gpr.x2.qword);
-    fight.playing(id);
-    trace("play",id);
+    SkillShot shot = SkillShot::None;
+    // SkillActFlowManager.Play(parameterSkill, fromParameterActor, ...).
+    // Read the actual cast here, after queueing, cancellation and targeting.
+    // SkillHash._battleSkillType holds the category and one-based slot.
+    if (id && id==fight.control && s.gpr.x1.qword) {
+        const auto skill = field(GAME_PC(83b1175c),s.gpr.x1.qword);
+        const auto type = skill ? field_metadata::read<addr_t>(skill+0x18) : 0;
+        if (type) shot = skillShot(field_metadata::read<int>(type+0x10),field_metadata::read<int>(type+0x14));
+    }
+    fight.playing(id,shot);
+    trace("play",id,int(shot));
 }
 
 // IsEnablePublishEventActorDoSkill normally waits for each target's
@@ -139,23 +233,6 @@ static Memory *damageMotion(State &s,addr_t pc,Memory *memory) {
     return GAME_SUB(8324ecc8)(s,pc,memory);
 }
 
-static void evade(State &s) {
-    if (GetCurrentThreadId()!=owner || !enabled || s.gpr.x30.qword!=GAME_PC(834f5fc8) || s.gpr.x1.qword) return;
-    const addr_t computer = s.gpr.x0.qword;
-    const addr_t target = field(GAME_PC(83870190),computer);
-    const Id victim = hash(target);
-    if (!fight.clock(victim)) return;
-    const addr_t attacker = field(GAME_PC(838701fc),computer);
-    if (!attacker || field(GAME_PC(82c96980),attacker)) return;
-    const Id source = hash(attacker);
-    trace("check",source,victim,fight.control);
-    if (!fight.avoids(source,victim)) return;
-    // Damage is calculated ahead of the animation, sometimes for several
-    // contacts at once. Return the game's own evade result for each check.
-    s.gpr.x1.qword = 1;
-    fight.clock(victim)->evadedAt = fight.tick;
-    trace("evade",source,victim,field(GAME_PC(83e7608c),target));
-}
 
 // The only managed references in this roster live on the stack for this
 // synchronous update. The scheduler keeps actor hashes across frames.
@@ -244,17 +321,22 @@ static void selectPortrait(int index) {
 // ActorController.FixedProcess multiplies locomotion velocity by a scalar
 // before applying battle-specific speed adjustments, collisions and bounds.
 // Scale that one operation, never the controller's animation playback speed.
-static void dash(State &s) {
+static void locomotion(State &s) {
     if (s.gpr.x30.qword!=GAME_PC(82d5fc64) || GetCurrentThreadId()!=owner || !steering) return;
     auto *c = fight.clock(fight.control);
-    if (!c || fight.tick-c->dodgeAt>=dashDuration) return;
+    if (!c) return;
+    const int sinceDodge = fight.tick-c->dodgeAt;
+    const bool dashing = sinceDodge<dashDuration;
+    if (!dashing && (c->flows || fight.preparing==fight.control)) return;
     const auto actor = controlled();
     const auto controller = s.gpr.x19.qword;
     if (!actor || controller!=field(GAME_PC(83e78e58),actor) || !field(GAME_PC(82d5d66c),controller)) return;
     float scale;
     std::memcpy(&scale,&s.simd.v[0],sizeof scale);
-    trace("dash",fight.control,fight.tick-c->dodgeAt,int(scale*100));
-    scale *= 2.8f;
+    if (dashing) trace("dash",fight.control,sinceDodge,int(scale*100));
+    // Accelerate free running, leaving the original dodge distance and
+    // scripted approaches, knockbacks and attack returns alone.
+    scale *= dashing ? 2.8f : 1.32f;
     std::memcpy(&s.simd.v[0],&scale,sizeof scale);
 }
 
@@ -265,6 +347,7 @@ static void hide() {
     if (draw) draw(nullptr);
     lastTarget = 0;
     fight.bufferedUntil = 0;
+    fight.shot = SkillShot::None;
 }
 
 static bool configured();
@@ -332,6 +415,7 @@ static Memory *update(State &s,addr_t pc,Memory *memory) {
     if (!running) {
         // Covers an engine cancellation that disposed a flow without resetting it.
         fight.preparing = 0;
+        fight.hits = {};
         for (auto &c : fight.clocks) c.flows = 0;
     }
     fight.advance(r,focus,elapsed);
@@ -343,10 +427,11 @@ static Memory *update(State &s,addr_t pc,Memory *memory) {
     const auto *clock = fight.clock(source);
     const bool hostile = caster && caster->active && !caster->ally;
     if (hostile && !clock->flows) fight.announce(source);
-    const auto display = fight.display(r,wave,running,source);
+    auto display = fight.display(r,wave,running,source,lastTarget);
+    display.cleared = !r.livingEnemy;
     Input input;
     exchange(&display,&input);
-    steering = !input.cancel;
+    steering = !input.cancel && r.livingEnemy && r.livingAlly;
     if (input.change && !input.cancel && r.livingEnemy && r.livingAlly) {
         const Id next = r.neighbour(focus,input.change);
         if (next) {
@@ -364,7 +449,7 @@ static Memory *update(State &s,addr_t pc,Memory *memory) {
     if (target!=lastTarget || input.cycle) trace("target",lastTarget,target,input.cycle);
     lastTarget = target;
     if (draw) {
-        auto hud = fight.display(r,wave,running,source);
+        auto hud = fight.display(r,wave,running,source,target);
         hud.target = target;
         hud.health = r.percentage(fight.control);
         hud.targetHealth = r.percentage(target);
@@ -396,7 +481,7 @@ static Memory *update(State &s,addr_t pc,Memory *memory) {
     }
     // A lethal hit can precede the wave-end callback by several updates.
     if (!r.livingAlly || !r.livingEnemy) return returnValue(s,memory,0);
-    const auto choice = fight.choose(r,running,source);
+    const auto choice = fight.choose(r,running,source,target);
     if (!choice || !field(GAME_PC(83285354),orders)) return returnValue(s,memory,0);
     if (immediate) trace("pending",source,choice);
     if (!request) threads->Run(GAME_PC(83e8125c),{battle,1,0});
@@ -436,13 +521,16 @@ static void destroyed(State &s) {
 static constexpr bunker_events::Adaptation adaptations[] = {
     {GAME_PC(82a5f604),"battleOrder",update,nullptr},
     {GAME_PC(832852c4),"battleAttacker",chooseAttacker,nullptr},
+    {GAME_PC(82bb1d8c),"battleVariant",basicVariant,nullptr},
+    {GAME_PC(832478e4),"battlePrepareHit",nullptr,prepareHit},
+    {GAME_PC(832ccfe8),"battleImpact",nullptr,impactKey},
+    {GAME_PC(8386ea64),"battleHitListener",nullptr,impactListener},
     {GAME_PC(832852d4),"battleImmediate",peekImmediate,nullptr},
     {GAME_PC(82c96430),"battleSwitch",selectActor,nullptr},
     {GAME_PC(8324bb4c),"battleSkillAI",skillAI,nullptr},
     {GAME_PC(83e713b0),"battleTarget",targetAttacking,nullptr},
     {GAME_PC(8324ecc8),"battleMotion",damageMotion,nullptr},
-    {GAME_PC(8386fe5c),"battleEvade",nullptr,evade},
-    {GAME_PC(84d866e8),"battleDash",nullptr,dash},
+    {GAME_PC(84d866e8),"battleLocomotion",nullptr,locomotion},
     {GAME_PC(83163874),"battleFlow",nullptr,flowChanged},
     {GAME_PC(8386e230),"battlePlaying",nullptr,playing},
     {GAME_PC(82a60074),"battleEnd",nullptr,destroyed}

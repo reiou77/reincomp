@@ -10,9 +10,22 @@ namespace bunker::battle {
 // can run zero, one or several of these between two samples of desktop input.
 using Id = uint32_t;
 constexpr int maxActors = 16;
-constexpr int windup = 36, invulnerable = 20, dodgeRecovery = 48, dashDuration = 10;
-constexpr int inputBuffer = 20;
+constexpr int windup = 44, invulnerable = 21, dodgeRecovery = 36, dashDuration = 10;
+constexpr int basicCueDelay = 13, skillCueDelay = 6;
+constexpr int manualRecovery = 24, allyRecovery = 150, enemyRecovery = 166;
+constexpr int startGap = 16, warningGap = 22, inputBuffer = 24;
 constexpr int maxActions = 3;
+
+enum class SkillShot : uint8_t { None, First, Second, Ultimate };
+
+// QuestSetupBattleSkill creates one-based SkillHash orders. Only the two
+// active slots and the costume skill have player camera moves.
+constexpr SkillShot skillShot(int category,int order) {
+    if (category==5 && order==1) return SkillShot::Ultimate;
+    if (category==1 && order==1) return SkillShot::First;
+    if (category==1 && order==2) return SkillShot::Second;
+    return SkillShot::None;
+}
 
 enum class Story : uint32_t {
     Main=1, Sub=2, Event=3, Arena=4, Content=5, Extra=6, BigHunt=7,
@@ -45,6 +58,10 @@ struct Display {
     bool attacking = false, pad = false;
     uint8_t partyMask = 0, partySize = 0;
     bool cleared = false;
+    SkillShot shot = SkillShot::None;
+    uint16_t shotAge = 0;
+    bool quickBasic = false;
+    bool dodgeCue = false, extending = false;
 };
 
 struct Actor {
@@ -111,9 +128,6 @@ struct Roster {
 
 struct Clock {
     Id id = 0;
-    // Keep a successful dodge on the attacker's windup/flow. A second
-    // attacker can start before the first finishes a delayed multi-hit skill.
-    std::array<Id,3> dodgedBy{};
     int flows = 0;
     bool ally = false, basic = false;
     int readyAt = 0, manualAt = 0, dodgeAt = -dodgeRecovery, evadedAt = -60;
@@ -123,7 +137,37 @@ struct Battle {
     int tick = 0;
     Id control = 0, incoming = 0, preparing = 0;
     int strikeAt = 0, nextWarning = 0, nextStart = 0, bufferedUntil = 0;
+    int chain = 0;
+    bool held = false;
+    SkillShot shot = SkillShot::None;
+    int shotAt = 0;
     std::array<Clock,maxActors> clocks{};
+    struct Hit {
+        uintptr_t token = 0;
+        Id from = 0, to = 0;
+        int damage = 0, cueAt = 0;
+    };
+    std::array<Hit,32> hits{};
+
+    bool defer(uintptr_t token,Id from,Id to,int damage) {
+        auto *attacker=clock(from);
+        if (!token || !attacker || attacker->ally || attacker->flows!=1 ||
+            to!=control || damage<=0) return false;
+        for (auto &h:hits) if (!h.token) {
+            // Field basics usually connect 30-33 ticks after playback starts.
+            h={token,from,to,damage,tick+(attacker->basic ? basicCueDelay : skillCueDelay)};
+            return true;
+        }
+        return false;
+    }
+    Hit take(uintptr_t token) {
+        for (auto &h:hits) if (h.token==token) {
+            Hit copy=h;
+            h={};
+            return copy;
+        }
+        return {};
+    }
 
     Clock *clock(Id id) {
         for (auto &c : clocks) if (id && c.id == id) return &c;
@@ -137,6 +181,9 @@ struct Battle {
             if (auto *c = clock(id)) c->readyAt = std::min(c->readyAt,c->manualAt);
             control = id;
             bufferedUntil = 0;
+            held=false;
+            chain=0;
+            shot = SkillShot::None;
         }
     }
 
@@ -156,15 +203,19 @@ struct Battle {
         return a && b && a->ally!=b->ally && a->flows==1 && b->flows==1 && a->basic && b->basic;
     }
 
-    void playing(Id id) {
+    void playing(Id id, SkillShot skill = SkillShot::None) {
         if (id == preparing) preparing = 0;
+        if (id == control) {
+            shot = skill;
+            shotAt = tick;
+        }
     }
 
     void release(Id id) {
         playing(id);
         if (auto *c = clock(id); c && c->flows) {
             --c->flows;
-            if (!c->flows) c->dodgedBy = {};
+            if (!c->flows) for (auto &h:hits) if (h.from==id) h={};
         }
     }
 
@@ -173,18 +224,12 @@ struct Battle {
         return c && tick - c->dodgeAt < invulnerable;
     }
 
-    bool guarded(Id attacker, Id target) {
-        auto *c = clock(attacker);
-        return target && c && std::find(c->dodgedBy.begin(),c->dodgedBy.end(),target)!=c->dodgedBy.end();
-    }
-
-    bool avoids(Id attacker, Id target) {
-        return evading(target) || guarded(attacker,target);
-    }
-
     void advance(const Roster &roster, Id selected, int elapsed) {
         tick += elapsed;
         select(selected);
+        const auto *player = roster.find(control);
+        const auto *owner = clock(control);
+        if (!player || !player->active || !owner || !owner->flows) shot = SkillShot::None;
         for (auto &c : clocks)
             if (c.id && !roster.find(c.id)) c = {};
         for (int i=0; i<roster.count; ++i) {
@@ -193,14 +238,12 @@ struct Battle {
             for (auto &c : clocks) if (!c.id) {
                 c.id = a.id;
                 c.ally = a.ally;
-                c.readyAt = a.ally ? (a.id == selected ? 0 : 18 + a.slot*6) : windup + a.slot*4;
+                c.readyAt = a.ally ? (a.id == selected ? 0 : 24 + a.slot*8) : windup + a.slot*4;
                 break;
             }
         }
         const auto *enemy = roster.find(incoming);
         if (!enemy || !enemy->active) incoming = 0;
-        for (auto &c : clocks)
-            if (c.id != incoming && !c.flows) c.dodgedBy = {};
         if (!incoming && tick >= nextWarning) {
             int earliest = tick + windup + 1;
             for (int i=0; i<roster.count; ++i) {
@@ -217,31 +260,26 @@ struct Battle {
     }
 
     // A queued hostile skill outranks the next basic attack. Keep any
-    // visible warning and the dodge already timed against it.
+    // visible warning. Dodge timing starts during actual playback.
     void announce(Id id) {
         if (incoming == id) return;
         if (!incoming) strikeAt = tick + windup;
-        else if (auto *c = clock(incoming)) {
-            if (auto *next = clock(id)) next->dodgedBy = c->dodgedBy;
-            c->dodgedBy = {};
-        }
         incoming = id;
     }
 
     bool input(const Input &keys) {
         auto *c = clock(control);
+        held=keys.held && !keys.cancel && c;
+        if (!held || keys.attack) chain=0;
         if (keys.cancel || !c) {
             bufferedUntil = 0;
             return false;
         }
         if (keys.dodge && tick - c->dodgeAt >= dodgeRecovery) {
+            chain=0;
             c->dodgeAt = tick;
-            if (auto *attacker = clock(incoming); attacker && strikeAt-tick < invulnerable) {
-                for (auto &actor : attacker->dodgedBy) if (!actor || actor==control) {
-                    actor = control;
-                    break;
-                }
-            }
+            // Don't swing back into a long cast after a defensive dash.
+            shot = SkillShot::None;
             bufferedUntil = 0;
             return true;
         }
@@ -257,16 +295,27 @@ struct Battle {
 
     bool buffered() const { return bufferedUntil && tick<=bufferedUntil; }
 
+    // Native skill preparation waits for an opposing special to finish.
+    // Keep the request in the input buffer, where it can still be dodged
+    // out of, instead of reserving a motionless actor for the entire cast.
+    bool targetCasting(Id target) {
+        auto *c=clock(target);
+        return c && !c->ally && c->flows && !c->basic;
+    }
+
     // A decision is provisional until the game successfully dequeues a slot.
-    Id choose(const Roster &r, int running, Id queued = 0) {
+    Id choose(const Roster &r, int running, Id queued = 0, Id target = 0) {
         if (preparing || running >= maxActions) return 0;
         const auto *enemy = r.find(incoming);
         if (!queued && enemy && tick >= nextStart && tick >= strikeAt && canAttack(*enemy)) return incoming;
+        if (targetCasting(target)) return 0;
         auto *player = r.find(control);
         if (player && control!=queued && buffered() && canAttack(*player)) return control;
-        // Space out AI starts. Keep one slot available when the player
-        // is free, so a press can go straight into preparation.
-        if (queued || tick < nextStart || (running>=maxActions-1 && player && !clock(control)->flows)) return 0;
+        // Leave the last slot for the player or an incoming hit. Avoid
+        // starting ally basics during the dodge cue, when preparation
+        // could otherwise delay the strike the player timed a dodge for.
+        if (queued || tick < nextStart || running>=maxActions-1 ||
+            (enemy && strikeAt-tick < invulnerable)) return 0;
         Id candidate = 0;
         int earliest = tick+1;
         for (int i=0; i<r.count; ++i) {
@@ -285,32 +334,57 @@ struct Battle {
         auto *c = clock(a.id);
         if (!c) return;
         c->basic = basic;
-        const int base = a.id == control ? 46 : (a.ally ? 126 : 140);
+        const int base = a.id == control ? manualRecovery : (a.ally ? allyRecovery : enemyRecovery);
         const int agility = std::clamp(a.agility,700,1500);
         c->readyAt = tick + base*1000/agility;
-        c->manualAt = tick + 46000/agility;
-        nextStart = tick + 9;
-        if (a.id == control) bufferedUntil = 0;
+        c->manualAt = tick + manualRecovery*1000/agility;
+        nextStart = tick + startGap;
+        if (a.id == control) {
+            bufferedUntil = 0;
+            chain=basic && held ? std::min(2,chain+1) : 0;
+        }
         if (a.id == incoming) {
             incoming = 0;
-            nextWarning = tick + 15;
+            nextWarning = tick + warningGap;
         }
     }
 
-    Display display(const Roster &r, unsigned wave, int running=0, Id queued=0) {
+    Display display(const Roster &r, unsigned wave, int running=0, Id queued=0, Id target=0) {
         auto *a = r.find(control);
         auto *c = clock(control);
         if (!a || !c) return {};
         const int since = tick - c->dodgeAt;
-        Display d{wave, a->slot, incoming ? std::max(0,strikeAt-tick) : -1,
+        // Keep the bar moving towards the actual cue, including the few
+        // frames between dequeue and playback. Never prompt on windup alone.
+        const int warning=std::max(0,strikeAt-tick)+basicCueDelay+4;
+        Display d{wave, a->slot, incoming && warning<=windup ? warning : -1,
                 std::max(0,dodgeRecovery-since), std::max(0,dashDuration-since),
                 std::max(0,16+c->evadedAt-tick),
-                canAttack(*a) && !preparing && running<maxActions && queued!=control,
-                buffered(), guarded(incoming,control), r.neighbour(control,1)!=0};
+                canAttack(*a) && !preparing && running<maxActions && queued!=control && !targetCasting(target),
+                buffered(), evading(control), r.neighbour(control,1)!=0};
         d.player = control;
         d.threat = incoming;
+        if (auto *source=clock(preparing); source && !source->ally) {
+            d.threat=source->id;
+            d.warning=source->basic ? basicCueDelay : skillCueDelay;
+        }
+        for (const auto &h:hits) if (h.token && h.to==control) {
+            int left=std::max(0,h.cueAt-tick);
+            if (!d.dodgeCue) {
+                d.threat=h.from;
+                d.warning=left;
+                d.dodgeCue=left==0;
+            }
+        }
         d.portrait = r.presenter(control);
         d.attacking = c->flows != 0;
+        // Only accelerate playback, never the wait for the shared skill
+        // computer or the next command queued behind the current one.
+        d.quickBasic = c->basic && c->flows==1 && preparing!=control &&
+                       shot==SkillShot::None && a->active;
+        d.extending=d.quickBasic && held && chain>0 && tick-shotAt>=3;
+        d.shot = shot;
+        if (shot!=SkillShot::None) d.shotAge = uint16_t(std::min(65535,tick-shotAt));
         for (int i=0;i<r.count;++i) {
             const auto &member = r.members[i];
             if (member.ally) ++d.partySize;

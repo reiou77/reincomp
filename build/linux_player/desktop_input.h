@@ -1,6 +1,7 @@
 #pragma once
 #include "../../game/guest.h"
 #include "../native_player/desktop-touch.h"
+#include "../native_player/battle-mouse.h"
 #include "../native_player/free-cam-controls.h"
 #include "bunker_view_link.h"
 #include "keyboard_touch.h"
@@ -42,6 +43,7 @@ class LinuxDesktopInput {
     bool mirroredMouse=false;
     // The mouse, the controller's A at its ring, and the movement stick (keys, left stick, D-pad).
     Contact pointer,padPointer,movement;
+    bunker::desktop_touch::BattleMouse battleMouse;
     BunkerViewPort *view=nullptr;
     bool chordHeld=false,covered=false;
     int padButton=-1,padChecked=0,screenSent=0;
@@ -186,15 +188,18 @@ class LinuxDesktopInput {
         // A page of the game's own (a notice) also lies over it: the controller is not for the game under it.
         f.covered=covered || (pageCovers && pageCovers(w,h));
         f.mouse=at; f.wheel=wheel[1];
-        f.mouseUsed=pressed || button || released || wheel[0] || wheel[1];
+        f.mouseUsed=pressed || button || released || down(1) || held(1) || up(1) || wheel[0] || wheel[1];
+        const int mouseId=fingerFor(pointer,{&padPointer,&movement});
+        pointer.sample(mouseId,pressed,button,released,inactive || mirroredMouse,at,at,dt);
+        const bool battle=play.combat && play.combat->active(uint64_t(now*1000)) && !play.combat->state.cleared;
+        f.battleButtons=battleMouse.sample(battle && focused && !f.covered && !flying && !mirroredMouse,
+                                           pointer,at,w,h,down(1),held(1));
         f.key=[this,flying](int code){ return !flying && (key(code) || (keyDown && keyDown(code))); };
         f.pageEscape=view && view->takeEscape();
         const auto out=play.frame(f,pad);
         lastBack=padBack; padBack=out.back;
         showRing(out);
 
-        const int mouseId=fingerFor(pointer,{&padPointer,&movement});
-        pointer.sample(mouseId,pressed,button,released,inactive || mirroredMouse,at,at,dt);
         const int padId=fingerFor(padPointer,{&pointer,&movement});
         padPointer.sample(padId,false,out.tap,false,out.cancelTap || physical,out.at,out.at,dt);
         if (padPointer.visible && padPointer.touch.phase!=bunker::desktop_touch::Stationary)
@@ -212,7 +217,9 @@ class LinuxDesktopInput {
         // Walking (L3): the push stays short enough for the game to read a walk.
         const bool walking=out.walking && (to.x!=origin.x || to.y!=origin.y);
         if (walking) pad_walk_limit(origin.x,origin.y,&to.x,&to.y,pad_walk_radius(dpi ? dpi() : 0.f));
-        if (movement.held && moving) {
+        // Reverse immediately in combat instead of crossing the stick's
+        // dead zone over several frames. Walking keeps its usual ramp.
+        if (movement.held && moving && (!battle || walking)) {
             auto next=bunker::windows::keyboard_touch::Step(movement.touch.position.x,movement.touch.position.y,
                                                           to.x,to.y,h*std::fmin(dt,.05f)*2.4f);
             to={next.first,next.second};
@@ -232,7 +239,8 @@ class LinuxDesktopInput {
     std::function<void(State &)> button(uint8_t (*&read)(int)) {
         return [this,&read](State &s){
             sample();
-            s.gpr.x0.qword=covered ? 0 : read(static_cast<int32_t>(s.gpr.x0.dword));
+            const int button=static_cast<int32_t>(s.gpr.x0.dword);
+            s.gpr.x0.qword=covered || battleMouse.consumes(button) ? 0 : read(button);
         };
     }
     // B is the game's Back, as Escape is: held, pressed this frame or let go this frame.

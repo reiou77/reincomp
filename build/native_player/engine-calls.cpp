@@ -27,6 +27,7 @@
 #include <utility>
 #include <vector>
 #include "desktop-touch.h"
+#include "battle-mouse.h"
 #include "desktop-gamepad.h"
 #include "controller-cursor.h"
 #include "../../host/real_time_controls.h"

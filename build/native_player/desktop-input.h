@@ -41,6 +41,7 @@ static void sampleFingers(void (*read)(int,Touch *)){
 }
 static bool padBack, lastBack;
 static bunker::battle::Controls combat;
+static bunker::desktop_touch::BattleMouse battleMouse;
 // The game side of the controller's direct buttons (GameAssembly.dll): Bunker's controller code.
 struct PadLink {
     void (*request)(int)=nullptr;
@@ -763,6 +764,8 @@ static void advance(){
         if (pad.wButtons & XINPUT_GAMEPAD_RIGHT_SHOULDER) padButtons |= Buttons::Next;
         if (pad.wButtons & XINPUT_GAMEPAD_RIGHT_THUMB) padButtons |= Buttons::Target;
     }
+    combatKeys |= battleMouse.sample(inBattle && fieldInput && !flying && !suppressMouse && !combat.state.cleared,
+                                    pointer,{mouse[0],mouse[1]},w,h,mouseDown(1),mouseHeld(1));
     const bool playing=combat.sample(combatNow,fieldInput && !flying,combatKeys,padConnected,padButtons);
     static bool padHints=false;
     if (!padConnected || combatKeys) padHints=false;
@@ -926,7 +929,10 @@ static void advance(){
         // floating stick needs a motion sample after its initial contact.
         moving=true;target=lastTarget;
     }
-    if(movement.held && !cancelMovement){
+    // The arena normalizes stick direction. Interpolating a reversal
+    // through the centre leaves the fighter moving the old way for several
+    // frames. Keep the normal ramp for exploration and deliberate walking.
+    if(movement.held && !cancelMovement && (!playing || walkInput)){
         auto p=bunker::windows::keyboard_touch::Step(movement.touch.position.x,movement.touch.position.y,
                                                     target.x,target.y,h*std::fmin(dt,0.05f)*2.4f);
         target={p.first,p.second};
@@ -988,6 +994,12 @@ template<int edge> static void key(State &s,void *fn){
     }
     invoke<uint8_t,int32_t>(s,fn);
 }
+static void mouseButton(State &s,void *fn){
+    // StandaloneInputModule also polls the physical buttons directly.
+    if(combat.state.wave || battleMouse.hidden || (mouseDown && mouseDown(0)))advance();
+    if(battleMouse.consumes(int(s.gpr.x0.dword))){s.gpr.x0.qword=0;return;}
+    invoke<uint8_t,int32_t>(s,fn);
+}
 static Call bind(const char *keyName,void *fn){
     std::string_view keyNameView(keyName);
     if(keyNameView=="UnityEngine.Time::get_frameCount")frame=reinterpret_cast<decltype(frame)>(fn);
@@ -995,9 +1007,9 @@ static Call bind(const char *keyName,void *fn){
     else if(keyNameView=="UnityEngine.Screen::get_width")width=reinterpret_cast<decltype(width)>(fn);
     else if(keyNameView=="UnityEngine.Screen::get_height")height=reinterpret_cast<decltype(height)>(fn);
     else if(keyNameView=="UnityEngine.Screen::get_dpi")screenDpi=reinterpret_cast<decltype(screenDpi)>(fn);
-    else if(keyNameView=="UnityEngine.Input::GetMouseButton")mouseHeld=reinterpret_cast<decltype(mouseHeld)>(fn);
-    else if(keyNameView=="UnityEngine.Input::GetMouseButtonDown")mouseDown=reinterpret_cast<decltype(mouseDown)>(fn);
-    else if(keyNameView=="UnityEngine.Input::GetMouseButtonUp")mouseUp=reinterpret_cast<decltype(mouseUp)>(fn);
+    else if(keyNameView=="UnityEngine.Input::GetMouseButton"){mouseHeld=reinterpret_cast<decltype(mouseHeld)>(fn);return mouseButton;}
+    else if(keyNameView=="UnityEngine.Input::GetMouseButtonDown"){mouseDown=reinterpret_cast<decltype(mouseDown)>(fn);return mouseButton;}
+    else if(keyNameView=="UnityEngine.Input::GetMouseButtonUp"){mouseUp=reinterpret_cast<decltype(mouseUp)>(fn);return mouseButton;}
     else if(keyNameView=="UnityEngine.Input::get_mousePosition_Injected")mousePosition=reinterpret_cast<decltype(mousePosition)>(fn);
     else if(keyNameView=="UnityEngine.Input::get_mouseScrollDelta_Injected")mouseScroll=reinterpret_cast<decltype(mouseScroll)>(fn);
     else if(keyNameView=="UnityEngine.Input::get_mousePresent")return [](State &s,void *original){

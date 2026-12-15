@@ -3,6 +3,7 @@
 // Preserve the level's real walls, floor, and all character collisions.
 #pragma once
 #include "real_time_view.h"
+#include <cstdlib>
 
 namespace bunker::battle {
 struct Arena {
@@ -10,17 +11,23 @@ struct Arena {
     Object find{}, field{}, path{}, freeArea{}, start{}, end{}, colliderOn{}, setCollider{};
     Object partyViews{}, componentTr{}, parent{}, rect{}, scale{}, setScale{}, anchored{}, setAnchored{};
     Object manager{}, list{}, root{}, controller{}, position{}, setPosition{}, actorPos{}, setActorPos{};
-    Object ray{}, bounds{}, transformClass{}, ally{};
+    Object ray{}, bounds{}, transformClass{}, ally{}, lookup{};
+    Object skillTimeline{}, assetPlayer{}, director{}, component{}, rateType{}, setSpeed{};
+    size_t playerOffset{}, currentOffset{}, speedOffset{};
+    Object clipLength{};
     size_t anchorOffset{};
     size_t areaOffset{}, distanceOffset{};
     Vec3 centre{};
     float radius = 0;
     struct Start {
-        uint32_t anchor = 0, actor = 0;
-        Vec3 at{}, home{};
+        uint32_t anchor = 0;
+        Vec3 home{};
     };
     std::array<Start,3> formation{};
     bool saved = false, cleared = false;
+    uint32_t accelerated = 0;
+    Id attacker = 0;
+    float appliedSpeed = 1;
     uint32_t bar = 0;
     Vec3 originalScale{};
     Point originalPos{};
@@ -44,12 +51,24 @@ struct Arena {
         auto col = u.klass("UnityEngine","Collider");
         manager=u.method(u.klass(tb,"KernelManagerActor"),"GetManager");
         list=u.method(u.klass(tb,"ManagerActor"),"GetParameterActors");
+        lookup=u.method(u.klass(tb,"ManagerActor"),"HashToParameter",1);
         auto actor=u.klass(tb,"FieldActor"), ctrl=u.klass("Dark.Animation.Actor","ActorController");
         root=u.method(actor,"FieldTurnBattleActorRootPosition",1);
         ally=u.method(u.klass(tb,"CalculatorActor"),"IsMinePartyActor",1);
         controller=u.method(actor,"FieldTurnBattleActorActorController",1);
         actorPos=u.method(ctrl,"get_Position");
         setActorPos=u.method(ctrl,"set_Position",1);
+        skillTimeline=u.method(actor,"FieldTurnBattleActorBattleSkillTimelinePlayer",1);
+        constexpr auto timelines="Dark.Animation.Timeline.Battle";
+        playerOffset=u.offset(u.klass(timelines,"BattleSkillTimelinePlayer"),"_player");
+        currentOffset=u.offset(u.klass(timelines,"BattleTimelinePlayer"),"_currentAsset");
+        director=u.method(u.klass("Dark.Animation.Timeline","TimelinePlayer"),"get_Director");
+        component=u.method(u.klass("UnityEngine","Component"),"GetComponent",1);
+        auto playable=u.klass("Dark.Component.Application","SpeedControllerPlayable");
+        rateType=u.type(playable);
+        speedOffset=u.offset(playable,"_speedWeightByTimelineClip");
+        clipLength=u.method(u.klass("UnityEngine.Playables","PlayableDirector"),"get_duration");
+        setSpeed=u.method(playable,"SetSpeedByTimelineClip",1);
         bounds=u.method(col,"get_bounds");
         ray=u.method(u.klass("UnityEngine","Physics"),"Raycast",6);
         distanceOffset=u.offset(u.klass("UnityEngine","RaycastHit"),"m_Distance");
@@ -90,17 +109,71 @@ struct Arena {
     Object *reference(Object obj) {
         return reinterpret_cast<Object *>(static_cast<uint8_t *>(obj)+areaOffset);
     }
-    void restore() {
-        if (!wave) return;
-        // The stock next-wave intro expects the party on its original
-        // side of the arena. Re-form only after the last enemy has fallen,
-        // never during pause or a skill cut-in.
-        for (auto &start : formation) {
-            if (cleared) {
-                if (auto tr=get(start.anchor)) u.set(setPosition,tr,start.home);
-                if (auto ctrl=get(start.actor)) u.set(setActorPos,ctrl,start.at);
+    // Drive the active timeline so the approach, contact events and
+    // recovery stay in sync. Pause and game speed have separate weights.
+    Object basicDirector(Id id) {
+        auto map=u.call(manager);
+        auto data=map ? u.call(lookup,map,{&id}) : nullptr;
+        auto timeline=data ? u.call(skillTimeline,nullptr,{data}) : nullptr;
+        auto player=Unity::read<Object>(timeline,playerOffset);
+        auto asset=Unity::read<Object>(player,currentOffset);
+        if (!asset) return nullptr; // waiting for the animation to bind
+        if (!assetPlayer) assetPlayer=u.method(u.object_get_class(asset),"get_Player");
+        auto layer=u.call(assetPlayer,asset);
+        return layer ? u.call(director,layer) : nullptr;
+    }
+    static float basicSpeed(double duration) {
+        // Shorten the opener, leaving longer multi-hit strikes readable.
+        if (!std::isfinite(duration)) return 1.f;
+        return float(std::clamp(duration/.82,1.,2.85));
+    }
+    void stopBasic() {
+        if (!accelerated) return;
+        if (auto ctrl=get(accelerated)) {
+            // A scripted speed change during playback takes precedence.
+            if (Unity::read<float>(ctrl,speedOffset)==appliedSpeed) {
+                float normal=1.f;
+                Object ex=nullptr;
+                Object args[]{&normal};
+                u.runtime_invoke(setSpeed,ctrl,args,&ex);
             }
-            drop(start.actor);
+        }
+        drop(accelerated);
+        attacker=0;
+    }
+    void basic(const Display &d) {
+        // A killing blow can clear the roster before the return animation
+        // completes. Keep the same playback speed through that return.
+        Id next=d.quickBasic ? d.player : 0;
+        if (next==attacker) return;
+        stopBasic();
+        if (!next) return;
+        auto output=basicDirector(next);
+        if (!Unity::read<Object>(output,16)) return;
+        auto ctrl=u.call(component,output,{rateType});
+        if (!Unity::read<Object>(ctrl,16)) return;
+        if (Unity::read<float>(ctrl,speedOffset)!=1.f) return;
+        const double duration=u.value<double>(u.call(clipLength,output));
+        appliedSpeed=basicSpeed(duration);
+        if (appliedSpeed==1.f) return;
+        accelerated=u.gchandle_new(ctrl,0);
+        if (!accelerated) return;
+        attacker=next;
+        u.set(setSpeed,ctrl,appliedSpeed);
+        if (u.report && !u.failed && std::getenv("REINCOMP_TRACE_REAL_TIME")) {
+            char msg[128];
+            std::snprintf(msg,sizeof msg,"Real-time battles: basic %u, %.3fs clip at %.2fx",next,duration,appliedSpeed);
+            u.report(msg);
+        }
+    }
+
+    void restore() {
+        stopBasic();
+        if (!wave) return;
+        // Give native regrouping the initial destinations. Writing the
+        // controllers' positions here used to teleport the visible party.
+        for (auto &start : formation) {
+            if (cleared) if (auto tr=get(start.anchor)) u.set(setPosition,tr,start.home);
             drop(start.anchor);
         }
         saved=cleared=false;
@@ -205,8 +278,6 @@ struct Arena {
             auto p=u.value<Vec3>(u.call(actorPos,ctrl));
             if (!saved && next<formation.size() && u.value<bool>(u.call(ally,nullptr,{actor}))) {
                 auto &start=formation[next++];
-                start.actor=u.gchandle_new(ctrl,0);
-                start.at=p;
                 if (Unity::read<Object>(anchor,16) && u.object_get_class(anchor)==transformClass) {
                     start.anchor=u.gchandle_new(anchor,0);
                     start.home=home;
@@ -271,13 +342,14 @@ struct Arena {
         if (u.failed || !number) { restore(); return; }
         if (wave!=number) setup(number);
         cleared |= state.cleared;
+        basic(state);
         // A party switch can re-enable the rail's two contact meshes.
         for (const auto &lane : lanes) if (lane.field)
             for (auto h : lane.edges) {
                 auto edge=get(h);
                 if (edge && u.value<bool>(u.call(colliderOn,edge))) u.set(setCollider,edge,false);
             }
-        if (radius>0 && !u.failed) keepOnField();
+        if (radius>0 && !u.failed && !state.cleared) keepOnField();
         if (u.failed) restore();
     }
 };

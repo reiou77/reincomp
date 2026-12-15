@@ -24,9 +24,11 @@ On Windows and Linux, open **Bunker → Pod Programs → Mods → Battle**.
 Check **Real-time battles** and save. Uncheck it and save to restore turn-based
 combat. The switch is off by default. A change takes effect at the next wave.
 
-Move with **WASD**, tap or hold **J** to attack, and press **K** to dodge.
-Use **T** to cycle targets and **Q/E** to switch characters. The solid diamond
-marks your character and the open diamond marks the enemy you are targeting.
+Move with **WASD**. **Left-click** in the arena or press **J** to attack.
+Hold either to keep attacking. **Right-click** or press **K** when **DODGE**
+appears. Use **T** to cycle targets and **Q/E** to switch characters.
+**1** and **2** use your side skills. **3** uses your character's ultimate.
+Each of these skills has its own camera move.
 
 See [Real-time battles](real-time-combat.md) for controller bindings and
 supported quests. The controls below describe the standard battle system.

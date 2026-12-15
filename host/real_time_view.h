@@ -115,7 +115,7 @@ struct View {
     struct Layout {
         Object root{}, face{}, rect{};
         Tag self{}, lock{};
-        Piece strip{}, alert{}, cue{};
+        Piece strip{}, alert{}, cue{}, countdown{};
         Piece member[3]{}, portrait{}, lockOn{};
         int selected = 0;
         unsigned wave = 0;
@@ -245,8 +245,8 @@ struct View {
             piece(root,at,0,1,24,Colour{.67f,.60f,.47f,.47f});
         }
         v.move=hint(74-extent/2,pad?"LS":"WASD","MOVE",56,48);
-        v.attack=hint(196-extent/2,pad?"X":"J","ATTACK",36,64,true);
-        v.dodge=hint(313-extent/2,pad?"B":"K","DODGE",36,62,true);
+        v.attack=hint(196-extent/2,pad?"X":"J/LMB","ATTACK",54,58,true);
+        v.dodge=hint(313-extent/2,pad?"B":"K/RMB","DODGE",54,58,true);
         v.target=hint(432-extent/2,pad?"R3":"T","TARGET",36,63);
         if (party) {
             v.change=hint(575-extent/2,pad?"LB / RB":"Q / E","SWITCH",66,68);
@@ -323,6 +323,7 @@ struct View {
         tag(v.self,true);
         v.alert=motif(v.self.group.rect,0,29,112,26,Inlay::Cue);
         v.cue=piece(v.alert.rect,0,0,112,26,soot,"DODGE",14);
+        v.countdown=piece(v.alert.rect,0,-10,84,2,soot);
         show(v.alert,false);
         v.portrait=motif(v.rect,0,0,148,148,Inlay::Portrait);
         show(v.portrait,false);
@@ -452,16 +453,16 @@ struct View {
         if (!touch && d.pad!=v.pad) {
             v.pad=d.pad;
             write(v.move.key,d.pad ? "LS" : "WASD");
-            write(v.attack.key,d.pad ? "X" : "J");
-            write(v.dodge.key,d.pad ? "B" : "K");
+            write(v.attack.key,d.pad ? "X" : "J/LMB");
+            write(v.dodge.key,d.pad ? "B" : "K/RMB");
             write(v.target.key,d.pad ? "R3" : "T");
             if (v.party) write(v.change.key,d.pad ? "LB / RB" : "Q / E");
         }
         highlight(d);
         auto camera = u.call(main), map = u.call(actorMap);
         Mark me = locate(camera,map,d.player,true), enemy = locate(camera,map,d.target,false);
-        const bool cue = d.warning>=0 && d.warning<invulnerable && !d.guarded && !d.dodgeLeft;
-        const bool warning=cue || d.evadeLeft || d.guarded || d.dashLeft;
+        const bool cue = d.dodgeCue && !d.guarded && !d.dodgeLeft;
+        const bool warning=d.warning>=0 || d.evadeLeft || d.guarded || d.dashLeft;
         if (me.valid && enemy.valid && std::abs(me.at.x-enemy.at.x)<110 &&
             std::abs(me.at.y-enemy.at.y)<(warning ? 75.f : 50.f)) {
             float above=me.at.y+(warning ? 80.f : 60.f);
@@ -471,9 +472,12 @@ struct View {
         show(v.alert,me.valid && warning);
         if (v.alert.on) {
             const bool success=d.evadeLeft || d.guarded || d.dashLeft;
-            paint(v.alert,success ? ivory : neutral);
-            write(v.cue,d.evadeLeft ? "EVADED" : success ? "DODGING" :
-                  touch ? "DODGE" : d.pad ? "B   DODGE" : "K   DODGE");
+            paint(v.alert,success ? ivory : cue ? neutral : brass);
+            write(v.cue,d.evadeLeft ? "EVADED" : success ? "DODGING" : !cue ? "INCOMING" :
+                  !touch && d.pad ? "B   DODGE" : "DODGE");
+            // Only prompt a dodge once it can actually cover the strike.
+            show(v.countdown,!success && d.warning>0);
+            if (v.countdown.on) resize(v.countdown,84.f*d.warning/windup,2);
         }
         marker(v.lock,enemy,d.targetHealth,false);
         const auto centre = enemy.centre;
@@ -496,7 +500,7 @@ struct View {
             }
         }
         const bool queued = d.buffered && !d.ready && !d.attacking;
-        write(v.attack.status,d.attacking ? "Attacking" : queued ? "Queued" : d.ready ? "Ready" : "Cooldown");
+        write(v.attack.status,d.extending ? "Chain" : d.attacking ? "Attacking" : queued ? "Queued" : d.ready ? "Ready" : "Cooldown");
         paint(v.attack.button,d.ready || (touched & Controls::Attack) ? neutral : grey);
         if (!touch) paint(v.attack.key,d.ready ? paper : grey);
         paint(v.attack.status,d.ready || queued ? ivory : grey);
@@ -512,7 +516,7 @@ struct View {
         if (d.dodgeLeft) {
             float amount = 58.f*(dodgeRecovery-d.dodgeLeft)/dodgeRecovery;
             resize(v.dodge.line,amount,1.5f);
-            move(v.dodge.line,(touch ? 0.f : 21.f)+(amount-58)/2,touch ? -25 : -18.5f);
+            move(v.dodge.line,(touch ? 0.f : 30.f)+(amount-58)/2,touch ? -25 : -18.5f);
         }
         if (u.failed) release();
     }

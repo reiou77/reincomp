@@ -7,7 +7,9 @@
 
 namespace {
 int number=0,real=0;
-bool mouse=false,press=false,release=false,right=false,focused=true;
+bool mouse=false,press=false,release=false,right=false,left=false,focused=true;
+bool rightButton=false;
+float mouseY=250;
 bool control=false,letter=false,view=false,options=false;
 int pad=-1;
 bool tapped=false;
@@ -22,13 +24,13 @@ int main() {
     reg("UnityEngine.Screen::get_width",[]{return 960;});
     reg("UnityEngine.Screen::get_height",[]{return 540;});
     reg("UnityEngine.Application::get_isFocused",[]()->uint8_t{return focused;});
-    reg("UnityEngine.Input::get_mousePosition_Injected",[](float *p){p[0]=320;p[1]=250;});
-    reg("UnityEngine.Input::GetMouseButton",[](int)->uint8_t{return mouse;});
-    auto clicked=reg("UnityEngine.Input::GetMouseButtonDown",[](int)->uint8_t{return press;});
+    reg("UnityEngine.Input::get_mousePosition_Injected",[](float *p){p[0]=320;p[1]=mouseY;});
+    reg("UnityEngine.Input::GetMouseButton",[](int i)->uint8_t{return i==1 ? rightButton : mouse;});
+    auto clicked=reg("UnityEngine.Input::GetMouseButtonDown",[](int i)->uint8_t{return i==1 ? rightButton : press;});
     reg("UnityEngine.Input::GetKeyDownInt",[](int key)->uint8_t{return tapped && (key==306 || key=='b');});
     reg("UnityEngine.Input::GetMouseButtonUp",[](int)->uint8_t{return release;});
     reg("UnityEngine.Input::GetKeyInt",[](int key)->uint8_t{
-        return (right && key=='d') || (control && key==306) || (letter && key=='b') || (view && key==336) || (options && key==339);
+        return (right && key=='d') || (left && key=='a') || (control && key==306) || (letter && key=='b') || (view && key==336) || (options && key==339);
     });
     auto count=reg("UnityEngine.Input::get_touchCount",[]{return real;});
     auto get=reg("UnityEngine.Input::GetTouch_Injected",[](int index,Touch *p){assert(index==0);p->id=8;});
@@ -84,5 +86,35 @@ int main() {
     auto buttonDown=[&]{state.gpr.x0.qword=0;clicked(state);return state.gpr.x0.qword;};
     ++number; mouse=press=true; pane.open=false; assert(buttonDown()==1);
     ++number; pane.open=true; assert(buttonDown()==0);
+    bunker::battle::Controls controls;
+    bunker::battle::Display display{1,1};
+    bunker::battle::Input actions;
+    input.play.combat=&controls;
+    auto tick=[&] {
+        timespec t{};
+        clock_gettime(CLOCK_MONOTONIC,&t);
+        controls.frame(&display,&actions,uint64_t(t.tv_sec)*1000+t.tv_nsec/1000000);
+        ++number;
+    };
+    pane.open=mouse=press=false;
+    tick();touches();tick();
+    right=true; assert(touches(true)==1 && first().phase==Began);
+    const float origin=contact.position.x;
+    tick(); assert(touches(true)==1 && first().position.x>origin);
+    right=false;left=true;tick();assert(touches(true)==1 && first().position.x<origin);
+    left=false;tick();touches(true);tick();
+    mouse=press=true;assert(!buttonDown() && !touches());
+    tick();assert(actions.attack && actions.held);
+    press=false;rightButton=true;assert(!touches());
+    tick();assert(actions.dodge && actions.held && !actions.attack);
+    assert(!touches());tick();assert(!actions.dodge);
+    rightButton=mouse=false;assert(!touches());
+    tick();assert(!actions.held);
+    mouseY=54;mouse=press=true;assert(buttonDown() && touches()==1 && first().phase==Began);
+    tick();assert(!actions.attack && !actions.held);
+    mouseY=250;press=false;assert(touches()==1);
+    tick();assert(!actions.held);
+    mouse=false;touches();tick();
+    pane.open=true;rightButton=true;touches();tick();assert(actions.cancel && !actions.dodge);
     std::puts("PASS native mouse taps, field-only WASD movement, focus cancellation, physical touchscreen priority, Bunker shortcut");
 }

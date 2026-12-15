@@ -6,12 +6,13 @@
 namespace bunker::battle {
 struct CameraRig {
     Unity u{};
-    Object output{}, transform{}, forward{}, setForward{}, setPos{}, fov{}, dt{}, ray{};
+    Object output{}, transform{}, forward{}, setForward{}, position{}, setPos{}, fov{}, dt{}, ray{};
     size_t distanceOffset = 0;
     bool prepared = false;
     unsigned wave = 0;
     Vec3 heading{}, centre{};
-    float distance = 0, tilt = 0;
+    float arenaBlend = 0;
+    float distance = 0, tilt = 0, yaw = 0, focus = 0;
     bool init(Resolve resolve,Log log) {
         if (prepared) return !u.failed;
         prepared = true;
@@ -21,6 +22,7 @@ struct CameraRig {
         transform = u.method(u.klass("UnityEngine","Component"),"get_transform");
         forward = u.method(tr,"get_forward");
         setForward = u.method(tr,"set_forward",1);
+        position = u.method(tr,"get_position");
         setPos = u.method(tr,"set_position",1);
         fov = u.method(u.klass("UnityEngine","Camera"),"get_fieldOfView");
         dt = u.method(u.klass("UnityEngine","Time"),"get_unscaledDeltaTime");
@@ -53,13 +55,75 @@ struct CameraRig {
 
     // A near fighter's feet need clearance from the portrait bar. Fit
     // the upper body of the far fighter below the action strip as well.
-    float framing(Vec3 actor,float pitch,float tanHalfFov) const {
-        const float forward=(actor.x-centre.x)*heading.x+(actor.z-centre.z)*heading.z;
+    float framing(Vec3 actor,Vec3 axis,float pitch,float tanHalfFov,float aspect) const {
+        const float forward=(actor.x-centre.x)*axis.x+(actor.z-centre.z)*axis.z;
+        const float side=(actor.x-centre.x)*axis.z-(actor.z-centre.z)*axis.x;
         const float s=std::sin(pitch), c=std::cos(pitch);
         const float foot=actor.y-centre.y, head=foot+2.2f;
         const float low=-(forward*s+foot*c)/(.58f*tanHalfFov) - (forward*c-foot*s);
         const float high=(forward*s+head*c)/(.64f*tanHalfFov) - (forward*c-head*s);
-        return std::max(low,high);
+        const float across=(std::abs(side)+.55f)/(.8f*tanHalfFov*aspect) - (forward*c-head*s);
+        return std::max({low,high,across});
+    }
+
+    static float ease(float t) {
+        t=std::clamp(t,0.f,1.f);
+        return t*t*(3.f-2.f*t);
+    }
+
+    struct Frame { Vec3 axis; float pitch,range; };
+
+    // Choreography follows battle time, including double speed. Smooth the
+    // camera on render time so a cancelled cast eases back between ticks.
+    Frame compose(const Display &d,Vec3 me,Vec3 target,float degrees,float aspect,float seconds,bool start) {
+        const bool ultimate=d.shot==SkillShot::Ultimate, second=d.shot==SkillShot::Second;
+        const float age=d.shotAge;
+        const float duration=ultimate ? 84.f : 48.f;
+        const float travel=ease(age/duration);
+        float intensity=d.shot==SkillShot::None ? 0.f :
+            ease(age/(ultimate ? 10.f : 7.f))*ease((duration-age)/(ultimate ? 22.f : 14.f));
+        // Return control of the frame as an enemy closes in or the player
+        // dashes. Never rotate the stored arena heading itself.
+        if (d.warning>=0 && !d.guarded)
+            intensity*=.25f+.75f*ease(float(d.warning)/invulnerable);
+        if (d.dashLeft) intensity=0;
+        const float sweep=ultimate ? .34f+.58f*travel :
+                          second ? -.56f+.34f*travel : .24f+.32f*travel;
+        const float blend=1-std::exp(-seconds*13.f);
+        if (start) focus=yaw=0;
+        yaw+=(sweep*intensity-yaw)*blend;
+        // Ease the entire push, including the pullback, so an interrupted
+        // cast can't jump to the opening close-up for one frame.
+        focus+=((ultimate ? 1.f : .65f)*intensity*(1.f-.65f*travel)-focus)*blend;
+        const float s=std::sin(yaw), c=std::cos(yaw);
+        Vec3 axis{heading.x*c+heading.z*s,0,heading.z*c-heading.x*s};
+        Vec3 delta=add(target,me,-1);
+        const float spacing=length(delta);
+        const float ahead=delta.x*axis.x+delta.z*axis.z;
+        // Start close to the caster, then open up to show the impact.
+        const float weight=std::clamp(.43f-ahead*.017f,.30f,.54f)*(1.f-.74f*focus);
+        Vec3 aim=add(me,delta,weight);
+        aim.y=me.y+.73f+.33f*focus;
+        // A distant lock-on can legitimately put the player over five
+        // units from the centre. Never snap to the aim point on that basis.
+        const float lag=length(add(aim,centre,-1));
+        const float rate=10.f+5.f*focus+std::clamp((lag-1.f)*3.f,0.f,9.f);
+        const float track=start || lag>18.f ? 1.f : 1.f-std::exp(-seconds*rate);
+        centre=add(centre,add(aim,centre,-1),track);
+        const float zoom=std::clamp(44.f/std::clamp(degrees,30.f,78.f),.80f,1.24f);
+        const float tangent=std::tan(std::clamp(degrees,30.f,78.f)*.0087266463f);
+        const float pitch=.55f+std::clamp(-ahead*.042f,0.f,.18f)-.43f*focus;
+        const float wide=(7.9f+spacing*.31f)*zoom;
+        const float pair=std::max(wide,framing(target,axis,pitch,tangent,aspect));
+        const float range=std::max(pair+(4.4f*zoom-pair)*focus,
+                                   framing(me,axis,pitch,tangent,aspect));
+        return {axis,pitch,std::clamp(range,7.5f-3.2f*focus,14.8f)};
+    }
+
+    float handoff(bool start,bool cleared,float seconds) {
+        if (start) arenaBlend=0;
+        arenaBlend=std::clamp(arenaBlend + seconds*(cleared ? -3.f : 2.5f),0.f,1.f);
+        return ease(arenaBlend);
     }
 
     bool late(Object brain,const Display &d,const View &view) {
@@ -70,7 +134,8 @@ struct CameraRig {
         if (!map) return false;
         auto actor = [&](Id id) -> Object {
             auto a = id ? u.call(view.lookup,map,{&id}) : nullptr;
-            return a ? u.call(view.controller,nullptr,{a}) : nullptr;
+            auto ctrl = a ? u.call(view.controller,nullptr,{a}) : nullptr;
+            return Unity::read<Object>(ctrl,16) ? ctrl : nullptr;
         };
         auto player = actor(d.player);
         auto goal = actor(d.target);
@@ -79,8 +144,6 @@ struct CameraRig {
         Vec3 target = goal ? u.value<Vec3>(u.call(view.actorPos,goal)) : me;
         Object root = u.call(transform,cam);
         if (!root || !valid(me) || !valid(target)) return false;
-        Vec3 delta = add(target,me,-1);
-        const float spacing = length(delta);
         const bool start = !wave || wave!=d.wave;
         if (start) {
             auto axis = u.value<Vec3>(u.call(forward,root));
@@ -91,38 +154,44 @@ struct CameraRig {
             if (u.report) u.report("Real-time battles: arena camera active");
         }
         const float seconds=std::clamp(u.value<float>(u.call(dt)),.001f,.08f);
-        const float track=start ? 1.f : 1.f-std::exp(-seconds*10.f);
-        // Bias the frame towards the player and never lose them when the
-        // selected target dashes away or a new enemy enters the field.
-        float ahead=delta.x*heading.x+delta.z*heading.z;
-        float weight=std::clamp(.43f-ahead*.017f,.30f,.54f);
-        Vec3 aim=add(me,delta,weight);
-        aim.y=me.y+.73f;
-        centre=add(centre,add(aim,centre,-1),track);
-        if (length(add(me,centre,-1))>5.f) centre=aim;
-        float degrees=u.value<float>(u.call(fov,cam));
-        float zoom=std::clamp(44.f/std::clamp(degrees,30.f,78.f),.80f,1.24f);
-        const float tangent=std::tan(std::clamp(degrees,30.f,78.f)*.0087266463f);
-        float desired=.55f+std::clamp(-ahead*.042f,0.f,.18f);
-        float range=std::clamp(std::max({(7.9f+spacing*.31f)*zoom,
-            framing(me,desired,tangent),framing(target,desired,tangent)}),7.5f,14.8f);
+        const float aspect=view.v.h ? float(view.v.w)/view.v.h : 16.f/9.f;
+        const auto frame=compose(d,me,target,u.value<float>(u.call(fov,cam)),aspect,seconds,start);
+        float desired=frame.pitch;
+        const float range=start ? frame.range :
+            distance+(frame.range-distance)*(1-std::exp(-seconds*(6.f+6.f*focus)));
         for (int i=0;i<4;++i) {
-            if (clear(centre,orbit(heading,desired),range)>.88f*range) break;
+            if (clear(centre,orbit(frame.axis,desired),frame.range)>.88f*frame.range) break;
             desired=std::min(1.32f,desired+.19f);
         }
-        tilt=start ? desired : tilt+(desired-tilt)*(1-std::exp(-seconds*(desired>tilt?14.f:4.f)));
-        auto direction=orbit(heading,tilt);
+        tilt=start ? desired : tilt+(desired-tilt)*(1-std::exp(-seconds*(desired>tilt?14.f:4.f+10.f*focus)));
+        auto direction=orbit(frame.axis,tilt);
         float room=clear(centre,direction,range);
         if (room<.56f*range && desired>tilt) {
             // Rise above a pillar without first clipping through a fighter.
             tilt=desired;
-            direction=orbit(heading,tilt);
+            direction=orbit(frame.axis,tilt);
             room=clear(centre,direction,range);
         }
-        distance=start ? room : std::min(room,distance+(room-distance)*(1-std::exp(-seconds*6.f)));
-        if (!std::isfinite(distance) || !valid(direction) || u.failed) return false;
-        u.set(setPos,root,add(centre,direction,distance));
-        u.set(setForward,root,add({},direction,-1.f));
+        distance=room;
+        if (!std::isfinite(distance) || !valid(direction) || !valid(centre) || u.failed) return false;
+        // Cinemachine has just placed the intro/outro camera. Cross back
+        // to that live pose as the wave clears, and ease into the next one.
+        const float weight=handoff(start,d.cleared,seconds);
+        if (weight<=0) return true;
+        Vec3 eye=add(centre,direction,distance);
+        Vec3 look=add({},direction,-1.f);
+        if (weight<1.f && position) {
+            const auto nativeEye=u.value<Vec3>(u.call(position,root));
+            const auto nativeLook=u.value<Vec3>(u.call(forward,root));
+            if (valid(nativeEye) && valid(nativeLook) && length(add(nativeEye,eye,-1))<18.f) {
+                eye=add(nativeEye,add(eye,nativeEye,-1),weight);
+                auto mixed=add(nativeLook,add(look,nativeLook,-1),weight);
+                const float norm=length(mixed);
+                if (norm>.1f) look=add({},mixed,1.f/norm);
+            }
+        }
+        u.set(setPos,root,eye);
+        u.set(setForward,root,look);
         return !u.failed;
     }
 };

@@ -38,3 +38,13 @@ if __name__ == '__main__':
             apply(app, '--exclude=controller_actions.c')
         if 'name="realTimeBattles"' not in (app/'web/templates/mods.html').read_text(encoding='utf-8'):
             apply(app, '--exclude=controller_actions.c', BATTLE_PATCH)
+        # Both the backport and the pinned mobile catalogue predate desktop mouse combat.
+        catalogue = app/'bunker_en.json'
+        text = catalogue.read_text(encoding='utf-8')
+        updated = text.replace(
+            'Move with WASD, tap or hold J to attack, dodge with K, switch with Q/E and change target with T.',
+            'Move with WASD. Left-click in the arena or press J to attack. Hold to repeat. '
+            'Right-click or press K to dodge. Use 1 and 2 for weapon skills and 3 for the ultimate. '
+            'Switch with Q/E and change target with T.')
+        if updated != text:
+            catalogue.write_text(updated, encoding='utf-8')

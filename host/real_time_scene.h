@@ -26,6 +26,7 @@ struct Scene {
 
     void render(Resolve api,Log log,uint64_t now) {
         if (!active(now)) {
+            arena.stopBasic();
             if (!state.wave) {
                 arena.restore();
                 rig.wave=0;

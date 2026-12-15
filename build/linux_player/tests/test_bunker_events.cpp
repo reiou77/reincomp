@@ -24,7 +24,7 @@ void AddGuestProbe(addr_t address,std::function<void(State &)> observer) { asser
 STUB(83291fb4) STUB(82b01eb0) STUB(830ce360) STUB(8281dbe0) STUB(827c6f24) STUB(827c5cb8) STUB(827c5d48)
 STUB(827c5d6c) STUB(82b229ec) STUB(8281ef90) STUB(8281efb4) STUB(82788d88) STUB(82821fcc) STUB(840fce24)
 STUB(8532e408) STUB(835bc388)
-STUB(82a5f604) STUB(832852c4) STUB(832852d4) STUB(82c96430) STUB(8324bb4c) STUB(83e713b0) STUB(8324ecc8)
+STUB(82a5f604) STUB(832852c4) STUB(82bb1d8c) STUB(832852d4) STUB(82c96430) STUB(8324bb4c) STUB(83e713b0) STUB(8324ecc8)
 #undef STUB
 extern "C" void DesktopBattleSelection(int) {}
 void RealTimeBattleFrame(const bunker::battle::Display *,bunker::battle::Input *) {}
@@ -40,8 +40,10 @@ int main() {
         {0x82b229ec,false},{0x8281ef90,false},{0x8281efb4,false},{0x82788d88,false},{0x82821fcc,false},
         {0x830ce360,false},{0x8532e408,false},{0x835bc388,false},{0x83291fb4,false},{0x82b01eb0,false},
         {0x8363082c,true},{0x83a0ecf8,true},{0x83a05c64,true},
-        {0x82a5f604,false},{0x832852c4,false},{0x832852d4,false},{0x82c96430,false},{0x8324bb4c,false},
-        {0x83e713b0,false},{0x8324ecc8,false},{0x8386fe5c,true},{0x84d866e8,true},{0x83163874,true},
+        {0x82a5f604,false},{0x832852c4,false},{0x82bb1d8c,false},{0x832478e4,true},
+        {0x832ccfe8,true},{0x8386ea64,true},
+        {0x832852d4,false},{0x82c96430,false},{0x8324bb4c,false},
+        {0x83e713b0,false},{0x8324ecc8,false},{0x84d866e8,true},{0x83163874,true},
         {0x8386e230,true},{0x82a60074,true}};
     std::atomic<uint64_t> mainThread{0};
     linux_events::install([](uint64_t,const std::vector<uint64_t> &){ return uint64_t(0); },

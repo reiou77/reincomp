@@ -54,11 +54,22 @@ grep -q 'restart_scene\.cpp' "$here/../CMakeLists.txt" && grep -q 'foreach(entry
 if [ -n "${REINCOMP_TEST_IL2CPP:-}" ]; then
     REINCOMP_TEST_BUNKER=$1 python3 "$here/test_bunker_library_patches.py"
 fi
-# Newer Bunker checkouts include the same scheduler and UI. The copy in
-# host keeps desktop builds working with the older pinned release.
+# The desktop scheduler, arena, scene, camera and HUD have changes on top
+# of Bunker 2.0.6. Flag upstream drift in those files too, so a new pin
+# cannot silently drop a mobile fix when desktop headers are refreshed.
 if [ -f "$core/real_time_battle.h" ]; then
     for header in "$here"/../../../host/real_time_*.h; do
-        cmp "$header" "$core/${header##*/}"
+        upstream="$core/${header##*/}"
+        if cmp -s "$header" "$upstream"; then continue; fi
+        case "${header##*/}" in
+            real_time_arena.h)  base=8be3e1feb40f012ffa574a83e292789afcaa1bb879fe75284ed53e7b4f26b6c7 ;;
+            real_time_battle.h) base=7b346ddfac9a38330ede4385b8d47f8e890a24a2fde0ec89acc5a0e64a301e1b ;;
+            real_time_camera.h) base=35b2d431c45b33418482b1a5f3660d7c709b56921ed7a50e2f76bc090671d12b ;;
+            real_time_scene.h)  base=4466af7287d846fa8c818eeae47155d66fdc4d5d7d09c95abbca836b682a0edf ;;
+            real_time_view.h)   base=bdae2160fd8a81f1451e00327aefc6625d48b35b1470ddfcf535c6cde023d3f0 ;;
+            *) cmp "$header" "$upstream"; continue ;;
+        esac
+        printf '%s  %s\n' "$base" "$upstream" | sha256sum -c -
     done
 fi
 # Battle scheduler and device handoffs are shared by Windows and Linux.
