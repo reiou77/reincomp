@@ -3,6 +3,22 @@
 What changed, newest first, by date and area. A release's heading comes
 above the dated sections it holds.
 
+## 1.0.5 (2026-12-15)
+
+- **Japanese APK support on Windows and Linux.** Choose your original
+  3.7.1 ARM64 APK in the [Bunker builder](https://veritr1x.github.io/bunker/).
+  Pair the Japanese APK with `20240405123139.bin.e` or the Global APK
+  with `20240404193219.bin.e`. The builder checks both files locally and
+  tells you which file to change if the editions differ.
+- **Separate installs.** Keep the two editions in separate folders.
+  Each has its own saves and settings, and the updater checks the edition
+  before installing. The [Japanese setup guide](https://github.com/veritr1x/reincomp/blob/v1.0.5/docs/japanese-desktop.md)
+  covers the offline builder and RecompLauncher packages too.
+- **Save imports.** Bunker 2.0.6 keeps the receiving device's calendar,
+  speed and custom banner choices when importing a ZIP or `game.db`.
+  If an earlier import already reset the calendar, select it again
+  in **Pod Programs → Content**.
+
 ## 1.0.4 (2026-12-14)
 
 - **Chapter missions.** Bunker 2.0.5 now awards chapter completion
