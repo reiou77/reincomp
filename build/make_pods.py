@@ -16,7 +16,7 @@ Nothing in it comes from the game.
 """
 import argparse, json, shutil, subprocess, sys, zipfile
 from pathlib import Path
-from native_release import prepare_story_challenges
+from native_release import prepare_desktop_app
 from webview2 import bootstrapper
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -52,7 +52,7 @@ def main():
                     '--implementation', 'cp', *PACKAGES], check=True)
     shutil.rmtree(out / 'packages/bin', ignore_errors=True)
     shutil.copytree(source, out / 'app', ignore=SKIP)
-    prepare_story_challenges(out / 'app')
+    prepare_desktop_app(out / 'app')
     shutil.copy2(a.loader, out / 'WebView2Loader.dll')
     bootstrapper(out)
 

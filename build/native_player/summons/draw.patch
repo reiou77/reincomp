@@ -1,0 +1,265 @@
+--- a/gacha.go
++++ b/gacha.go
+@@ -83,7 +83,7 @@
+ 	}
+ 
+ 	return &pb.GetGachaListResponse{
+-		Gacha:               gachaList,
++		Gacha: gachaList,
+ 		// The game shows the conversion only when Summons is opened, not when
+ 		// it returns there from a draw or the exchange, and never says it was
+ 		// seen; so it is sent until the next game start (see GameStart).
+@@ -179,6 +179,10 @@
+ 	entry := findCatalogEntry(cat.GachaEntries, req.GachaId)
+ 	if entry == nil {
+ 		return nil, fmt.Errorf("gacha %d not found", req.GachaId)
++	}
++	// Do not allow a cached draw button to bypass a closed Content window.
++	if masterdata.DesktopSummonWindow(*entry) && !gachaActiveAt(*entry, gametime.NowMillis()) {
++		return nil, status.Error(codes.FailedPrecondition, "summon is closed")
+ 	}
+ 	handler := cat.GachaHandler
+ 
+@@ -564,6 +568,9 @@
+ 		isEnabled := true
+ 		if entry.GachaModeType == model.GachaModeStepup && bs != nil {
+ 			isEnabled = p.StepNumber == stepUpCurrent(entry, bs)
++			if _, _, limit := masterdata.JapaneseTerms(entry); limit > 0 && bs.LoopCount >= limit {
++				isEnabled = false
++			}
+ 		}
+ 
+ 		var bonuses []*pb.GachaBonus
+--- a/bunker_gacha_details.go
++++ b/bunker_gacha_details.go
+@@ -228,9 +228,13 @@
+ // guarantee names what the slot may give (candidates), anything else is
+ // replaced by one of those, each alike.
+ func slotRates(bp *masterdata.BannerPool, minRarity int32, candidates []masterdata.GachaPoolItem) []itemRate {
++	return slotRatesFrom(bp, minRarity, candidates, gacha.Rates().Tiers())
++}
++
++func slotRatesFrom(bp *masterdata.BannerPool, minRarity int32, candidates []masterdata.GachaPoolItem, tiers []gacha.RateTier) []itemRate {
+ 	type key struct{ t, id int32 }
+ 	var high []gacha.RateTier
+-	for _, t := range gacha.Rates().Tiers() {
++	for _, t := range tiers {
+ 		if t.RarityType >= minRarity {
+ 			high = append(high, t)
+ 		}
+@@ -383,6 +387,12 @@
+ 	if bunkerHolder != nil {
+ 		c := bunkerHolder.Get()
+ 		entry, _ = resolveGachaId(c.GachaEntries, int32(id))
++		if entry != nil && entry.JapaneseCampaign {
++			w.Header().Set("Cache-Control", "no-store")
++			if !gachaActiveAt(*entry, gametime.NowMillis()) {
++				entry = nil
++			}
++		}
+ 		if c.GachaPool != nil && entry != nil {
+ 			bp = c.GachaPool.BannerPools[entry.GachaId]
+ 			pool = c.GachaPool
+@@ -410,6 +420,9 @@
+ 		return
+ 	}
+ 	title := masterdata.SummonTitle(entry.BannerAssetName)
++	if entry.JapaneseCampaign {
++		title, _, _ = masterdata.JapaneseTerms(*entry)
++	}
+ 	if title == "" {
+ 		title = t.text("gacha.title." + entry.BannerAssetName)
+ 	}
+@@ -427,7 +440,19 @@
+ 	if _, _, ok := masterdata.EventSummonFor(entry.GachaId); ok {
+ 		period = eventPeriodHTML(words, masterdata.EventSummonRuns(entry.GachaId), gametime.NowMillis())
+ 	}
++	var names campaignNames
++	if entry.JapaneseCampaign {
++		period = "" // permanent Content windows are not historical start dates
++		names = campaignNames{}
++	}
+ 	fmt.Fprintf(&b, "<h1>%s</h1>%s", esc(title), period)
++	if entry.JapaneseCampaign {
++		_, note, cycles := masterdata.JapaneseTerms(*entry)
++		fmt.Fprintf(&b, "<p>JP only</p><p>%s</p>", esc(note))
++		if cycles > 0 {
++			fmt.Fprintf(&b, "<p>Cycle limit · %d</p>", cycles)
++		}
++	}
+ 	b.WriteString(summonNoticeHTML(words, lang, *entry))
+ 
+ 	if len(entry.PricePhases) > 0 {
+@@ -438,8 +463,14 @@
+ 				label = words.T("ingame.summons.step", map[string]string{"step": words.Number(int64(p.StepNumber)), "draws": label})
+ 			}
+ 			note := ""
++			if entry.JapaneseCampaign && p.FixedCount > 0 {
++				p.FixedRarityMin = slotMin(p)
++			}
+ 			if p.FixedCount > 0 && p.FixedRarityMin > 0 {
+ 				note = "<br><span class=k>" + escText.Replace(words.Count("ingame.summons.guaranteed", int64(p.FixedCount), map[string]string{"rarity": stars(p.FixedRarityMin)})) + "</span>"
++			}
++			if entry.JapaneseCampaign {
++				note += japaneseBonuses(t, p, names)
+ 			}
+ 			if p.LimitExecCount > 0 {
+ 				note += "<br><span class=k>" + escText.Replace(words.Count("ingame.summons.up_to", int64(p.LimitExecCount), nil)) + "</span>"
+@@ -509,6 +540,12 @@
+ 
+ 	if bp == nil {
+ 		b.WriteString("<p>" + say("ingame.summons.own_list", nil) + "</p></body></html>")
++		writeHTML(w, b.String())
++		return
++	}
++	if entry.JapaneseCampaign {
++		writeJapaneseRates(&b, t, entry, bp, pool, names)
++		b.WriteString("</body></html>")
+ 		writeHTML(w, b.String())
+ 		return
+ 	}
+--- a/bunker_gacha_page.go
++++ b/bunker_gacha_page.go
+@@ -13,6 +13,9 @@
+ // (Pod Programs > Summon rates), so what it shows is what draws use. Its words
+ // follow the active pack on an English client, as the summon details do.
+ func serveGachaRatePage(w http.ResponseWriter, r *http.Request) {
++	if serveJapanesePage(w, r, nil) {
++		return
++	}
+ 	words := bunkertext.For(clientLanguage(r.URL.Path))
+ 	c := gacha.Rates()
+ 	pct := func(x float64) string {
+@@ -38,6 +41,7 @@
+ 	if c.StepUpBoost {
+ 		b.WriteString("<p>" + say(words, "ingame.rates.step_up", nil) + "</p>")
+ 	}
++	japaneseRateLinks(&b, r)
+ 	b.WriteString("<p>" + say(words, "ingame.rates.set_in", nil) + "</p></body></html>")
+ 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+ 	w.WriteHeader(http.StatusOK)
+--- a/bunker_notices.go
++++ b/bunker_notices.go
+@@ -41,6 +41,7 @@
+ 	files  map[string]*zip.File
+ 	list   []*notice
+ 	byID   map[int32]*notice
++	jpOnly map[int32]*notice // opt-in articles keyed by summon ID, never replayed
+ 	gacha  map[int32]int32   // summon -> its notice
+ 	summon map[int32][]int32 // notice -> its summons
+ 	linked map[int32][]int32 // notice -> summons the catalog links to it (LinkSummons)
+@@ -68,6 +69,7 @@
+ 	Postscript int64  `json:"postscript"`
+ 	Thumb      string `json:"thumb"`
+ 	Body       string `json:"body"`
++	Asset      string `json:"asset"`
+ }
+ 
+ // UseCalendar sets the calendar's offset and the original-dates view offset
+@@ -196,6 +198,7 @@
+ 	}
+ 	var index struct {
+ 		Notices []*notice        `json:"notices"`
++		JPOnly  []*notice        `json:"jpOnly"`
+ 		Gacha   map[string]int32 `json:"gacha"`
+ 	}
+ 	if f := files["notices.json"]; f != nil {
+@@ -227,6 +230,12 @@
+ 	for _, ids := range s.summon {
+ 		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+ 	}
++	s.jpOnly = make(map[int32]*notice, len(index.JPOnly))
++	for _, n := range index.JPOnly {
++		if n != nil && n.Id > japaneseInfoBase && n.Type == 3 && n.Publish == 0 && s.byID[n.Id] == nil {
++			s.jpOnly[n.Id-japaneseInfoBase] = n
++		}
++	}
+ 	s.loaded = true
+ 	log.Printf("[Notices] %d notices from %s", len(s.list), s.path)
+ 	return true
+@@ -284,6 +293,9 @@
+ 	}
+ 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+ 	w.Header().Set("Cache-Control", "no-store")
++	if serveJapanesePage(w, r, s) {
++		return
++	}
+ 	words := bunkertext.For(noticeLanguage(r.URL.Path))
+ 	if !s.load() {
+ 		w.Write([]byte(noticePage(words, words.T("ingame.notices.title", nil), `<p class="empty">`+say(words, "ingame.notices.not_included", nil)+`</p>`)))
+@@ -377,6 +389,9 @@
+ // dateHTML is the notice's date (and postscript, once now in the live
+ // service's dates has reached it), each moved by shown to the date the game shows.
+ func dateHTML(words *bunkertext.Texts, n *notice, now int64, shown func(int64) int64) string {
++	if n.Id > japaneseInfoBase && n.Publish == 0 && n.Asset != "" {
++		return "JP only"
++	}
+ 	s := `<time data-ms="` + strconv.FormatInt(shown(n.Publish), 10) + `"></time>`
+ 	if n.Postscript > 0 && n.Postscript <= now {
+ 		const slot = "\x00"
+@@ -415,15 +430,19 @@
+ 	var b strings.Builder
+ 	b.WriteString(tabsHTML(words, tab))
+ 	b.WriteString(`<main class="list">`)
++	news, hide := s.japaneseNews(tab)
+ 	var visible []*notice
+ 	for _, n := range s.list {
++		if hide[n.Id] {
++			continue
++		}
+ 		if n.Publish <= now && (noticeTabs[tab].types == nil || noticeTabs[tab].types[n.Type]) {
+ 			visible = append(visible, n)
+ 		}
+ 	}
+ 	sort.SliceStable(visible, func(i, j int) bool { return visible[i].sortTime(now) > visible[j].sortTime(now) })
+ 	shown := 0
+-	for _, n := range visible {
++	for _, n := range append(news, visible...) {
+ 		shown++
+ 		thumb := ""
+ 		if n.Thumb != "" {
+@@ -449,12 +468,17 @@
+ 		w.Write([]byte(noticePage(words, words.T("ingame.notices.title", nil), tabsHTML(words, tab)+`<main><a class="back" href="?tab=`+noticeTabs[tab].key+`" aria-label="`+say(words, "ingame.notices.back", nil)+`"></a><p class="empty">`+say(words, "ingame.notices.unavailable", nil)+`</p></main>`)))
+ 		return
+ 	}
++	s.mu.Lock()
++	summons := append(append([]int32(nil), s.summon[n.Id]...), s.linked[n.Id]...)
++	s.mu.Unlock()
++	s.renderNotice(w, words, lang, tab, n, summons)
++}
++
++func (s *Notices) renderNotice(w http.ResponseWriter, words *bunkertext.Texts, lang string, tab int, n *notice, summons []int32) {
++	now := s.original()
+ 	// Bunker's Summons Details (costs, exchange, pool) for the summons this notice announced.
+ 	var details strings.Builder
+ 	shown := map[int32]bool{}
+-	s.mu.Lock()
+-	summons := append(append([]int32(nil), s.summon[n.Id]...), s.linked[n.Id]...)
+-	s.mu.Unlock()
+ 	for _, g := range summons {
+ 		if shown[g] {
+ 			continue
+@@ -626,6 +650,13 @@
+ 	if !s.load() {
+ 		return ""
+ 	}
++	if id > japaneseInfoBase && s.jpOnly[id-japaneseInfoBase] != nil && bunkerHolder != nil {
++		if entry := findCatalogEntry(bunkerHolder.Get().GachaEntries, id-japaneseInfoBase); entry != nil {
++			if article := s.japaneseNotice(*entry); article != nil {
++				return article.Title
++			}
++		}
++	}
+ 	if n := s.byID[id]; n != nil {
+ 		return n.Title
+ 	}
+@@ -634,6 +665,9 @@
+ 
+ // summonNotice is the notice id the game opens from a summon's page.
+ func summonNotice(entry store.GachaCatalogEntry) int32 {
++	if entry.JapaneseCampaign {
++		return japaneseInfoBase + entry.GachaId
++	}
+ 	if entry.InformationId != 0 {
+ 		return entry.InformationId
+ 	}

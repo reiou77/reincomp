@@ -1,0 +1,366 @@
+--- a/gacha.go
++++ b/gacha.go
+@@ -5,6 +5,7 @@
+ 	"sort"
+ 	"strings"
+ 
++	"lunar-tear/server/internal/gametime"
+ 	"lunar-tear/server/internal/model"
+ 	"lunar-tear/server/internal/store"
+ 	"lunar-tear/server/internal/utils"
+@@ -147,7 +148,7 @@
+ 		special := specialSummons[gachaId]
+ 		start, end := b.StartDatetime, b.EndDatetime
+ 		if lead, ok := parkedReruns[gachaId]; ok && hasMedal {
+-			start, end = medal.AutoConvertDatetime-lead, medal.AutoConvertDatetime-rerunEndBeforeConvert
++			start, end = rerunWindow(start, end, medal.AutoConvertDatetime, lead, gametime.CurrentCalendar() != nil)
+ 		}
+ 
+ 		entry := store.GachaCatalogEntry{
+--- a/bunker_content_summons.go
++++ b/bunker_content_summons.go
+@@ -77,8 +77,9 @@
+ 
+ type contentChoice struct {
+ 	Summons struct {
+-		Mode string  `json:"mode"`
+-		Open []int32 `json:"open"`
++		Mode     string  `json:"mode"`
++		Open     []int32 `json:"open"`
++		Japanese []int32 `json:"japanese"`
+ 	} `json:"summons"`
+ }
+ 
+@@ -164,12 +165,12 @@
+ }
+ 
+ // offeredHomes is the home banners' summons the server can show with the
+-// calendar off, whatever the patcher did with their ends: all but those that
+-// start later (159 and 414, whose only banner rows are parked in 2099).
++// calendar off. The patcher leaves the parked start on a closed rerun.
+ func offeredHomes(entries []store.GachaCatalogEntry, dataIds, bannered map[int32]bool, now int64) []int32 {
+ 	out := []int32{}
+ 	for _, e := range entries {
+-		if e.GachaLabelType == model.GachaLabelPremium && dataIds[e.GachaId] && bannered[e.GachaId] && e.StartDatetime <= now {
++		_, rerun := parkedReruns[e.GachaId]
++		if e.GachaLabelType == model.GachaLabelPremium && dataIds[e.GachaId] && bannered[e.GachaId] && (e.StartDatetime <= now || (rerun && e.EndDatetime == patcherExpiry)) {
+ 			out = append(out, e.GachaId)
+ 		}
+ 	}
+@@ -292,8 +293,12 @@
+ 	return c, true
+ }
+ 
+-func writeSummonList(path string, items []summonListItem, homes, paid []int32) error {
+-	return writeContentJSON(path, map[string]any{"summons": items, "homes": homes, "paid": paid})
++func writeSummonList(path string, items []summonListItem, homes, paid []int32, offers []japaneseOffer) error {
++	data := map[string]any{"summons": items, "homes": homes, "paid": paid}
++	if len(offers) != 0 {
++		data["japanese"] = offers
++	}
++	return writeContentJSON(path, data)
+ }
+ 
+ func writeContentJSON(path string, value any) error {
+@@ -309,12 +314,13 @@
+ }
+ 
+ type summonDetail struct {
+-	Asset    string       `json:"asset"`
+-	Medal    int32        `json:"medal,omitempty"`
+-	Costumes []int32      `json:"costumes,omitempty"`
+-	Weapons  []int32      `json:"weapons,omitempty"`
+-	Only     bool         `json:"only,omitempty"`
+-	Draws    []summonDraw `json:"draws,omitempty"`
++	Asset    string          `json:"asset"`
++	Medal    int32           `json:"medal,omitempty"`
++	Costumes []int32         `json:"costumes,omitempty"`
++	Weapons  []int32         `json:"weapons,omitempty"`
++	Only     bool            `json:"only,omitempty"`
++	Draws    []summonDraw    `json:"draws,omitempty"`
++	Pairs    map[int32]int32 `json:"pairs,omitempty"`
+ }
+ 
+ type summonDraw struct {
+@@ -341,6 +347,10 @@
+ 		}
+ 		d := summonDetail{Asset: e.BannerAssetName, Medal: e.MedalConsumableItemId}
+ 		fs := pool.FeaturedByGacha[e.GachaId]
++		if e.JapaneseCampaign && pool.BannerPools[e.GachaId] != nil && len(japaneseById[e.GachaId].Selection) != 0 {
++			d.Only = true
++			fs.Costumes = pool.BannerPools[e.GachaId].CostumesByRarity[model.RaritySSRare]
++		}
+ 		if bp := pool.BannerPools[e.GachaId]; bp != nil && onlyLineups[e.GachaId] {
+ 			// applyOnlyLineups leaves the standard pool alone if no
+ 			// featured costume reaches four stars.
+@@ -355,6 +365,16 @@
+ 		for _, it := range fs.Costumes {
+ 			d.Costumes = append(d.Costumes, it.PossessionId)
+ 		}
++		// Include the actual draw pairings for notice artwork. A featured
++		// weapon on the same banner need not belong to its featured costume.
++		if e.JapaneseCampaign && len(d.Costumes) != 0 {
++			d.Pairs = make(map[int32]int32, len(d.Costumes))
++			for _, id := range d.Costumes {
++				if weapon := pool.CostumeWeaponMap[id]; weapon != 0 {
++					d.Pairs[id] = weapon
++				}
++			}
++		}
+ 		for _, it := range fs.Weapons {
+ 			d.Weapons = append(d.Weapons, it.PossessionId)
+ 		}
+@@ -372,6 +392,17 @@
+ 				s.Guarantee = rule.Guar
+ 			}
+ 			d.Draws = append(d.Draws, s)
++		}
++		if e.JapanesePreview {
++			// Project the optional lineup into Content only. Do not change
++			// native dates, the draw pool or phase rules on an original master.
++			r := japaneseById[e.GachaId]
++			d.Costumes, d.Weapons = nil, pool.japaneseWeapons(r.Pickup)
++			for i, draw := range d.Draws {
++				if r.Guarantee != "" && draw.Fixed == 1 && draw.Stars == 4 {
++					d.Draws[i].Guarantee = r.Guarantee
++				}
++			}
+ 		}
+ 		out[e.GachaId] = d
+ 	}
+@@ -399,17 +430,31 @@
+ 	if !calendarOn {
+ 		// Content is chosen with the calendar off; its list is what that shows.
+ 		list := summonList(entries, governed, twinsOfHomeBanners(file, dataIds, bannered), firstRuns(entries, file))
+-		if err := writeSummonList(filepath.Join(dir, summonListFileName), list, offeredHomes(entries, dataIds, bannered, now), paidOnly(entries)); err != nil {
++		homes := offeredHomes(entries, dataIds, bannered, now)
++		list, homes = listJapanese(list, homes, file.Japanese)
++		if err := writeSummonList(filepath.Join(dir, summonListFileName), list, homes, paidOnly(entries), file.Japanese); err != nil {
+ 			log.Printf("content: summon list: %v", err)
+ 		}
+ 	}
+ 	choice, ok := readContentChoice(filepath.Join(dir, contentFileName))
+-	if !ok || !choice.limits() {
++	if !patched {
++		// Publish previews for a first-time user, but never honor a stale
++		// selection on a pristine master. Existing rows retain their dates.
++		selectJapanese(entries, file.Japanese, contentChoice{}, true)
++		if ok && choice.limits() {
++			log.Printf("content: %s left alone: the game data is not Content's", contentFileName)
++		}
+ 		return entries
+ 	}
+-	if !patched {
+-		log.Printf("content: %s left alone: the game data is not Content's", contentFileName)
+-		return entries
+-	}
+-	return applyContentSummons(entries, governed, choice, calendarOn, now)
+-}
++	if !ok {
++		choice = contentChoice{}
++	}
++	if choice.limits() {
++		entries = applyContentSummons(entries, governed, choice, calendarOn, now)
++	}
++	if !calendarOn {
++		selectJapanese(entries, file.Japanese, choice, false)
++		checkRerunExchanges(entries, now)
++	}
++	return entries
++}
+--- a/bunker_summon_rules.go
++++ b/bunker_summon_rules.go
+@@ -248,6 +248,7 @@
+ 		entries[i].PromotionItems = cards
+ 	}
+ 	applyArtCards(entries, artCards, pool)
++	pool.regionalPanels(entries)
+ 	if gametime.CurrentCalendar() == nil {
+ 		writeSummonDetails(entries, pool)
+ 	}
+@@ -374,6 +375,7 @@
+ }
+ 
+ type summonRulesFile struct {
++	Japanese []japaneseOffer
+ 	Rules    map[int32]summonRule
+ 	New      []newSummon
+ 	ArtCards map[int32][]int32
+@@ -424,6 +426,8 @@
+ 	for _, e := range entries {
+ 		dataIds[e.GachaId] = true
+ 	}
++	// Rules may change on a Content rebuild or a region/calendar switch.
++	phaseRules = make(map[int32]PhaseRule)
+ 	entries = applySummonRules(entries, file.Rules)
+ 	artCards = file.ArtCards
+ 	weaponLineups = newWeaponLineups(file, entries)
+@@ -441,6 +445,7 @@
+ 		log.Printf("summon rules: medals: %v", err)
+ 	}
+ 	calendarOn := gametime.CurrentCalendar() != nil
++	prepareJapanese(&file, entries, calendarOn)
+ 	entries = applyNoticeWindows(entries, file.Rules, gametime.CalendarOffset(), calendarOn)
+ 	entries = addNewSummonsFor(entries, file, gametime.CalendarOffset(), calendarOn)
+ 	entries = withoutFalseSales(AddEventSummons(entries))
+--- a/gacha_pool.go
++++ b/gacha_pool.go
+@@ -24,6 +24,10 @@
+ }
+ 
+ type BannerPool struct {
++	// The Water campaigns have no 4-star character tier. Weapon groups
++	// for one guaranteed slot are independent of the rest of the pool.
++	WeaponsOnlyFour bool
++	FixedWeapons    []GachaPoolItem
+ 	CostumesByRarity map[int32][]GachaPoolItem
+ 	WeaponsByRarity  map[int32][]GachaPoolItem
+ 	Featured         []GachaPoolItem
+@@ -419,6 +423,7 @@
+ }
+ 
+ func (pool *GachaCatalog) BuildBannerPools(entries []store.GachaCatalogEntry) {
++	pool.regionalFeatured(entries)
+ 	pool.BannerPools = make(map[int32]*BannerPool)
+ 	for _, entry := range entries {
+ 		fs, hasFeatured := pool.FeaturedByGacha[entry.GachaId]
+@@ -449,6 +454,7 @@
+ 			Featured:         allFeatured,
+ 		}
+ 	}
++	pool.regionalPools(entries)
+ 	log.Printf("[GachaPool] banner pools: %d banners built from standard pool + per-banner featured", len(pool.BannerPools))
+ }
+ 
+--- a/types.go
++++ b/types.go
+@@ -1103,6 +1103,8 @@
+ }
+ 
+ type GachaCatalogEntry struct {
++	JapanesePreview  bool `json:"-"` // first-run picker only, never affects native draws
++	JapaneseCampaign bool `json:"-"` // desktop Global Content only, never derived from the ID alone
+ 	BoxContents                []GachaBoxContent // box summons: what one box holds
+ 	GachaId                    int32
+ 	GachaLabelType             int32
+--- a/draw.go
++++ b/draw.go
+@@ -33,7 +33,7 @@
+ 
+ func DrawPremium(bp *masterdata.BannerPool, count int, fixedRarityMin int32, fixedCount int, rateMultiplier float64) []DrawnItem {
+ 	result := make([]DrawnItem, 0, count)
+-	rates := adjustRates(Rates().Tiers(), rateMultiplier)
++	rates := BannerTiers(bp, rateMultiplier)
+ 	totalWeight := 0
+ 	for _, r := range rates {
+ 		totalWeight += r.Weight
+@@ -102,6 +102,20 @@
+ 	IsTarget       bool
+ }
+ 
++// BannerTiers is shared by actual draws and the per-phase details page.
++// Transfer the character share instead of rolling from an empty tier.
++func BannerTiers(bp *masterdata.BannerPool, multiplier float64) []RateTier {
++	tiers := adjustRates(Rates().Tiers(), multiplier)
++	if bp.WeaponsOnlyFour {
++		for i := range tiers {
++			if tiers[i].RarityType == model.RaritySSRare {
++				tiers[i].PossessionType = int32(model.PossessionTypeWeapon)
++			}
++		}
++	}
++	return tiers
++}
++
+ func adjustRates(base []RateTier, multiplier float64) []RateTier {
+ 	if multiplier == 1.0 || multiplier == 0 {
+ 		return base
+--- a/bunker_guarantee.go
++++ b/bunker_guarantee.go
+@@ -51,6 +51,14 @@
+ 
+ func guaranteeCandidates(bp *masterdata.BannerPool, pool *masterdata.GachaCatalog, rule masterdata.PhaseRule) []masterdata.GachaPoolItem {
+ 	g := rule.Guar
++	if len(bp.FixedWeapons) > 0 && strings.HasPrefix(g, "r4w") {
++		if _, name, ok := strings.Cut(g, ":"); ok {
++			if elem, ok := masterdata.ElementByName(name); ok {
++				return ofElement(bp.FixedWeapons, elem)
++			}
++		}
++		return bp.FixedWeapons
++	}
+ 	ssrCostumes := bp.CostumesByRarity[model.RaritySSRare]
+ 	var featured []masterdata.GachaPoolItem
+ 	for _, f := range bp.Featured {
+--- a/handler.go
++++ b/handler.go
+@@ -59,6 +59,15 @@
+ 	phase, err := findPhase(entry, phaseId)
+ 	if err != nil {
+ 		return nil, err
++	}
++
++	// Each Japanese option prices one execution with its own guarantee,
++	// extras and cycle limit. Reject batch requests before charging gems.
++	if entry.JapaneseCampaign {
++		_, _, limit := masterdata.JapaneseTerms(entry)
++		if phase.PhaseId != phaseId || execCount != 1 || (limit > 0 && user.Gacha.BannerStates[entry.GachaId].LoopCount >= limit) {
++			return nil, fmt.Errorf("gacha %d: invalid execution or cycle limit reached", entry.GachaId)
++		}
+ 	}
+ 
+ 	// A multi-step summon draws only its current step.
+@@ -128,7 +137,11 @@
+ 		}
+ 	}
+ 	if !prizeBox && !isEventBox {
+-		h.applyNoDuplicateFourStar(user, entry, items)
++		if entry.JapaneseCampaign && ruled && phase.FixedCount > 0 {
++			h.applyJapaneseNoDuplicateFourStar(user, entry, items, rule, int(phase.FixedCount))
++		} else {
++			h.applyNoDuplicateFourStar(user, entry, items)
++		}
+ 	}
+ 
+ 	if entry.GachaModeType == model.GachaModeStepup {
+--- a/bunker_mods.go
++++ b/bunker_mods.go
+@@ -29,7 +29,23 @@
+ 	swapDuplicateFourStars(user, items, bp, rand.Intn)
+ }
+ 
++// Keep the guarantee when swapping duplicates. A Holiday Fire slot can
++// only swap for another eligible Fire weapon. If the player already owns
++// all of those weapons the original result is left alone.
++func (h *GachaHandler) applyJapaneseNoDuplicateFourStar(user *store.UserState, entry store.GachaCatalogEntry, items []DrawnItem, rule masterdata.PhaseRule, fixed int) {
++	if entry.GachaLabelType != model.GachaLabelPremium || !mods.Get().NoDuplicateFourStar {
++		return
++	}
++	bp := h.Pool.BannerPools[entry.GachaId]
++	allowed := guaranteeCandidates(bp, h.Pool, rule)
++	swapFourStarSlots(user, items, bp, rand.Intn, fixed, allowed)
++}
++
+ func swapDuplicateFourStars(user *store.UserState, items []DrawnItem, bp *masterdata.BannerPool, intn func(int) int) {
++	swapFourStarSlots(user, items, bp, intn, 0, nil)
++}
++
++func swapFourStarSlots(user *store.UserState, items []DrawnItem, bp *masterdata.BannerPool, intn func(int) int, fixed int, allowed []masterdata.GachaPoolItem) {
+ 	owned := map[int32]map[int32]bool{
+ 		int32(model.PossessionTypeCostume): {},
+ 		int32(model.PossessionTypeWeapon):  {},
+@@ -50,9 +66,13 @@
+ 			if it.PossessionType == int32(model.PossessionTypeWeapon) {
+ 				pool = bp.WeaponsByRarity[model.RaritySSRare]
+ 			}
++			constrained := i >= len(items)-fixed && len(allowed) != 0
++			if constrained {
++				pool = allowed
++			}
+ 			var missing []masterdata.GachaPoolItem
+ 			for _, p := range pool {
+-				if !have[p.PossessionId] {
++				if !have[p.PossessionId] && (!constrained || it.PossessionType == p.PossessionType) {
+ 					missing = append(missing, p)
+ 				}
+ 			}

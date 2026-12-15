@@ -1,0 +1,64 @@
+{
+  "limited_04": {
+    "snapshot": "20210323114429.bin.e",
+    "sha256": "8b324077344a1cfb1c9d3424d1d7363f29a4b97676a966f7a95f1725f96c3c23",
+    "chapter": 300,
+    "event": "Variation: Aurora Dynast",
+    "currency": 1007,
+    "costumes": [35003, 25001],
+    "weapons": {
+      "250071": [2, 3, 4, 5, 8],
+      "250141": [1, 2, 3, 4, 6],
+      "340031": [1, 2, 3, 4, 6],
+      "350041": [3, 4, 5, 6, 10],
+      "350061": [3, 4, 5, 6, 10]
+    }
+  },
+  "limited_05": {
+    "snapshot": "20210426204549.bin.e",
+    "sha256": "de328931b4ff9e5d2c05353e33f31d82ff5842c7b9d9d733fe3e11d52460b042",
+    "chapter": 301,
+    "event": "Variation: Blazing Resentful Witch",
+    "currency": 6001,
+    "costumes": [32003],
+    "weapons": {
+      "220041": [1, 4, 6, 8, 12],
+      "220071": [1, 3, 5, 7, 10],
+      "310131": [1, 3, 5, 7, 10],
+      "320111": [2, 5, 8, 11, 15],
+      "320121": [2, 5, 8, 11, 15]
+    }
+  },
+  "limited_10": {
+    "snapshot": "20210415223502.bin.e",
+    "sha256": "94a3626d4490a2d7832994bf6380365edb72c2f13c9811a784b43cd343c9096a",
+    "chapter": 503,
+    "event": "Record: Valley of Light",
+    "currency": 11,
+    "costumes": [33002, 23001],
+    "character": 1006,
+    "exchange": {"shopItem": 1000001, "costume": 22003, "weapon": 220061, "globalCurrency": 206},
+    "weapons": {
+      "220061": [1, 3, 5, 7, 10],
+      "230021": [1, 4, 6, 8, 12],
+      "330011": [2, 5, 8, 11, 15],
+      "330051": [2, 5, 8, 11, 15]
+    }
+  },
+  "limited_30": {
+    "snapshot": "20210507185419.bin.e",
+    "sha256": "f43e4727dc574acf5dc1d350cc23c2cab9f295cdbdd156c9619868332259510a",
+    "chapter": 505,
+    "event": "Record: City of Discontent",
+    "currency": 12,
+    "costumes": [34003],
+    "character": 1007,
+    "exchange": {"shopItem": 600201, "costume": 25003, "weapon": 250151, "globalCurrency": 212},
+    "weapons": {
+      "240041": [1, 4, 6, 8, 12],
+      "250151": [1, 3, 5, 7, 10],
+      "340061": [2, 5, 8, 11, 15],
+      "340161": [2, 5, 8, 11, 15]
+    }
+  }
+}

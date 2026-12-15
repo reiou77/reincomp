@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -119,6 +120,18 @@ def prepare_story_challenges(app):
     shutil.copy2(NATIVE/'migrate_story_enemies.py', app)
 
 
+def prepare_desktop_app(app):
+    prepare_story_challenges(app)
+    summons = NATIVE/'summons'
+    picker = [app/'android_content.py', app/'bunker_content.py',
+              app/'web/static/js/content.js', app/'web/static/css/content.css', app/'web/templates/patcher.html']
+    if 'def japanese_campaigns(' not in picker[0].read_text(encoding='utf-8'):
+        with tempfile.TemporaryDirectory() as scratch:
+            for original, patched in patched_sources(picker, summons/'picker.patch', Path(scratch)).items():
+                shutil.copyfile(patched, original)
+    shutil.copyfile(summons/'japanese.json', app/'desktop_japanese.json')
+
+
 def prepare_windows_pod_files(pods, bunker, offline=False):
     from webview2 import bootstrapper
     bootstrapper(pods, offline=offline)
@@ -127,7 +140,7 @@ def prepare_windows_pod_files(pods, bunker, offline=False):
     app = pods/'app'
     shutil.copytree(bunker/'android/app/src/main/python', app, dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns('__pycache__', '*.py[co]'))
-    prepare_story_challenges(app)
+    prepare_desktop_app(app)
     version = pods/'VERSION'
     with version.open('rb') as stream:
         previous = stream.readline()
@@ -184,7 +197,7 @@ def quest_overlay(source, work):
     if 'h.Config.QuestMissionBigWinBonusPower' not in missions.read_text(encoding='utf-8'):
         files = [internal/'masterdata/config.go', internal/'masterdata/quest.go',
                  missions, quests/'quest_mission_test.go']
-        replacements = patched_go_files(files, NATIVE/'force-bonus.patch', work/'force-bonus-overlay')
+        replacements = patched_sources(files, NATIVE/'force-bonus.patch', work/'force-bonus-overlay')
         replacements[quests/'force_bonus_test.go'] = NATIVE/'tests/force_bonus_test.go'
 
     # Bunker 1.17.3 leaves the Cage active when the first scene after a
@@ -193,6 +206,29 @@ def quest_overlay(source, work):
     scene = quests/'scene.go'
     if 'if user.PortalCageStatus.IsCurrentProgress && !user.MainQuest.SavedContext.Active' not in scene.read_text(encoding='utf-8'):
         replacements[scene] = patched_go_file(scene, NATIVE/'cage-exit.patch', work/'cage-overlay')
+    return replacements
+
+
+def server_overlay(source, work):
+    """Shared desktop changes to the pinned Bunker server."""
+    replacements = quest_overlay(source, work)
+    summons = NATIVE/'summons'
+    master = (source/'internal/masterdata').resolve()
+    originals = [master/name for name in ('gacha.go', 'bunker_content_summons.go',
+                                           'bunker_summon_rules.go', 'gacha_pool.go')]
+    originals += [master.parent/name for name in ('store/types.go', 'gacha/draw.go',
+                                                  'gacha/bunker_guarantee.go', 'gacha/handler.go',
+                                                  'gacha/bunker_mods.go')]
+    replacements.update(patched_sources(originals, summons/'catalog.patch', work/'catalog-overlay'))
+    replacements[master.parent/'gacha/desktop_slots_test.go'] = summons/'slots_test.go'
+    service = master.parent/'service'
+    draws = [service/name for name in ('gacha.go', 'bunker_gacha_details.go',
+                                        'bunker_gacha_page.go', 'bunker_notices.go')]
+    replacements.update(patched_sources(draws, summons/'draw.patch', work/'draw-overlay'))
+    replacements[service/'desktop_regional_details.go'] = summons/'details.go'
+    replacements[service/'desktop_summons_test.go'] = summons/'service_test.go'
+    for name in ('reruns.go', 'reruns_test.go', 'japanese.go', 'japanese.json', 'japanese_test.go'):
+        replacements[master/('desktop_'+name)] = summons/name
     return replacements
 
 
@@ -207,7 +243,8 @@ def build_windows_server(go, source, work, destination, env):
     portraits = (work/'windows-notice-images.go').resolve()
     portraits.write_text(pages.replace(category, category+'|companion'), encoding='utf-8')
     details = web.with_name('bunker_gacha_details.go')
-    summon_details = patched_go_file(details, NATIVE/'desktop-consumables.patch', work/'summons-overlay')
+    shared = server_overlay(source, work)
+    summon_details = patched_go_file(shared[details], NATIVE/'desktop-consumables.patch', work/'summons-overlay')
     octo = (source/'internal/service/octo.go').resolve()
     static_pages = patched_go_file(octo, NATIVE/'desktop-static-pages.patch', work/'web-overlay')
     list_bin = web.with_name('listbin.go')
@@ -215,7 +252,7 @@ def build_windows_server(go, source, work, destination, env):
     mobile = (source/'mobile/server.go').resolve()
     notice_delivery = patched_go_file(mobile, NATIVE/'notice-delivery.patch', work/'web-overlay')
     overlay = windows_archive_overlay(source, work, {
-        **quest_overlay(source, work),
+        **shared,
         web: portraits,
         details: summon_details, web.with_name('desktop_consumables.go'): NATIVE/'server/desktop_consumables.go',
         web.with_name('desktop_consumables_test.go'): NATIVE/'tests/desktop_consumables_test.go',
@@ -232,10 +269,10 @@ def build_windows_server(go, source, work, destination, env):
 
 
 def patched_go_file(original, patch, scratch):
-    return patched_go_files([original], patch, scratch)[original]
+    return patched_sources([original], patch, scratch)[original]
 
 
-def patched_go_files(originals, patch, scratch):
+def patched_sources(originals, patch, scratch):
     scratch = scratch.resolve()
     scratch.mkdir(parents=True, exist_ok=True)
     patched = {original: scratch/original.name for original in originals}

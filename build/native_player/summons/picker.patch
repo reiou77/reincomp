@@ -1,0 +1,708 @@
+--- a/android_content.py
++++ b/android_content.py
+@@ -67,6 +67,39 @@
+ def has_summon_list():
+     """Deployment writes the server's additional summons beside this save."""
+     return _server_list() is not None
++
++
++def japanese_campaigns():
++    """Picker key -> destination, validated against this master and server.
++
++    Global and JP reuse the same three home IDs. A cached server response
++    must not make a native summon on the JP master optional after a region switch.
++    Keep existing choices across an update while the server list is missing.
++    """
++    rows = {r.get("MomBannerId"): r for r in _table("MomBanner")}
++
++    def matches(home, destination, asset):
++        row = rows.get(home, {})
++        return (row.get("DestinationDomainType") == GACHA_DOMAIN and
++                row.get("DestinationDomainId") == destination and row.get("BannerAssetName") == asset)
++
++    if not matches(32, 34, "limited_34"):
++        return {}
++    rules = runtime.read_json(Path(__file__).with_name("desktop_japanese.json"))
++    if not rules:
++        return {}
++    listed = _server_list()
++    offers = (listed or {}).get("japanese")
++    result = {}
++    for offer in rules:
++        home, dest, asset = offer.get("home"), offer["id"], offer["asset"]
++        if listed is not None and not any(isinstance(r, dict) and
++                (r.get("home"), r.get("id"), r.get("asset")) == (home, dest, asset)
++                for r in (offers if isinstance(offers, list) else [])):
++            continue
++        if not home or matches(home, dest, asset):
++            result[home or SUMMON_KEY + dest] = dest
++    return result
+ 
+ 
+ def home_summons(cfg, *, opening_all=False):
+@@ -91,6 +124,7 @@
+         # real gacha home then. Only the server decides which are selectable.
+         offered = {r["DestinationDomainId"] for r in banners.values()
+                    if isinstance(r.get("DestinationDomainId"), int) and r["DestinationDomainId"] > 0}
++    japanese = japanese_campaigns()
+     permanent = set(ids(cfg, "GACHA_EVENT"))
+     known = [banners[item] for item, _, _ in found if item in banners]
+     links = {r.get("DestinationDomainId") for r in known}
+@@ -99,7 +133,8 @@
+         item, link, art = row.get("MomBannerId"), row.get("DestinationDomainId"), row.get("BannerAssetName")
+         if (row.get("DestinationDomainType") != GACHA_DOMAIN or link not in offered or link in links or item in permanent
+                 or not art or art in arts or not isinstance(item, int) or not 0 < item < SUMMON_KEY
+-                or (row.get("StartDatetime") or 0) >= FAR_FUTURE):
++                or (item in japanese and opening_all)
++                or ((row.get("StartDatetime") or 0) >= FAR_FUTURE and item not in japanese)):
+             continue
+         found.append((item, 0, 0))
+         links.add(link)
+@@ -123,6 +158,8 @@
+     if listed is None:
+         return None
+     items = listed["summons"]
++    optional = japanese_campaigns()
++    reserved = {r.get("id") for r in listed.get("japanese") or [] if isinstance(r, dict) and not r.get("home")}
+     banners = {r.get("MomBannerId"): r for r in _table("MomBanner")}
+     homes = [banners[item] for item, _, _ in home_summons(cfg) if item in banners]
+     gachas = {r.get("DestinationDomainId") for r in homes}
+@@ -131,6 +168,8 @@
+     for item in items:
+         gacha = item.get("id") if isinstance(item, dict) else None
+         if not isinstance(gacha, int) or not 0 < gacha < SUMMON_KEY or gacha in seen:
++            continue
++        if gacha in reserved and SUMMON_KEY + gacha not in optional:
+             continue
+         seen.add(gacha)
+         asset = item.get("asset") if isinstance(item.get("asset"), str) else ""
+@@ -163,7 +202,12 @@
+     gachas = {r.get("DestinationDomainId") for r in _table("MomBanner")
+               if r.get("MomBannerId") in homes and r.get("DestinationDomainType") == GACHA_DOMAIN}
+     gachas |= {i - SUMMON_KEY for i in chosen if i >= SUMMON_KEY}
+-    return {"summons": {"mode": mode, "open": sorted(g for g in gachas if isinstance(g, int))}}
++    selection = {"mode": mode, "open": sorted(g for g in gachas if isinstance(g, int))}
++    optional = japanese_campaigns()
++    requested = sorted({optional[i] for i in chosen if i in optional})
++    if requested:
++        selection["japanese"] = requested
++    return {"summons": selection}
+ 
+ 
+ def publish(choices, cfg):
+@@ -198,6 +242,7 @@
+         known = set(listed) if listed is not None else {item for item, _, _ in members(cfg, family)}
+         if listed is None and family == "summons":
+             # On update the patcher may run before the server has rebuilt summon-list.json.
++            known.update(japanese_campaigns())
+             known.update(r.get("MomBannerId") for r in _table("MomBanner")
+                          if r.get("DestinationDomainType") == GACHA_DOMAIN and r.get("BannerAssetName")
+                          and (r.get("StartDatetime") or 0) < FAR_FUTURE)
+@@ -206,7 +251,11 @@
+                          and (int(i) in known or unlisted(int(i)))})
+         if mode == "choose" and not chosen:
+             mode = "none"
+-        if mode == "choose" and known <= set(chosen) and (listed is not None or not any(map(unlisted, chosen))):
++        # "Everything" never opts into a JP only summon. Selecting all
++        # ordinary entries can still be stored as All, even after this upgrade.
++        optional = set(japanese_campaigns()) if family == "summons" else set()
++        if (mode == "choose" and not optional.intersection(chosen) and known - optional <= set(chosen)
++                and (listed is not None or not any(map(unlisted, chosen)))):
+             mode, chosen = "all", []
+         out[family] = {"mode": mode, "ids": chosen if mode == "choose" else []}
+     shops = choices.get("shops") if isinstance(choices.get("shops"), dict) else {}
+@@ -251,7 +300,10 @@
+         listed = keys(cfg, family)
+         total = len(listed if listed is not None else members(cfg, family))
+         mode = choices[family]["mode"]
+-        out[family] = (total if mode == "all" else 0 if mode == "none" else len(choices[family]["ids"]), total)
++        default = total
++        if family == "summons" and listed is not None:
++            default -= len(set(listed).intersection(japanese_campaigns()))
++        out[family] = (default if mode == "all" else 0 if mode == "none" else len(choices[family]["ids"]), total)
+     return out
+ 
+ 
+@@ -270,18 +322,28 @@
+             events = join(events, listed(choices[family]["ids"]))
+     summons = choices["summons"]["mode"]
+     homes = [i for i in choices["summons"]["ids"] if i < SUMMON_KEY]  # the others are the server's (publish)
+-    banners = join(all_home_ids(cfg) if summons == "all" else listed(homes) if summons == "choose" else "",
+-                   get("GACHA_EVENT"))
++    # Adding a JP only summon to Everything must also keep the extra
++    # medal exchanges and the original preset order, including reruns.
++    full = summons == "all"
++    if summons == "choose":
++        selected = set(choices["summons"]["ids"])
++        optional = set(japanese_campaigns())
++        known = keys(cfg, "summons") if selected & optional else None
++        if known is not None and set(known) - optional <= selected:
++            full = True
++            homes = [i for i in homes if i in optional]
++    banners = join(all_home_ids(cfg) if full else listed(homes) if summons == "choose" else "",
++                   get("GACHA_EVENT"), listed(homes) if full and summons == "choose" else "")
+     shops = join(get("SHOPS_MAIN"), get("SHOPS_EXTRA"))
+     if choices["shops"]["summons"] and summons != "none":
+-        if summons == "all":
++        if full:
+             shops = join(shops, get("SHOPS_GACHA_ALL"))
+         else:
+             # Only the chosen summons' exchanges, and the event summon's: each one's paired shop and the
+             # shops selling for its medal or shard (a rerun or a multi-step gives the same one).
+             shops = join(shops, listed(paired_shops(cfg, "summons", "SHOPS_GACHA", choices["summons"]["ids"])),
+                          listed(summon_exchanges(cfg, choices["summons"]["ids"])))
+-        if summons == "all":
++        if full:
+             # Lunar Tear opens more summons than the configuration lists (weekly ones, multi-steps): a summon
+             # gives its shard only while its exchange is open (android_patcher.medal_exchanges).
+             shops = join(shops, listed(medal_exchanges()))
+@@ -437,6 +499,22 @@
+     listed = _server_list() or {}
+     paid = {i for i in listed.get("paid") or [] if isinstance(i, int)}
+     _told_apart(out["summons"], runs, paid)
++    optional = japanese_campaigns()
++    if optional:
++        rules = runtime.read_json(Path(__file__).with_name("desktop_japanese.json"))
++        terms = {r["id"]: r for r in rules}
++        for row in out["summons"]:
++            if row["id"] in optional:
++                dest = optional[row["id"]]
++                row["destination"] = dest
++                if "record" in terms[dest]:
++                    row["record"] = terms[dest]["record"]
++                row["campaign"] = int(terms[dest]["asset"].rsplit("_", 1)[-1])
++                row["paid"] = dest in paid
++                row["japanese"] = terms[dest]["note"]
++                row["name"] = "JP only · " + terms[dest]["title"]
++                row["ref"] = ""  # no historical Global schedule entry
++                runs[row["id"]] = (dest, None)
+     chapters = {r["EventQuestChapterId"]: r for r in _table("EventQuestChapter")}
+     event_names = _names("event_quests")
+     for family in EVENTS:
+--- a/content.js
++++ b/content.js
+@@ -110,17 +110,27 @@
+     const manual=form("apply"), start=form("calendar/on"), stop=form("calendar/off");
+     const shopKeys=["summons","record"];
+     const cat=data?.catalogue||Object.fromEntries(families.map(f=>[f,[]]));
+-    const compactPicker=matchMedia("(max-height:510px) and (orientation:landscape) and (min-width:541px)");
++    const japanese=(cat.summons||[]).filter(r=>r.japanese).sort((a,b)=>a.campaign-b.campaign);
++    const optional=new Set(japanese.map(r=>r.id));
++    const records=new Map((cat.record||[]).map(r=>[r.id,r]));
++    const paired=japanese.filter(r=>r.record&&records.has(r.record));
++    // Only a Record added by this draft can be removed along with a summon.
++    // A player's own Record and Shops choices always take precedence.
++    let addedRecords=new Set();
++    const standard=k=>k==="summons"?cat[k].filter(r=>!r.japanese):cat[k];
++    const compactPicker=matchMedia("(max-height:510px) and (orientation:landscape) and (min-width:360px)");
+     let draft=clone(data?.choices||{}), family=0;
+     const preset=mode=>({...Object.fromEntries(families.map(k=>[k,{mode,ids:[]}])),shops:{summons:true,record:true}});
+     // A filter changes the view. Only explicit edits enter this history, including
+     // edits to the advanced JSON. A single undo restores an entire batch.
+     const undo=[], redo=[], rawConfig=manual&&$("textarea",manual);
+     const originalConfig=rawConfig?.value;
+-    const snapshot=()=>({draft:clone(draft),config:rawConfig?.value});
+-    function edit(change){
++    const snapshot=()=>({draft:clone(draft),config:rawConfig?.value,added:[...addedRecords]});
++    function edit(change,reset=false){
+       const before=snapshot();
+       change();
++      if(reset)addedRecords.clear();
++      else pairRecords(before.draft,draft,addedRecords);
+       if(before.config===rawConfig?.value&&JSON.stringify(before.draft)===JSON.stringify(draft))return;
+       undo.push(before);
+       if(undo.length>64)undo.shift();
+@@ -131,7 +141,7 @@
+       if(!from.length)return;
+       to.push(snapshot());
+       const prior=from.pop();
+-      draft=prior.draft;
++      draft=prior.draft;addedRecords=new Set(prior.added);
+       if(rawConfig)rawConfig.value=prior.config;
+       if(work.dataset.view==="review")showReview();
+       else custom(family);
+@@ -149,8 +159,8 @@
+         e.preventDefault();step(e.shiftKey);
+       }
+     });
+-    function setOpen(k,items,on){
+-      const all=cat[k],c=draft[k];
++    function setOpen(k,items,on,target=draft){
++      const all=standard(k),c=target[k];
+       const ids=new Set(c.mode==="all"?all.map(r=>r.id):c.mode==="choose"?c.ids:[]);
+       for(const r of items)if(on)ids.add(r.id);else ids.delete(r.id);
+       // Before the first Deploy the list is partial. Restoring every visible
+@@ -158,7 +168,22 @@
+       const canOpenAll=k!=="summons"||!M.pending||data.choices[k].mode==="all";
+       const complete=canOpenAll&&ids.size===all.length&&all.every(r=>ids.has(r.id));
+       const mode=!ids.size?"none":complete?"all":"choose";
+-      draft[k]={mode,ids:mode==="choose"?[...ids]:[]};
++      target[k]={mode,ids:mode==="choose"?[...ids]:[]};
++    }
++    function pairRecords(before,after,added){
++      for(const r of paired){
++        const event=records.get(r.record);
++        const selected=includes(after,"summons",r.id);
++        const open=includes(after,"record",event.id);
++        if(open!==includes(before,"record",event.id))added.delete(event.id);
++        if(selected===includes(before,"summons",r.id))continue;
++        if(selected&&!open){
++          setOpen("record",[event],true,after);
++          added.add(event.id);
++        }else if(!selected&&added.delete(event.id)){
++          setOpen("record",[event],false,after);
++        }
++      }
+     }
+     function changes(){
+       const initial=data.choices;
+@@ -190,7 +215,7 @@
+       });
+     }
+     const size=(d,k)=>{
+-      if(d[k].mode==="all")return cat[k].length;
++      if(d[k].mode==="all")return standard(k).length;
+       if(d[k].mode==="none")return 0;
+       // Keep previously chosen IDs in the draft during a rebuild, but count
+       // only entries the player can actually see in the partial catalogue.
+@@ -198,7 +223,7 @@
+       return d[k].ids.length;
+     };
+     const total=d=>sum(families.map(k=>size(d,k)));
+-    const includes=(d,k,id)=>d[k].mode==="all" || d[k].mode==="choose"&&d[k].ids.includes(id);
++    const includes=(d,k,id)=>d[k].mode==="all"&&(k!=="summons"||!optional.has(id)) || d[k].mode==="choose"&&d[k].ids.includes(id);
+     const story=d=>families.every(f=>d[f].mode==="none");
+     const every=d=>families.every(f=>d[f].mode==="all")&&shopKeys.every(k=>d.shops[k]);
+     const modeName=d=>every(d)?M.all:story(d)?M.story:M.custom;
+@@ -277,14 +302,15 @@
+     }
+     // Browse state is local to this tab. None of these fields are ever sent
+     // with the choices, including when starting a draft from the calendar.
+-    const defaults=()=>({order:"",pick:"",featured:"",kind:"",year:"",series:"",paid:"",cast:"",exchange:"",level:"",quests:""});
++    const defaults=()=>({order:"",pick:"",featured:"",kind:"",year:"",series:"",paid:"",japanese:"",cast:"",exchange:"",level:"",quests:""});
+     const drafts=families.map(()=>({text:"",id:null,filters:defaults(),offset:0}));
+     const collator=new Intl.Collator(document.documentElement.lang||undefined,{numeric:true,sensitivity:"base"});
+     const fold=value=>String(value).normalize("NFKC").toLocaleLowerCase().trim();
+-    const itemNumber=r=>Number(r.ref?.split("/").pop())||r.id;
++    const itemNumber=r=>r.campaign||Number(r.ref?.split("/").pop())||r.id;
++    const campaignTitle=r=>r.japanese?r.name.replace(/^JP only · /,""):r.name;
+     const shortTitle=(r,f,tile=false)=>{
+       if(f==="summons"){
+-        const name=r.name.replace(/^Paid[- ]Only:?\s*/i,"");
++        const name=campaignTitle(r).replace(/^Paid[- ]Only:?\s*/i,"");
+         return (tile?name.replace(/\s+Summons$/i,""):name)||r.name;
+       }
+       return r.name.replace(/^(Record|Variation|Bonus):\s*/i,"")||r.name;
+@@ -294,7 +320,7 @@
+     const seriesOf=r=>{
+       // Keep paid variants with the regular run. Japanese titles often
+       // join the series and character with の instead of a space.
+-      const title=r.name.normalize("NFKC").trim().replace(/\s+·\s+.*$/,"")
++      const title=campaignTitle(r).normalize("NFKC").trim().replace(/\s+·\s+.*$/,"")
+         .replace(/^ガチャの欠片\s*\(/,"").replace(/^(?:Paid[- ]Only:?\s+|有償限定[:\s]*)/i,"")
+         .replace(/(?:ステップアップ|ピックアップ)?ガチャ.*$/,"");
+       const prefix=title.match(/^(?:New Year|NieR:\s*\w+|\p{Script=Han}{2,}(?=[のノ])|[\p{L}\p{N}\[\]'’-]+)/u)?.[0];
+@@ -320,17 +346,25 @@
+       const hero=button("co-enlarge",w.inspect+" · "+r.name,()=>dialog(r.name,
+         poster(r,"co-feature co-large "+(summon?"summon":"event"))));
+       hero.replaceChildren(pic);
+-      const hint=note([release(r),"#"+itemNumber(r)].filter(Boolean).join(" · "));
++      const hint=note([r.japanese?"JP only":release(r),"#"+itemNumber(r)].filter(Boolean).join(" · "));
+       const badge=make("small","co-state");
+       const stamps=bar(badge,hint,book(r.ref,r.name));stamps.classList.add("co-stamps");
++      const record=summon&&r.japanese&&records.get(r.record), pairing=record&&note("");
+       panel.updateState=()=>{
+         const on=includes(draft,f,r.id);
+         badge.textContent=on?w.open:w.closed;badge.classList.toggle("is-open",on);
++        if(record){
++          const open=includes(draft,"record",record.id);
++          pairing.textContent=on?record.name+" · "+(open?"Exchange "+(draft.shops.record?w.open:w.closed).toLowerCase():w.closed)
++            :"Also selects "+record.name+(draft.shops.record?" and its exchange.":". The exchange stays closed.");
++        }
+       };
+       panel.updateState();
+       const name=label(shortTitle(r,f)),caption=box("co-caption",name);
+       if(!summon&&r.quests)caption.append(note(count(r.quests)+" "+(r.quests===1?w.oneQuest:w.quests)));
+       const summary=box("co-preview-head",stamps,box("co-hero "+(summon?"":"is-cover"),hero,caption));
++      if(r.japanese)summary.append(note(r.japanese));
++      if(pairing)summary.append(pairing);
+       panel.replaceChildren(summary,detail);
+       panel.scrollTop=0;
+       const key=f+"/"+r.id;
+@@ -371,7 +405,9 @@
+         if(!d.price)price.classList.add("co-free");
+         const line=label((d.step?w.stepLabel+" "+d.step+" · ":"")+drawCount(d.n));
+         const type={r4w:w.guaranteedWeapon,r4c:w.guaranteedCharacter,r4c_feat:w.guaranteedFeatured}[d.guarantee?.split(":")[0]];
+-        const fixed=d.fixed&&d.stars?note([d.fixed+" × "+d.stars+"★"+(d.stars<4?"+":""),type,w.guarantee].filter(Boolean).join(" ")):null;
++        const element=r.japanese&&d.guarantee?.split(":")[1];
++        const affinity=element?element[0].toUpperCase()+element.slice(1):"";
++        const fixed=d.fixed&&d.stars?note([d.fixed+" × "+d.stars+"★"+(d.stars<4?"+":""),affinity,type,w.guarantee].filter(Boolean).join(" ")):null;
+         const bonuses=(d.bonuses||[]).map(b=>box("co-perk",note(w.bonusItems),prize(b)));
+         const limit=d.limit?note((d.daily?w.dailyLimit:w.limit)+" · "+count(d.limit)):null;
+         return box("co-offer",bar(line,price),fixed,limit,...bonuses);
+@@ -464,18 +500,23 @@
+       }
+       const series=unique([...prefixes.keys()].filter(k=>prefixes.get(k)>=3));
+       const groups=new Map(items.map(r=>[r,series.includes(titles.get(r))?titles.get(r):"?"]));
+-      const names=new Map(items.map(r=>[r,fold([r.name,r.alias,r.id,itemNumber(r),release(r)].join(" "))]));
++      const names=new Map(items.map(r=>[r,fold([r.name,r.alias,r.id,itemNumber(r),release(r),r.japanese&&"JP",r.japanese&&r.art,r.japanese].join(" "))]));
+       const normalizedTitles=new Map(items.map(r=>[r,fold(r.name)]));
+       const years=unique(items.map(yearOf)).reverse().map(y=>[y,y==="?"?w.undated:y]);
+       const levels=unique(items.flatMap(r=>r.levels||[]));
+       const lengths=unique(items.map(r=>r.quests).filter(Boolean).map(String));
+       const flexible=()=>st.filters.pick||st.filters.order==="picked"||st.filters.order==="unpicked";
+-      function matching(filters,text){
+-        const terms=fold(text).split(/\s+/).filter(Boolean);
++      function matching(filters,text,isOpen=hasItem){
++        // Treat the label as a phrase. A paid JP anniversary banner can
++        // match the two words separately without belonging to this set.
++        const query=fold(text), jpOnly=summon&&japanese.length&&/\bjp[\s-]+only\b/.test(query);
++        const terms=(jpOnly?query.replace(/\bjp[\s-]+only\b/g," "):query).split(/\s+/).filter(Boolean);
+         const {pick,year,series,paid,cast,featured,kind,exchange,level,quests}=filters;
+         const exact=terms.length&&terms.every(t=>/^#\d+$/.test(t))?new Set(terms.map(t=>Number(t.slice(1)))):null;
+         return items.filter(r=>{
+-          if(pick&&(pick==="yes")!==hasItem(r))return false;
++          if(pick&&(pick==="yes")!==isOpen(r))return false;
++          if(jpOnly&&!r.japanese)return false;
++          if(filters.japanese&&(filters.japanese==="only")!==!!r.japanese)return false;
+           if(year&&year!==yearOf(r))return false;
+           if(series&&groups.get(r)!==series)return false;
+           if(paid&&r.paid!==(paid==="yes"))return false;
+@@ -510,6 +551,7 @@
+       },"close");
+       const bulk=button("p-outline co-batch",w.bulk,bulkMenu,"edit");
+       const shops=button("p-outline co-shops",w.shops,editShops,"case");
++      shops.title=shopKeys.map(k=>M[k+"Shop"]).join("\n");
+       for(const b of [sort,refine,bulk,shops])b.setAttribute("aria-haspopup","dialog");
+       const tools=box("co-controls",query,status,refine,sort,bulk);
+       shown.setAttribute("role","status");
+@@ -517,23 +559,31 @@
+       const entriesById=new Map();
+       const ticketInfo=button("co-ticket-help",M.noneNote,()=>dialog(M.summons,note(M.noneNote)));
+       ticketInfo.replaceChildren(make("span","","i"));
++      ticketInfo.setAttribute("aria-haspopup","dialog");
++      strip.prepend(box("co-summon-tab",strip.options[0],ticketInfo));
+       const filterNames={
++        japanese:{only:"JP only",hide:"Hide JP only"},
+         exchange:{yes:w.withExchange,no:w.noExchange},paid:{yes:w.paidOnly,no:w.notPaidOnly},
+         kind:{steps:w.stepSequence,ticket:w.takesTicket,free:w.hasFree},year:{"?":w.undated},series:{"?":w.otherSeries}
+       };
+       let current=null, rows=[];
+       function openFilters(){
+         const next={...st.filters}, fields=box("co-facets"), controls=[];
+-        let dlg;
++        // Keep pending campaign edits inside Filters until Show results.
++        // Resetting a view must never open or close a campaign.
++        let dlg,pending;
++        const isOpen=r=>pending&&r.japanese?pending.has(r.id):hasItem(r);
+         function updateCount(){
+-          const n=matching(next,st.text).length;
++          const n=matching(next,st.text,isOpen).length;
+           describe(dlg.confirm,w.showMatches+" ("+count(n)+")");
+         }
+-        function field(key,label,pairs){
++        function field(key,label,pairs,action){
+           const control=optionList(label,pairs,v=>{next[key]=v;updateCount()});
+           control.name=key;control.value=next[key];
+-          const wrap=make("label","co-facet");
+-          wrap.append(make("span","",label),control);fields.append(wrap);controls.push(control);
++          const caption=make("label","",label);
++          control.id="co-filter-"+key;caption.htmlFor=control.id;
++          fields.append(box("co-facet",caption,action?box("co-linked co-campaign-select",control,action):control));
++          controls.push(control);
+           return control;
+         }
+         const any=["",w.allChoices];
+@@ -541,6 +591,35 @@
+         if(summon){
+           if(items.some(r=>typeof r.paid==="boolean"))field("paid",w.payment,[any,["yes",w.paidOnly],["no",w.notPaidOnly]]);
+           if(series.length)field("series",w.series,[any,...series.map(v=>[v,v]),["?",w.otherSeries]]);
++          if(japanese.length){
++            const choose=plain("Choose",()=>{
++              const ids=new Set(japanese.filter(isOpen).map(r=>r.id));
++              const choiceTitle=r=>campaignTitle(r)+(records.has(r.record)?" + "+records.get(r.record).name:"");
++              const rows=japanese.map(r=>choice(choiceTitle(r),ids.has(r.id),
++                on=>on?ids.add(r.id):ids.delete(r.id)));
++              function mark(on){
++                rows.forEach((row,i)=>{
++                  $("input",row).checked=on;
++                  if(on)ids.add(japanese[i].id);else ids.delete(japanese[i].id);
++                });
++              }
++              dialog("JP only",section(
++                note("Choose which campaigns to open on Global. The Everything preset leaves them off."),
++                bar(plain("Select all "+japanese.length,()=>mark(true)),plain("Clear selection",()=>mark(false))),
++                ...rows
++              ),{accept:w.done,onAccept:()=>{pending=ids;summary();updateCount()}});
++            });
++            choose.setAttribute("aria-haspopup","dialog");
++            const control=field("japanese","JP only",[any,["only","Show only"],["hide","Hide"]],choose);
++            function summary(){
++              const n=japanese.filter(isOpen).length;
++              const caption=control.closest(".co-facet").firstElementChild;
++              caption.textContent="JP only · "+n+"/"+japanese.length;
++              choose.title="Choose JP only summons · "+n+" open";
++              choose.setAttribute("aria-label","Choose JP only summons");
++            }
++            summary();
++          }
+           function exchangeFields(){
+             if(!keywords||!fields.isConnected)return;
+             const featured=unique(items.flatMap(r=>keywords[r.id]?.featured||[]));
+@@ -557,7 +636,13 @@
+           if(lengths.length>1)field("quests",w.questCount,[any,...lengths.map(n=>[n,n])]);
+           if(levels.some(l=>items.some(r=>!r.levels?.includes(l))))field("level",w.difficulty,[any,...levels.map(v=>[v,v])]);
+         }
+-        dlg=dialog(w.filters,fields,{accept:w.showMatches,onAccept:()=>{st.filters=next;restart()}});
++        dlg=dialog(w.filters,fields,{accept:w.showMatches,onAccept:()=>{
++          if(pending&&japanese.some(r=>pending.has(r.id)!==hasItem(r)))edit(()=>{
++            setOpen(f,japanese.filter(r=>!pending.has(r.id)),false);
++            setOpen(f,japanese.filter(r=>pending.has(r.id)),true);
++          });
++          st.filters=next;restart();
++        }});
+         dlg.classList.add("co-filter-dialog");
+         const reset=plain(w.resetView,()=>{
+           for(const el of controls)next[el.name]=el.value="";updateCount();
+@@ -571,7 +656,7 @@
+       function bulkMenu(){
+         // Freeze the previewed list. A late search response must never add
+         // entries to an operation already being reviewed.
+-        const matched=rows.map(o=>o.r), open=matched.filter(hasItem), closed=matched.filter(r=>!hasItem(r));
++        const matched=rows.map(o=>o.r), open=matched.filter(hasItem), closed=matched.filter(r=>!r.japanese&&!hasItem(r));
+         const apply=(group,on)=>{
+           dlg.close();edit(()=>setOpen(f,group,on));draw();
+         };
+@@ -579,7 +664,7 @@
+         const remove=plain(w.bulkClose+" ("+count(open.length)+")",()=>apply(open,false),"minus");
+         add.disabled=!closed.length;remove.disabled=!open.length;
+         const dlg=dialog(w.bulk,section(title(M[f]+" · "+matched.length+" / "+items.length),
+-          note(w.bulkNote),add,remove));
++          note(w.bulkNote),matched.some(r=>r.japanese)&&note("Open all skips JP only. Choose those summons individually or in Filters."),add,remove));
+         dlg.classList.add("co-batch-dialog");
+       }
+       function toggle(r,on){
+@@ -596,12 +681,11 @@
+         for(const {r,cb,cell,b} of rows){
+           cb.checked=hasItem(r);cell.classList.toggle("is-picked",cb.checked);selected(b,current===r);
+         }
+-        counter.textContent=total(draft)+" / "+total(preset("all"))+" "+w.openCount;
++        counter.textContent=total(draft)+" / "+sum(families.map(k=>cat[k].length))+" "+w.openCount;
+         const n=changes().length;
+         tally.textContent=n?w.changes+" · "+count(n):w.emptyDraft;
+         history.replaceChildren(historyButtons());
+         bulk.disabled=!rows.length;
+-        ticketInfo.hidden=!summon;
+         empty.hidden=!!items.length;
+         panel.updateState?.();
+       }
+@@ -668,7 +752,12 @@
+           const tick=make("label","co-tick");tick.append(cb);
+           const copy=b.firstElementChild;
+           copy.textContent=shortTitle(r,f,true);
+-          if(summon&&r.paid)copy.append(note(w.paidOnly));
++          if(r.japanese){
++            const tag=note("JP only · "+(r.paid?"Paid":"#"+itemNumber(r)));
++            if(r.paid)tag.title=w.paidOnly;
++            copy.append(tag);
++          }
++          else if(summon&&r.paid)copy.append(note(w.paidOnly));
+           const cover=poster(r,"tile");
+           const img=$("img",cover);
+           if(img&&index<8){img.fetchPriority="auto";img.loading="eager"}
+@@ -687,7 +776,7 @@
+         select(matches.find(r=>r.id===st.id)||matches[0]);
+       }
+       input.oninput=()=>{st.text=input.value;restart()};
+-      const back=heading(w.content,showHome,strip,group(shops,ticketInfo));back.classList.add("co-browse-head");
++      const back=heading(w.content,showHome,strip,group(shops));back.classList.add("co-browse-head");
+       const hint=note(w.browseHint);hint.classList.add("co-hint");
+       const line=box("co-matches",shown,clear,hint);
+       // Small landscape windows have room for one complete row of covers.
+@@ -725,7 +814,7 @@
+       if(!delta.length)list.append(note(w.emptyDraft));
+       const reset=plain(w.resetDraft,()=>dialog(w.resetDraft,note(w.resetPrompt),{
+         accept:w.resetDraft,onAccept:()=>{
+-          edit(()=>{draft=clone(data.choices);if(rawConfig)rawConfig.value=originalConfig});
++          edit(()=>{draft=clone(data.choices);if(rawConfig)rawConfig.value=originalConfig},true);
+           showReview();
+         }
+       }));
+@@ -765,7 +854,9 @@
+             if(a.mode==="choose"&&!a.ids.length)a.mode="none";
+           }
+           errors.textContent=w.checkValid;errors.classList.remove("bad");update.disabled=false;
+-          pending.replaceChildren(title(M.after),results(d),note(editor.hidden?w.cfgHelp:w.choiceHelp));
++          const preview=clone(d);
++          pairRecords(draft,preview,new Set(addedRecords));
++          pending.replaceChildren(title(M.after),results(preview),note(editor.hidden?w.cfgHelp:w.choiceHelp));
+           return d;
+         } catch(e){
+           errors.textContent=w.jsonError;errors.classList.add("bad");update.disabled=true;
+--- a/content.css
++++ b/content.css
+@@ -80,7 +80,7 @@
+ .co-term,.co-check {display:flex;gap:14px;align-items:center;border-bottom:1px solid var(--soft);padding:9px 0;line-height:1.42;font-size:var(--fs-ui)}
+ .co-check {cursor:pointer;min-height:45px}
+ .co-term>.v-icon {width:30px;height:30px;color:var(--brass)}
+-:root[data-design] .co-tick input,:root[data-design] .co-check input {cursor:pointer;width:21px;height:21px;accent-color:var(--atk);margin:0}
++:root[data-design] .co-tick input,:root[data-design] .co-check input {cursor:pointer;flex:none;width:21px;height:21px;accent-color:var(--atk);margin:0}
+ .co-code textarea {width:100%;min-height:clamp(240px,48dvh,690px);padding:15px;line-height:1.6;font:var(--fs-ui)/1.5 var(--mono);resize:vertical}
+ .co-status {padding:10px;background:var(--tint);color:var(--good);border-left:2px solid currentColor}
+ .co-status.bad,.co-urgent {color:var(--danger)}
+@@ -229,6 +229,17 @@
+ .co-facets {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+ .co-facet {display:flex;min-width:0;flex-direction:column;gap:6px;color:var(--muted);font:600 var(--fs-small)/1.3 var(--mono);letter-spacing:normal;text-transform:none}
+ :root[data-design] .co-facet .p-select {min-width:0;width:100%;margin:0;font-size:var(--fs-ui)}
++.co-campaign-select {gap:6px;align-items:stretch;flex-wrap:wrap}
++:root[data-design] .co-campaign-select .p-select {flex:1 1 9em}
++:root[data-design] .co-campaign-select button.p-outline {flex:none;min-height:0;white-space:nowrap;padding-block:5px}
++/* Done can leave the pointer on the lower edge of Show results. */
++:root[data-design] .co-filter-dialog:has(.co-campaign-select) button.p-main:hover {transform:none}
++@media(max-height:490px) and (orientation:landscape) and (max-width:740px) {
++ .co-filter-dialog .co-facet:has(.co-campaign-select) {grid-column:span 2}
++}
++@media(min-width:1000px) and (min-height:491px) {
++ :root[data-design] .co-filter-dialog:has(.co-campaign-select) {max-width:max(620px,calc(38 * var(--fs-small)))}
++}
+ .co-filter-dialog>.p-foot>button:first-child {margin-right:auto}
+ .co-filter-dialog .p-dialog-body {overscroll-behavior:contain}
+ .co-filter-dialog .p-foot {flex-wrap:nowrap;gap:8px}
+@@ -253,7 +264,7 @@
+ .co-work[data-view=custom] {
+   height:calc(100vh - var(--head) - var(--gap) - 4px);
+   height:calc(100dvh - var(--head) - var(--gap) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 4px);
+-  gap:var(--p-pad);display:grid;grid-template-rows:auto auto minmax(125px,1fr) auto;
++  gap:var(--p-pad);display:grid;grid-template-rows:max-content auto minmax(125px,1fr) auto;
+ }
+ .co-work[data-view=custom] .co-panes {min-height:0;grid-template-rows:minmax(0,1fr);align-items:stretch}
+ .co-work[data-view=custom] .co-panes>.co-section {min-height:0}
+@@ -269,13 +280,17 @@
+ .co-work .co-browse-head>.co-group {flex:none;flex-wrap:nowrap;gap:6px}
+ .co-work .co-browse-head>.p-tabs {order:0;flex:1 1 0}
+ .co-work .co-browse-head>.co-back {flex:none;justify-self:start}
+-.co-work .co-browse-head {flex-wrap:nowrap;gap:var(--p-pad);padding:0;min-height:0}
++.co-work .co-browse-head {flex-wrap:nowrap;gap:var(--p-pad);padding:0 0 clamp(6px,.75vw,12px);min-height:0}
++.co-browse-head .co-summon-tab {display:flex;align-items:stretch;flex:none}
++@media(min-width:976px) and (min-height:511px) {
++  :root[data-design] .co-work :is(.co-shops,.co-batch) {min-width:9.5em;height:43px;min-height:43px;padding-block:0}
++}
+ .co-browse-head .p-tabs {gap:clamp(6px,2vw,38px)}
+ .co-work .co-browse-head .p-tab {position:relative;align-items:center;gap:.7em;padding:9px 4px 12px}
+ .co-browse-head .p-tab small {font:var(--fs-fine) var(--mono)}
+ .co-browse-head .p-tab::before {content:"";position:absolute;bottom:0;height:2px;left:0;width:100%;background:linear-gradient(to right,var(--kind) var(--picked),var(--soft) var(--picked))}
+ .co-browse-head .p-tab[aria-pressed=true]::after {bottom:4px}
+-:root[data-design] .co-work .co-ticket-help {display:grid;place-items:center;background:none;border:0;padding:0;min-width:34px;width:34px}
++:root[data-design] .co-work .co-ticket-help {display:grid;place-items:center;background:none;border:0;padding:0 0 3px;min-width:26px;width:26px;min-height:0;margin:0}
+ .co-ticket-help>span {display:grid;place-items:center;font:600 12px/1 var(--mono);width:16px;height:16px;border:1px solid currentColor;border-radius:50%;color:var(--brass)}
+ .co-controls,.co-matches {display:flex;gap:10px;align-items:center}
+ .co-controls {--control:43px}
+@@ -426,7 +441,7 @@
+ @media(max-width:760px){
+   .co-work[data-view=custom] .co-panes {grid-template-columns:minmax(0,1fr)}
+   .co-work .co-detail {display:none}
+-  .co-work .co-browse-head {gap:6px}
++  .co-work .co-browse-head {gap:6px;padding-bottom:6px}
+   .co-work .co-browse-head .co-group {gap:4px;flex-wrap:nowrap}
+   .co-work .co-browse-head .p-tabs {justify-content:space-around;gap:5px}
+   :root[data-design] .co-work .co-browse-head .p-tab {font-size:13px;padding-inline:3px}
+@@ -445,7 +460,7 @@
+   .co-diff-row .co-revert>span {display:none}
+   :root[data-design] .co-diff-row .co-revert {min-width:38px;padding:8px}
+ }
+-@media(max-width:650px) and (orientation:portrait), (max-width:540px){
++@media(max-width:650px) and (orientation:portrait), (max-width:359px){
+   .co-work[data-view=custom] {gap:9px}
+   .co-work .co-browse-head {display:grid;grid-template-columns:1fr auto}
+   .co-work .co-browse-head>.p-tabs {grid-column:1/-1;grid-row:2;justify-content:space-between}
+@@ -472,9 +487,11 @@
+   .co-work .co-entry .co-inspect>span {font-size:12px;padding-left:6px}
+   .co-work .co-controls {--control:37px}
+ }
+-@media(max-height:510px) and (orientation:landscape) and (min-width:541px){
+-  .co-work[data-view=custom] {gap:6px;grid-template-rows:auto auto minmax(106px,1fr) auto}
++@media(max-height:510px) and (orientation:landscape) and (min-width:360px){
++  .co-work[data-view=custom] {gap:6px;grid-template-rows:max-content auto minmax(98px,1fr) auto}
+   .co-work[data-view=custom] .co-panes>.co-section {gap:4px}
++  .co-work .co-browse-head {padding-bottom:4px}
++  :root[data-design] .co-work .co-browse-head .co-shops {height:35px;padding-block:0}
+   .co-work .co-browse-head .p-tabs {justify-content:space-evenly;gap:5px}
+   :root[data-design] .co-work .co-browse-head .p-tab {font-size:13px;flex-direction:row;gap:4px;min-height:36px;padding:2px 2px 7px}
+   .co-work .co-browse-head .p-tab small {font-size:10px}
+@@ -507,6 +524,17 @@
+   .co-work .co-open-count strong,.co-work .co-open-count .co-note {font-size:12px}
+   :root[data-design] .co-work[data-view=custom] .co-foot button {min-height:35px;padding-block:4px}
+ }
++@media(min-width:360px) and (max-width:540px) and (orientation:landscape){
++  .co-work .co-browse-head .p-tabs {gap:2px}
++  :root[data-design] .co-work .co-browse-head .p-tab {font-size:12px;padding-inline:0}
++  :root[data-design] .co-work .co-controls .co-batch svg {display:block}
++  .co-work .co-controls .co-batch>span {display:none}
++  :root[data-design] .co-work .co-controls .co-status-tabs .p-tab {min-width:0;padding-inline:5px}
++}
++@media(min-width:360px) and (max-width:440px) and (orientation:landscape){
++  .co-work .co-controls .v-search:focus-within svg {display:none}
++  .co-work .co-controls .v-search input::placeholder {color:transparent}
++}
+ @media(max-width:760px) and (orientation:landscape){
+   .co-work .co-browse-head .p-tab small,.co-work .co-controls .co-batch svg,.co-work .co-foot .co-matches .co-note {display:none}
+   :root[data-design] .co-work[data-view=custom] .co-foot>.p-main {flex-basis:20%}
+--- a/patcher.html
++++ b/patcher.html
+@@ -324,9 +324,10 @@
+   for (const k of FAMILIES) { mode[k] = D.choices[k].mode; chosen[k] = new Set(D.choices[k].ids); }
+   const shops = {...D.choices.shops};
+   // Choose… starts from what is open: All ticks every item, None none.
+-  const startChoosing = k => { if (mode[k] === "all") chosen[k] = new Set(D.catalogue[k].map(r => r.id)); if (mode[k] === "none") chosen[k] = new Set(); };
++  const startChoosing = k => { if (mode[k] === "all") chosen[k] = new Set(D.catalogue[k].filter(r => !r.japanese).map(r => r.id)); if (mode[k] === "none") chosen[k] = new Set(); };
+   const total = k => D.catalogue[k].length;
+-  const count = k => mode[k] === "all" ? total(k) : mode[k] === "none" ? 0 : chosen[k].size;
++  const standard = k => D.catalogue[k].filter(r => !r.japanese).length;
++  const count = k => mode[k] === "all" ? standard(k) : mode[k] === "none" ? 0 : chosen[k].size;
+   const first = JSON.stringify({...D.choices});
+   // Classic always edits the selected families. The new All preview can
+   // temporarily override them without losing a custom draft.
+@@ -384,7 +385,7 @@
+   function summary() {
+     const box = document.getElementById("open-now"); box.replaceChildren();
+     const line = (a, b) => { const r = el("div", "on-row"); r.append(el("span", "", a), el("b", "", b)); box.append(r); };
+-    for (const k of FAMILIES) line(MSG[k], total(k) ? `${view === "all" ? total(k) : count(k)} / ${total(k)}` : mode[k] === "none" && view !== "all" ? MSG.none : MSG.all);
++    for (const k of FAMILIES) line(MSG[k], total(k) ? `${view === "all" ? standard(k) : count(k)} / ${total(k)}` : mode[k] === "none" && view !== "all" ? MSG.none : MSG.all);
+     document.querySelectorAll("[data-count]").forEach(n => { n.textContent = fill(MSG.count, {n: count(n.dataset.count), total: total(n.dataset.count)}); });
+     line(MSG.medalShops, view === "all" || shops.summons && mode.summons !== "none" ? MSG.medalOpen : MSG.medalClosed);
+     {% if new_design %}
+@@ -461,6 +462,12 @@
+     const stats = el("span", "tab-stats");
+     const tally = () => { stats.textContent = fill(MSG.ticked, {n: chosen[k].size, total: total(k)}); };
+     row.append(input, stats); box.append(row); tally();
++    if (k === "summons" && D.catalogue[k].some(r => r.japanese)) {
++      const jp = el("button", "tl-chip", "JP only"); jp.type = "button";
++      jp.onclick = () => { input.value = input.value === "JP only" ? "" : "JP only"; input.oninput(); };
++      row.append(jp);
++      box.append(el("p", "note", "Choose which campaigns to open on Global. The Everything preset leaves them off."));
++    }
+     const wrap = el("div", "tiles " + (k === "summons" ? "wide" : "tall")); box.append(wrap);
+     const shown = () => { const q = (filter[k] || "").toLowerCase(); return D.catalogue[k].filter(r => !q || r.name.toLowerCase().includes(q)); };
+     const fillTiles = () => {
+--- a/bunker_content.py
++++ b/bunker_content.py
+@@ -57,7 +57,9 @@
+     data = draw_catalogue()
+ 
+     def lookup(row):
+-        detail = data.get(row.get("ref", "").rsplit("/", 1)[-1])
++        # An optional Global entry has no historical schedule URL.
++        destination = row.get("destination") or row.get("ref", "").rsplit("/", 1)[-1]
++        detail = data.get(str(destination))
+         # On region or data changes, never display the previous banner's prices.
+         if isinstance(detail, dict) and detail.get("asset") and detail["asset"] in row.get("art", "").split("/"):
+             return detail
+@@ -80,5 +82,8 @@
+     featured = c._cards([(c.COSTUME, i) for i in info.get("costumes", [])]
+                         + [(c.WEAPON, i) for i in info.get("weapons", [])])
++    if entry.get("japanese"):
++        for card in featured:
++            card["name"] = c._plain(card["name"])
+     medal = info.get("medal")
+     related = [{"id": r["id"], "name": r["name"], "ref": r["ref"]} for r in rows
+                if medal and r["id"] != entry["id"] and lookup(r).get("medal") == medal]
