@@ -493,12 +493,8 @@ func TestDesktopSummonService(t *testing.T) {
 			}
 		})
 	}
-	// When the summon shops are disabled this fixture opens the Record
-	// exchanges instead. Test the actual Global currency and reward pair
-	// with a fresh user for each shop, separate from any summon draw.
-	if os.Getenv("REINCOMP_TEST_EXCHANGES_OFF") != "" {
-		checkRecordExchanges(t, h)
-	}
+	// These fixtures flip the Record and summon shop switches independently.
+	checkRecordExchanges(t, h, os.Getenv("REINCOMP_TEST_EXCHANGES_OFF") != "")
 	for _, id := range []int32{159, 414} {
 		e := findCatalogEntry(cat.GachaEntries, id)
 		if !seen[id] || e == nil {
@@ -556,30 +552,53 @@ func TestDesktopSummonService(t *testing.T) {
 	}
 }
 
-func checkRecordExchanges(t *testing.T, h *runtime.Holder) {
+func checkRecordExchanges(t *testing.T, h *runtime.Holder, open bool) {
 	t.Helper()
-	quests := h.Get().QuestHandler
-	for _, r := range []struct{ quest, medal, shop, item, costume, weapon int32 }{
-		{200091, 206, 6086, 608601, 22003, 220061}, // Valley of Light
-		{200121, 212, 6088, 608801, 25003, 250151}, // City of Discontent
+	ctx := context.Background()
+	for _, r := range []struct{ chapter, quest, medal, shop, item, costume, weapon int32 }{
+		{503, 200091, 206, 6086, 608601, 22003, 220061}, // Valley of Light
+		{505, 200121, 212, 6088, 608801, 25003, 250151}, // City of Discontent
 	} {
-		quest := quests.QuestById[r.quest]
-		var count int32
-		for _, id := range quests.PickupRewardIdsByGroupId[quest.QuestPickupRewardGroupId] {
-			drop := quests.BattleDropRewardById[id]
-			if drop.PossessionType == 6 && drop.PossessionId == r.medal {
-				count += drop.Count
+		u := newMemUsers()
+		quests := NewQuestServiceServer(u, u, h)
+		if u.user.ConsumableItems[r.medal] != 0 {
+			t.Fatal("test profile already has Record medals", r.medal)
+		}
+		// Complete the first quest through the service so drop overrides and
+		// medal conversion run before we check what the player can spend.
+		for u.user.ConsumableItems[r.medal] < 200 {
+			before := u.user.ConsumableItems[r.medal]
+			_, err := quests.StartEventQuest(ctx, &pb.StartEventQuestRequest{
+				EventQuestChapterId: r.chapter, QuestId: r.quest, UserDeckNumber: 1,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			done, err := quests.FinishEventQuest(ctx, &pb.FinishEventQuestRequest{
+				EventQuestChapterId: r.chapter, QuestId: r.quest,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var dropped int32
+			for _, drop := range done.DropReward {
+				if drop.PossessionType == int32(model.PossessionTypeConsumableItem) && drop.PossessionId == r.medal {
+					dropped += drop.Count
+				}
+			}
+			if dropped <= 0 || u.user.ConsumableItems[r.medal] < before+dropped {
+				t.Fatal("missing Record medal drop", r.quest, r.medal)
+			}
+			if !open {
+				break
 			}
 		}
-		if count <= 0 {
-			t.Fatal("quest does not drop the exchange currency", r.quest)
+		if !open {
+			continue
 		}
-		u := newMemUsers()
+		earned := u.user.ConsumableItems[r.medal]
 		shop := NewShopServiceServer(u, u, h)
-		// Grant the first quest's bronze drop enough times for one purchase.
-		earned := ((200 + count - 1) / count) * count
-		quests.Granter.GrantFullAs(&u.user, 6, r.medal, earned, 1700000000000, 0)
-		_, err := shop.Buy(context.Background(), &pb.BuyRequest{ShopId: r.shop, ShopItems: map[int32]int32{r.item: 1}})
+		_, err := shop.Buy(ctx, &pb.BuyRequest{ShopId: r.shop, ShopItems: map[int32]int32{r.item: 1}})
 		if err != nil || u.user.ConsumableItems[r.medal] != earned-200 || u.user.ShopItems[r.item].BoughtCount != 1 {
 			t.Fatal("Record exchange failed", r.shop, err)
 		}
