@@ -175,14 +175,25 @@ def add_desktop_pages(app):
     patcher.write_text(page, encoding='utf-8')
 
 
-def cage_exit_overlay(source, work):
+def quest_overlay(source, work):
+    """Share the quest fixes and their tests across both desktop servers."""
+    internal = (source/'internal').resolve()
+    quests = internal/'questflow'
+    replacements = {}
+    missions = quests/'quest_mission.go'
+    if 'h.Config.QuestMissionBigWinBonusPower' not in missions.read_text(encoding='utf-8'):
+        files = [internal/'masterdata/config.go', internal/'masterdata/quest.go',
+                 missions, quests/'quest_mission_test.go']
+        replacements = patched_go_files(files, NATIVE/'force-bonus.patch', work/'force-bonus-overlay')
+        replacements[quests/'force_bonus_test.go'] = NATIVE/'tests/force_bonus_test.go'
+
     # Bunker 1.17.3 leaves the Cage active when the first scene after a
     # door reports UpdateMainQuestSceneProgress. A newer prepared checkout
     # can already include Bunker's lunar-tear-cage-exit.patch.
-    scene = (source/'internal/questflow/scene.go').resolve()
-    if 'if user.PortalCageStatus.IsCurrentProgress && !user.MainQuest.SavedContext.Active' in scene.read_text(encoding='utf-8'):
-        return {}
-    return {scene: patched_go_file(scene, NATIVE/'cage-exit.patch', work/'cage-overlay')}
+    scene = quests/'scene.go'
+    if 'if user.PortalCageStatus.IsCurrentProgress && !user.MainQuest.SavedContext.Active' not in scene.read_text(encoding='utf-8'):
+        replacements[scene] = patched_go_file(scene, NATIVE/'cage-exit.patch', work/'cage-overlay')
+    return replacements
 
 
 def build_windows_server(go, source, work, destination, env):
@@ -204,7 +215,7 @@ def build_windows_server(go, source, work, destination, env):
     mobile = (source/'mobile/server.go').resolve()
     notice_delivery = patched_go_file(mobile, NATIVE/'notice-delivery.patch', work/'web-overlay')
     overlay = windows_archive_overlay(source, work, {
-        **cage_exit_overlay(source, work),
+        **quest_overlay(source, work),
         web: portraits,
         details: summon_details, web.with_name('desktop_consumables.go'): NATIVE/'server/desktop_consumables.go',
         web.with_name('desktop_consumables_test.go'): NATIVE/'tests/desktop_consumables_test.go',

@@ -22,7 +22,7 @@ ROOT = HERE.parents[1]
 NATIVE = HERE.parent / "native_player"
 sys.path.insert(0, str(HERE.parent))
 import game_regions
-from native_release import add_desktop_pages, archive_sources, cage_exit_overlay, checked_archive_import, prepare_story_challenges
+from native_release import add_desktop_pages, archive_sources, checked_archive_import, prepare_story_challenges, quest_overlay
 
 SKIP = shutil.ignore_patterns("__pycache__", "*.py[co]")
 
@@ -51,9 +51,9 @@ def prepare_archive_movies(app):
 
 
 def build_linux_server(go, server, target, version, env, work):
-    exits = cage_exit_overlay(server, work)
+    replacements = quest_overlay(server, work)
     overlay = work / "linux-server-overlay.json"
-    overlay.write_text(json.dumps({"Replace": {str(src): str(dst) for src, dst in exits.items()}}), encoding="utf-8")
+    overlay.write_text(json.dumps({"Replace": {str(src): str(dst) for src, dst in replacements.items()}}), encoding="utf-8")
     subprocess.run([go, "build", "-trimpath", "-buildvcs=false", "-overlay=" + str(overlay),
                     "-ldflags=-s -w -X lunar-tear/server/internal/bunkerversion.Version=" + version,
                     "-o", target.resolve(), "./cmd/bunker-server"], cwd=server, env=env, check=True)
