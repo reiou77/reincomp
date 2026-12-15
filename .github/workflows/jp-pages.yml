@@ -48,7 +48,10 @@ jobs:
           repository: veritr1x/bunker
           ref: ${{ steps.inputs.outputs.bunker }}
           path: .bunker
-          sparse-checkout: web
+          # web/build_site.py enumerates the bundled fonts when imported.
+          sparse-checkout: |
+            web
+            fonts/noto
           persist-credentials: false
       - name: Stage only the checked JP kit, runtime and notices
         env:
