@@ -12,6 +12,8 @@ Use **Choose** to check individual campaigns or select all 26. Press **Done** an
 
 Selecting **Abstract Soldier Summons** (Lars) also checks **Record: Valley of Light**. Selecting **Abstract Exile Summons** (Rion) checks **Record: City of Discontent**. The picker shows both changes in Review. Undo reverses them together. Clearing a summon in the same draft only removes a Record that the draft selected automatically. Already selected events stay open and you can edit Record choices separately. Existing saved selections are unchanged until edited.
 
+In Classic, use **Content Patcher → Summons → Choose → JP only**. The same two summons select their Records. The note above the tiles shows the event and exchange status. Use the checkbox under **Record events** to change its shops. Switching layouts keeps your saved choices.
+
 The **Record events** switch in **Shops** controls these two exchanges independently of the summon exchange switch. The Global quests award the medals. With Record shops enabled, the two exchanges offer these pairs.
 
 | Record event | Exchange cost | Rewards |
