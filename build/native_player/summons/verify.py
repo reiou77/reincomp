@@ -33,7 +33,7 @@ def tables(master):
     toc, blob = read_master(master)
     schemas = dump.load_schemas()
     for key in ("mom_banner", "gacha_medal", "shop", "shop_item", "shop_item_cell",
-                "shop_item_cell_group", "event_quest_chapter"):
+                "shop_item_cell_group", "event_quest_chapter", "event_quest_link"):
         table = "m_" + key
         name, columns = schemas[table]
         rows = dump.decompress_table(blob, *toc[table])
@@ -120,15 +120,21 @@ def verify(args, work):
 
     stock = dict(tables(patch("stock", content.everything())))
     opened = dict(tables(patch("all", choice(ids, all_events=True))))
-    for key in ("EntityMShop", "EntityMGachaMedal", "EntityMEventQuestChapter"):
+    for key in ("EntityMShop", "EntityMGachaMedal", "EntityMEventQuestChapter", "EntityMEventQuestLink"):
         require(stock[key] == opened[key], "unexpected change in " + key)
     def standard(data):
         return [row for row in data["EntityMMomBanner"] if row["MomBannerId"] not in homes]
     require(standard(stock) == standard(opened), "non-optional home rows changed")
     # Global's final Record chapters use tiered medals and different shops
     # from the early Japanese notices. The two shop switches are independent.
-    records = {503: 6086, 505: 6088}
+    records = {r["record"]: r["recordShop"] for r in rules if r.get("record")}
+    require(records == {503: 6086, 505: 6088}, "wrong Global Record shops")
+    links = {row["EventQuestLinkId"]: row for row in stock["EntityMEventQuestLink"]}
+    chapters = {row["EventQuestChapterId"]: row for row in stock["EntityMEventQuestChapter"]}
     for chapter, shop in records.items():
+        link = links[chapters[chapter]["EventQuestLinkId"]]
+        require((link["DestinationDomainType"], link["DestinationDomainId"]) == (3, shop),
+                f"quest shortcut does not lead to Record exchange {shop}")
         require(content.paired_shops(cfg, "record", "SHOPS_EVENT", [chapter]) == [shop],
                 f"wrong Record exchange for chapter {chapter}")
 

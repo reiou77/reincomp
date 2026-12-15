@@ -364,3 +364,21 @@
  					missing = append(missing, p)
  				}
  			}
+--- a/shop.go
++++ b/shop.go
+@@ -27,6 +27,7 @@
+ }
+ 
+ type ShopCatalog struct {
++	ClosedRecordItems map[int32]int32 // item ID -> paired Global summon, when Content closed the exchange
+ 	Items             map[int32]EntityMShopItem
+ 	Contents          map[int32][]EntityMShopItemContentPossession
+ 	Effects           map[int32][]EntityMShopItemContentEffect
+@@ -143,6 +144,7 @@
+ 			}
+ 			sort.Slice(sc, func(i, j int) bool { return sc[i].SortOrder < sc[j].SortOrder })
+ 			catalog.ExchangeShopCells[s.ShopId] = sc
++			catalog.indexClosedRecord(s, sc)
+ 		}
+ 	}
+ 

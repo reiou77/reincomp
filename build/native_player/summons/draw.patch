@@ -263,3 +263,22 @@
  	if entry.InformationId != 0 {
  		return entry.InformationId
  	}
+--- a/shop.go
++++ b/shop.go
+@@ -37,6 +37,16 @@
+ 	granter := cat.QuestHandler.Granter
+ 	userId := CurrentUserId(ctx, s.users, s.sessions)
+ 	nowMillis := gametime.NowMillis()
++
++	// Check every item before spending anything. Only an enabled Global
++	// campaign uses this guard, even when another region reuses the IDs.
++	for item := range req.ShopItems {
++		if id, ok := catalog.ClosedRecordItems[item]; ok {
++			if e := findCatalogEntry(cat.GachaEntries, id); e != nil && e.JapaneseCampaign && gachaActiveAt(*e, nowMillis) {
++				return nil, status.Error(codes.FailedPrecondition, "record exchange is closed")
++			}
++		}
++	}
+ 
+ 	var overflow []store.GrantOverflow
+ 	_, err := s.users.UpdateUser(userId, func(user *store.UserState) {

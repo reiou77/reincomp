@@ -24,6 +24,7 @@ type japaneseOffer struct {
 type japaneseCampaign struct {
 	newSummon
 	Home               int32
+	Record, RecordShop int32
 	Native             bool
 	Title, Note        string
 	Featured           *ruleFeatured
@@ -51,7 +52,7 @@ var japaneseRules, japaneseById = func() ([]japaneseCampaign, map[int32]japanese
 	for _, r := range rules {
 		if r.Id <= 0 || r.Id >= 100000000 || ids[r.Id].Id != 0 || r.Asset == "" || assets[r.Asset] ||
 			r.Home != 0 && homes[r.Home] || r.Title == "" || r.Note == "" || r.Native != (len(r.Steps) == 0) ||
-			r.Start != 0 || r.End != 0 {
+			(r.Record == 0) != (r.RecordShop == 0) || r.Start != 0 || r.End != 0 {
 			panic(fmt.Sprintf("invalid JP only summon %q", r.Asset))
 		}
 		ids[r.Id], assets[r.Asset], homes[r.Home] = r, true, true
@@ -62,6 +63,25 @@ var japaneseRules, japaneseById = func() ([]japaneseCampaign, map[int32]japanese
 func matchesHome(b EntityMMomBanner, o japaneseOffer) bool {
 	return b.DestinationDomainType == model.MomBannerDomainGacha && b.MomBannerId == o.Home &&
 		b.DestinationDomainId == o.Id && b.BannerAssetName == o.Asset
+}
+
+// Keep this index on the catalog snapshot. Reopening a shop or switching
+// regions rebuilds it along with the shop rows and the active summons.
+func (c *ShopCatalog) indexClosedRecord(shop EntityMShop, cells []ExchangeShopCell) {
+	if shop.EndDatetime != patcherExpiry {
+		return
+	}
+	for _, rule := range japaneseRules {
+		if rule.RecordShop == 0 || rule.RecordShop != shop.ShopId {
+			continue
+		}
+		if c.ClosedRecordItems == nil {
+			c.ClosedRecordItems = make(map[int32]int32)
+		}
+		for _, cell := range cells {
+			c.ClosedRecordItems[cell.ShopItemId] = rule.Id
+		}
+	}
 }
 
 // Use the same marker as android_patcher._regional_banners. Language settings

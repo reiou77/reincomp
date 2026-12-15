@@ -28,6 +28,7 @@
     "title": "Abstract Soldier Summons",
     "id": 9100010,
     "record": 503,
+    "recordShop": 6086,
     "steps": [
       {"cur": "gems", "draws": 1, "price": 300},
       {"cur": "gems", "draws": 10, "price": 3000, "guar": "r3w"}
@@ -60,6 +61,7 @@
     "title": "Abstract Exile Summons",
     "id": 9100030,
     "record": 505,
+    "recordShop": 6088,
     "steps": [
       {"cur": "gems", "draws": 1, "price": 300},
       {"cur": "gems", "draws": 10, "price": 3000, "guar": "r3w"}

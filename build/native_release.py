@@ -215,7 +215,7 @@ def server_overlay(source, work):
     summons = NATIVE/'summons'
     master = (source/'internal/masterdata').resolve()
     originals = [master/name for name in ('gacha.go', 'bunker_content_summons.go',
-                                           'bunker_summon_rules.go', 'gacha_pool.go')]
+                                           'bunker_summon_rules.go', 'gacha_pool.go', 'shop.go')]
     originals += [master.parent/name for name in ('store/types.go', 'gacha/draw.go',
                                                   'gacha/bunker_guarantee.go', 'gacha/handler.go',
                                                   'gacha/bunker_mods.go')]
@@ -223,7 +223,7 @@ def server_overlay(source, work):
     replacements[master.parent/'gacha/desktop_slots_test.go'] = summons/'slots_test.go'
     service = master.parent/'service'
     draws = [service/name for name in ('gacha.go', 'bunker_gacha_details.go',
-                                        'bunker_gacha_page.go', 'bunker_notices.go')]
+                                        'bunker_gacha_page.go', 'bunker_notices.go', 'shop.go')]
     replacements.update(patched_sources(draws, summons/'draw.patch', work/'draw-overlay'))
     replacements[service/'desktop_regional_details.go'] = summons/'details.go'
     replacements[service/'desktop_summons_test.go'] = summons/'service_test.go'

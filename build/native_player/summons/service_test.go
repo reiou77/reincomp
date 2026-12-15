@@ -555,10 +555,24 @@ func TestDesktopSummonService(t *testing.T) {
 func checkRecordExchanges(t *testing.T, h *runtime.Holder, open bool) {
 	t.Helper()
 	ctx := context.Background()
-	for _, r := range []struct{ chapter, quest, medal, shop, item, costume, weapon int32 }{
-		{503, 200091, 206, 6086, 608601, 22003, 220061}, // Valley of Light
-		{505, 200121, 212, 6088, 608801, 25003, 250151}, // City of Discontent
+	for _, r := range []struct{ summon, chapter, quest, medal, shop, item, costume, weapon int32 }{
+		{9100010, 503, 200091, 206, 6086, 608601, 22003, 220061}, // Valley of Light
+		{9100030, 505, 200121, 212, 6088, 608801, 25003, 250151}, // City of Discontent
 	} {
+		cat := h.Get().Shop
+		var wantClosedFor int32
+		if !open {
+			wantClosedFor = r.summon
+		}
+		cells := cat.ExchangeShopCells[r.shop]
+		if len(cells) == 0 {
+			t.Fatal("missing Record shop", r.shop)
+		}
+		for _, cell := range cells {
+			if id := cat.ClosedRecordItems[cell.ShopItemId]; id != wantClosedFor {
+				t.Fatal("wrong Record shop state", r.shop, cell.ShopItemId, id)
+			}
+		}
 		u := newMemUsers()
 		quests := NewQuestServiceServer(u, u, h)
 		if u.user.ConsumableItems[r.medal] != 0 {
@@ -589,16 +603,22 @@ func checkRecordExchanges(t *testing.T, h *runtime.Holder, open bool) {
 			if dropped <= 0 || u.user.ConsumableItems[r.medal] < before+dropped {
 				t.Fatal("missing Record medal drop", r.quest, r.medal)
 			}
-			if !open {
-				break
-			}
-		}
-		if !open {
-			continue
 		}
 		earned := u.user.ConsumableItems[r.medal]
+		costumes, weapons := len(u.user.Costumes), len(u.user.Weapons)
 		shop := NewShopServiceServer(u, u, h)
 		_, err := shop.Buy(ctx, &pb.BuyRequest{ShopId: r.shop, ShopItems: map[int32]int32{r.item: 1}})
+		if !open {
+			// A cached exchange button must fail even with sufficient medals.
+			if status.Code(err) != codes.FailedPrecondition || status.Convert(err).Message() != "record exchange is closed" {
+				t.Fatal("accepted a stale Record exchange", r.shop, err)
+			}
+			if u.user.ConsumableItems[r.medal] != earned ||
+				u.user.ShopItems[r.item].BoughtCount != 0 || len(u.user.Costumes) != costumes || len(u.user.Weapons) != weapons {
+				t.Fatal("closed Record exchange changed the test profile", r.shop, err)
+			}
+			continue
+		}
 		if err != nil || u.user.ConsumableItems[r.medal] != earned-200 || u.user.ShopItems[r.item].BoughtCount != 1 {
 			t.Fatal("Record exchange failed", r.shop, err)
 		}

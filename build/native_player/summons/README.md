@@ -19,6 +19,8 @@ The **Record events** switch in **Shops** controls these two exchanges independe
 | Valley of Light | 200 Bronze Valley of Light Medals | Argo (Guardian Traveler) and Spear of Freezing Mist |
 | City of Discontent | 200 Bronze City of Discontent Medals | Dimos (Guardian Gunman) and Serene Handgun |
 
+Turning **Record events** off in Shops leaves the selected quests open. Their **Exchange** shortcut can still lead to the ordinary Medals store. The two event shops stay closed. While the corresponding JP only summon is selected, the server rejects a cached purchase for a closed Record shop before spending any medals. Turning Record shops back on lets players spend medals they already earned.
+
 A standalone picker key is 100,000,000 plus its destination. The server requires a patched Global master, the explicit selection in both `summons.open` and `summons.japanese` in `content.json`, and an open home when one is assigned. The Japanese master keeps its own campaigns. Calendar replay does not install the optional rules.
 
 For reruns 159 and 414 the calendar-off calculation honors Content's explicit open or closed end. Original data and replay still derive their windows from medal conversion. Disabled exchanges do not award unusable medals.
@@ -40,7 +42,7 @@ python -B build/native_player/summons/verify.py \
   --packages /path/to/pods/packages
 ```
 
-The runner checks the real first-run picker list, each selection, the ordinary home and shop rows, stale cross-region settings, calendar behavior and the draw service with exchanges enabled and disabled. It checks the Record pairings, each quest's bronze drop and purchases of both reward pairs using separate test characters. It requires Go and Git. Provide `--go` if Go is outside PATH. The Japanese master is optional for a Global-only test.
+The runner checks the real first-run picker list, each selection, the ordinary home and shop rows, stale cross-region settings, calendar behavior and the draw service with exchanges enabled and disabled. It follows the Record shortcuts to their shops, checks each quest's bronze drop and attempts both purchases with enough medals on separate test profiles. A closed exchange must leave the balance, stock and inventory unchanged. It requires Go and Git. Provide `--go` if Go is outside PATH. The Japanese master is optional for a Global-only test.
 
 ## English in-game notices
 
