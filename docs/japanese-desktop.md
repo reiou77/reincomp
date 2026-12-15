@@ -81,7 +81,7 @@ editions have a `Play.sh` and `game.apk`. A new Japanese install starts with
 its own save and Unity preferences. Switching the language in a Global player
 keeps that installation Global. To play on an external server, select one
 using the same edition. Running two local servers at once needs different
-[server ports](../README.md#server-ports).
+[server ports](setup.md#server-ports).
 
 Updates use the original pair saved at install time. The updater waits for
 a release with a matching region and verifies the runtime and patched data

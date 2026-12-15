@@ -1,0 +1,104 @@
+# Playing on desktop
+
+[Setup](setup.md) · [Controls](#controls) · [Display](#display) · [Saves](#saves) · [Known issues](#known-issues)
+
+Bunker 2.0 opens the new overview by default, even before you sign in.
+Press **Esc** to close a preview or go back one step. For the original
+layout, turn off **Options → Use new design**. To switch back, choose
+**⋮ → Use new design**. The launcher remembers your choice.
+
+## Startup and interface
+
+In **Bunker → Pod Programs → Mods → Startup**, turn on **Skip splash screens and startup videos** and select **Save**.
+The next launch skips the opening notice, logos, sound reminder and automatic login movies.
+You still get **Tap to Start**, and you can watch story movies and title-screen replays as usual.
+The option is off by default. Uncheck it and save to restore the intro.
+
+The same section has a separate **Skip Mama’s daily news** switch. You still see login bonuses and introductions to new features.
+Under **Mods → Interface**, you can hide the mission and gift counts or Mama’s roulette button.
+Rewards still need to be claimed in Missions and Gift Box, and gifts can expire. Save and restart to apply these changes.
+
+## Real-time battles
+
+On Windows and Linux, open **Bunker → Pod Programs → Mods → Battle**.
+Check **Real-time battles** and save. Uncheck it and save to restore turn-based
+combat. The switch is off by default. A change takes effect at the next wave.
+
+Move with **WASD**, tap or hold **J** to attack, and press **K** to dodge.
+Use **T** to cycle targets and **Q/E** to switch characters. The solid diamond
+marks your character and the open diamond marks the enemy you are targeting.
+
+See [Real-time battles](real-time-combat.md) for controller bindings and
+supported quests. The controls below describe the standard battle system.
+
+## Controls
+
+- Mouse or touch: tap and drag.
+- Move with WASD, the arrow keys, the left stick or the D-pad. Hold Left Shift to walk, or toggle walking with Tab or a left-stick click (L3). A gentle stick tilt also gives you fine movement.
+- Press R, Xbox X or PlayStation Square to toggle field auto-run when the Auto button is available.
+- Aim with the right stick or swipe the DualSense touchpad with one finger. The controller ring fades after one second and hides as soon as you use the mouse.
+- Press A, Cross or the DualSense touchpad to tap at the controller ring’s position. Esc, Mouse Back, B or Circle goes back. Space, Y or Triangle skips.
+- On Windows and Linux, the controller also acts straight on the screen the game shows, and each of these has a key. Bunker → Pod Programs → Controller shows them with pictures and holds the settings.
+  - Field: Menu (PlayStation Create) or M opens and closes the game’s menu. Once the ring has been still for a second, A or Enter uses the mark over something to examine, enter or talk to, and answers Yes where the game asks.
+  - Dialogs: with the ring still, A or Enter presses OK (or Close when that is the only button). B or Esc cancels or closes; with an item’s pop-up open, B or Esc closes only the pop-up.
+  - Menus: LB and RB (L1, R1) or Q and E move to the previous or next tab of the menu bar, and Menu or M opens Menu. The left stick and the D-pad scroll the list under the ring, up and down or sideways as the list runs; the mouse wheel and Page Up and Page Down scroll the list under the pointer, a sideways one too.
+  - Battle: LB and RB or Q and E choose a character, and the ring rests on the chosen one. X and Y (Square, Triangle) or 1 and 2 use that character’s weapon skills, RT (R2) or 3 the character skill, LT (L2) or 4 opens the companion skills. D-pad up or F switches Auto, D-pad right or G double speed, the right-stick click (R3) or T aims at the next enemy in the order of their panels from the top (after the last, the first again), and Menu or M opens the battle menu.
+  - On Windows, with two controllers connected, the one you are using is the one read.
+  - On Linux the player reads the first joystick (`/dev/input/js0`) and the Bunker window draws the ring; R, Space, Tab, Left Shift, Mouse Back and the DualSense touchpad are Windows only.
+- **Free camera.** Enable it under Bunker → Pod Programs → Mods → Camera. In the story's 3D scenes and the 3D Viewer, click **CAM**, press **F6** or press both sticks together to position the camera. Use WASD to move, E/Q to rise or sink, Shift to speed up and the right mouse button to look. Scroll to change speed or hold Alt and scroll to zoom. On a controller, use the sticks to move and look, the triggers to sink and rise and A to speed up.
+  - **TURN** (F7 or X) attaches the shot and eases around the character as they turn. A shot from behind stays behind, and a side view stays a side view. Movement uses the game's normal camera direction. **FIXED** (F8 or Y) follows movement while keeping the camera facing the same world direction. Both preserve your offset, pitch and zoom. Movement controls return to the character.
+  - Click the selected mode or press F6 or both sticks to detach in place. Press F6 or both sticks again to return to the game camera. The buttons hide after three seconds. Click the scene to reveal them.
+- Alt+Enter toggles fullscreen. Ctrl+B, Xbox View (Select/Back), or PlayStation Options opens the Bunker launcher. Press it again to return to the game.
+
+## Display
+
+Open **Bunker → Display → Window mode** and choose **Windowed** or **Borderless fullscreen**. Select **Save** to apply it now and use it on your next launch.
+
+### 3D shadows and scene color
+
+Open **Bunker → Display** on Windows or Linux. Save changes during exploration or a battle to see them in SDR or HDR.
+
+- **Enhance shadows** sets shadow resolution to **High (2048)**, cast strength to **120%** and dark detail to **25%**. This sharpens cast shadows while keeping texture visible in dark areas. Try **Ultra (4096)** if edges still look jagged and your GPU has enough memory. Scenes with baked shadows may change very little.
+- **Cast strength** at **100%** follows the game's lighting. **Dark detail** works even with cast shadows off. On Windows, restart to turn shadows back on if they were off at launch. **Reset shadows** restores the original lighting settings.
+- **Scene color** adjusts saturation, hue, warmth, contrast and midtones. Saturation starts at **100%**. Choose **0%** for grayscale. **Reset colors** leaves the shadow and HDR brightness settings alone.
+
+### Experimental HDR on Windows and Linux
+
+Enable HDR for the game display in your operating system or compositor. Choose **GPU** and **HDR (experimental) → Scene HDR** in **Bunker → Display**, save and restart the game. HDR starts off. During play, **F9** switches between HDR and SDR while keeping your scene adjustments and saved settings.
+
+Save brightness changes while HDR is running to try them immediately. Adjust **Paper white** until ordinary surfaces have similar brightness in both modes. Raise it if HDR looks dim. **Peak brightness** controls small lights and **UI brightness** controls menus and overlays.
+
+The player reads floating-point lighting before the game's color grading compresses highlights. The graded image sets the colors. Large bright areas receive less extra brightness than small lights. Where the original lighting is unavailable, the player estimates highlights from the SDR frame. Screen-space movies and menus stay at UI brightness. Elements drawn by the scene camera can brighten with the scene.
+
+Windows can use OpenGL and Direct3D 11 sharing (`WGL_NV_DX_interop2`) or an HDR-capable Vulkan surface. Proton and native Linux require Vulkan with HDR10 or linear scRGB presentation. The native Linux player uses X11 or XWayland. The game keeps SDR when the required output is unavailable. Check `data/hdr.log` on Windows or `.reincomp/hdr.log` on native Linux for the active output or fallback reason.
+
+## Saves
+
+Export a save backup from **Options** in Bunker. Sign in once on a new installation before importing.
+The receiving device keeps its own event calendar, speed and custom banners, even if you import a ZIP or a single `game.db`.
+Set the schedule under **Pod Programs → Content** on a fresh installation.
+
+For command-line backups, use the name of your EXE. In PowerShell, for example,
+
+```powershell
+.\NierReincarnation.exe -export-save backup.zip
+.\NierReincarnation.exe -import-save backup.zip
+```
+
+## Known issues
+
+- The game sometimes freezes during loading. Restart it.
+- Audio past the first chapter and in-app purchases are untested.
+
+## Credits
+
+[Bunker](https://github.com/veritr1x/bunker),
+[Lunar Tear](https://gitlab.com/walter-sparrow-group/lunar-tear) and
+[Lunar Scripts](https://gitlab.com/walter-sparrow-group/lunar-scripts),
+[Lunar Base](https://github.com/NMeliksah/lunar-base), the
+[master data patcher](https://github.com/NavHobbyDev/lunar-tear-masterdata-patcher),
+[Remill](https://github.com/lifting-bits/remill), LLVM, ANGLE and others listed
+in [THIRD-PARTY.md](../THIRD-PARTY.md). NieR Re[in]carnation is by SQUARE ENIX
+and Applibot.
+
+[MIT license](../LICENSE). Changes are in [CHANGELOG.md](../CHANGELOG.md).

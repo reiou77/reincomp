@@ -121,7 +121,7 @@ the launcher or a separate profile under `%LOCALAPPDATA%\reincomp\WebView2`.
 The player keeps the original profiles. The native setup window and a
 failed in-game request record diagnostics in `data/webview.log`. After a
 repair, select **Retry** in setup or press Ctrl+B again.
-See [Restoring Bunker on Windows](../README.md#restoring-bunker-on-windows).
+See [Restoring Bunker on Windows](../docs/setup.md#restoring-bunker-on-windows).
 
 ## APK preparation in older launcher-only installations
 
