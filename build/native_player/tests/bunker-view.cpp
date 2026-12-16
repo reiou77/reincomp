@@ -43,7 +43,16 @@ int main(int argc,char **argv){
     fs::remove(prefs);
     fs::remove(data/L"webview.log");
     assert(SetEnvironmentVariableW(colour,L"00000000"));
-    _wputenv_s(L"REINCOMP_LAUNCHER_URL",L"http://127.0.0.1:1/test-session/");
+    // The real dashboard hosts a sandboxed overview. Prove an action can
+    // reach its focused button and return through the launcher's close path.
+    const auto page=data/"test-session.html";
+    if(argc==2){
+        std::ofstream(page)<<R"html(<!doctype html>
+          <iframe id="overview" sandbox="allow-scripts" srcdoc="&lt;button data-go='programs'
+            onclick=&quot;parent.postMessage('selected','*')&quot;&gt;Programs&lt;/button&gt;"></iframe>
+          <script>onmessage=e=>{if(e.data==='selected')location.href='/bunker/desktop-toggle'}</script>)html";
+    }
+    _wputenv_s(L"REINCOMP_LAUNCHER_URL",(L"file:///"+page.generic_wstring()).c_str());
     BunkerView view(loader.wstring(),(data/L"state").wstring(),(data/L"webview").wstring());
     view.LauncherTheme((data/L"launcher.json").wstring());
     MSG msg{};
@@ -74,7 +83,27 @@ int main(int argc,char **argv){
             Sleep(10);
         }
         assert(view.IsVisible()&&BunkerView::HasControllerArea());
+#ifdef REINCOMP_BUNKER_MODULES
+        namespace web=bunker::web_controller;
+        uint32_t menu=0;
+        BunkerView::ControllerTarget(window,0,0,&menu);
+        assert(menu);
+        auto retry=GetTickCount64();
+        while(view.IsVisible() && GetTickCount64()<end){
+            if(GetTickCount64()>=retry){
+                web::post(window,menu,web::FocusDown,{});
+                web::post(window,menu,web::Activate,{});
+                retry=GetTickCount64()+250;
+            }
+            while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){
+                if(msg.hwnd==window && view.Message(window,msg.message,msg.wParam,msg.lParam))continue;
+                TranslateMessage(&msg);DispatchMessageW(&msg);
+            }
+            Sleep(10);
+        }
+#else
         assert(view.Message(window,bunker::web_controller::ToggleLauncher,0,0));
+#endif
         assert(!view.IsVisible()&&!BunkerView::HasControllerArea());
     }else{
         fs::remove(data/"webview.log");
