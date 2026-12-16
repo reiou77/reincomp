@@ -489,13 +489,21 @@ struct BrowserPad {
     POINT last{};
     bool pressed=false,back=false,consumePress=false,consumeBack=false;
     float fraction=0;
+    uint32_t menu=0;
+    WORD direction=0;
+    ULONGLONG repeatAt=0;
+    bool selecting=false;
 
     template<class Send>
-    bool route(HWND owner,bool connected,XINPUT_GAMEPAD &pad,POINT at,float dt,bunker::web_controller::HitTest hit,Send send){
+    bool route(HWND owner,bool connected,XINPUT_GAMEPAD &pad,POINT at,float dt,bunker::web_controller::HitTest hit,Send send,
+               bool aiming=false){
         using namespace bunker::web_controller;
         uint32_t dashboard=0;
         const uint32_t target=owner&&hit?hit(owner,at,&dashboard):0;
         const bool a=(pad.wButtons&XINPUT_GAMEPAD_A)!=0,b=(pad.wButtons&XINPUT_GAMEPAD_B)!=0;
+        if(menu!=dashboard || !connected){
+            menu=dashboard;direction=0;selecting=false;
+        }
         if(contact&&(!connected||window!=owner)){
             send(window,contact,Cancel,last,0);contact=0;
         }
@@ -503,7 +511,34 @@ struct BrowserPad {
             consumePress|=pressed;consumeBack|=back;fraction=0;
             return dashboard!=0;
         }
-        if(a&&!pressed&&target){
+        // The dashboard has spatial focus even when the pointer is outside
+        // the window. In-game web pages retain their D-pad wheel gestures.
+        if(dashboard){
+            if(aiming && selecting){
+                send(owner,dashboard,PointerMode,at,0);
+                selecting=false;
+            }
+            static constexpr struct { WORD button; Action action; } arrows[]={
+                {XINPUT_GAMEPAD_DPAD_UP,FocusUp},{XINPUT_GAMEPAD_DPAD_DOWN,FocusDown},
+                {XINPUT_GAMEPAD_DPAD_LEFT,FocusLeft},{XINPUT_GAMEPAD_DPAD_RIGHT,FocusRight}
+            };
+            WORD next=0;
+            if(!contact && !aiming)for(auto [button,action]:arrows){
+                if(!(pad.wButtons&button))continue;
+                next=button;
+                const auto now=GetTickCount64();
+                if(next!=direction || now>=repeatAt){
+                    send(owner,dashboard,action,at,0);
+                    selecting=true;
+                    repeatAt=now+(next!=direction ? 360 : 110);
+                }
+                break;
+            }
+            direction=next;
+        }
+        if(a&&!pressed&&selecting){
+            send(owner,dashboard,Activate,at,0);
+        }else if(a&&!pressed&&target){
             window=owner;contact=target;last=at;consumePress=true;
             send(window,contact,Press,at,0);
         }else if(contact){
@@ -521,8 +556,8 @@ struct BrowserPad {
         back=b;
         if(target||dashboard){
             float axis=thumb(pad.sThumbLX,pad.sThumbLY,XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE).y;
-            if(pad.wButtons&XINPUT_GAMEPAD_DPAD_UP)axis=1;
-            if(pad.wButtons&XINPUT_GAMEPAD_DPAD_DOWN)axis=-1;
+            if(!dashboard && (pad.wButtons&XINPUT_GAMEPAD_DPAD_UP))axis=1;
+            if(!dashboard && (pad.wButtons&XINPUT_GAMEPAD_DPAD_DOWN))axis=-1;
             if(target&&axis){
                 fraction-=axis*900.f*std::clamp(dt,0.f,.05f);
                 const int delta=static_cast<int>(fraction);
@@ -644,20 +679,14 @@ static void advance(){
     }
     // Which screen the game shows decides what X, Y and the D-pad do; a battle rests the ring on the selected character.
     int screen=desktop_pad::Field;
-    bool canConfirm=false;
+    bool canConfirm=false,popover=false;
     if(padConnected && padLink.screen){
         static Point parked{-1,-1};
         float at[2]{};
         const int state=padLink.screen(at);
         screen=state&0xff;
         canConfirm=(state&desktop_pad::CanConfirm)!=0;
-        // The pop-up over an item has no Back of its own: B closes it, and is not also the game's Back.
-        static bool popoverBack=false;
-        const bool back=(pad.wButtons&XINPUT_GAMEPAD_B)!=0;
-        if(back && !popoverBack && (state&desktop_pad::Popover) && padLink.request)
-            padLink.request(desktop_pad::B|desktop_pad::HostBack);
-        if(back && ((state&desktop_pad::Popover) || popoverBack)){popoverBack=true;pad.wButtons&=~XINPUT_GAMEPAD_B;}
-        else popoverBack=false;
+        popover=(state&desktop_pad::Popover)!=0;
         if(screen!=desktop_pad::Battle)parked={-1,-1};
         else if((state&desktop_pad::RingPlace) && (at[0]!=parked.x || at[1]!=parked.y) && controllerCursor.park(window,{at[0],1.f-at[1]})){
             parked={at[0],at[1]};
@@ -698,7 +727,21 @@ static void advance(){
     }
     static const auto hit=reinterpret_cast<bunker::web_controller::HitTest>(
         GetProcAddress(GetModuleHandleW(L"GameAssembly.dll"),"DesktopWebTargetAt"));
-    const bool dashboard=browserPad.route(window,padConnected,pad,controllerCursor.client,dt,hit,bunker::web_controller::post);
+    const bool aiming=aim.x || aim.y || swipe.x || swipe.y || touchpadClick;
+    const bool dashboard=browserPad.route(window,padConnected,pad,controllerCursor.client,dt,hit,
+                                                          bunker::web_controller::post,aiming);
+    if(browserPad.selecting && controllerCursor.showing){
+        controller_cursor::display(window,{},0);
+        controllerCursor.showing=false;
+    }
+    // Bunker gets first refusal on Back, even when an item pop-up is
+    // visible in the game underneath it. A held B closes only one layer.
+    static bool popoverBack=false;
+    const bool back=(pad.wButtons&XINPUT_GAMEPAD_B)!=0;
+    if(back && !popoverBack && popover && padLink.request)
+        padLink.request(desktop_pad::B|desktop_pad::HostBack);
+    popoverBack=back && (popover || popoverBack);
+    if(popoverBack)pad.wButtons&=~XINPUT_GAMEPAD_B;
     lastBack=padConnected && padBack;
     padBack=(pad.wButtons&XINPUT_GAMEPAD_B)!=0;
     // With the ring at rest, A belongs to a dialog's button or to the field's prompt when the game has one.

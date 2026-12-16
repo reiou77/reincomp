@@ -3,6 +3,7 @@
 #include <objbase.h>
 #include <shellapi.h>
 #include "bunker_view.h"
+#include "bunker_navigation.h"
 #include "web_controller.h"
 #include "../third_party/webview2/WebView2.h"
 #include <atomic>
@@ -145,8 +146,16 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
   void ControllerInput(UINT action,POINT point,int scroll=0){
     using namespace bunker::web_controller;
     if(!web||!controller)return;
-    if(action==Back){if(!pageEvent&&visible)Show(false);return;}
     if(!visible&&action!=Cancel)return;
+    if(action>=FocusUp && action<=Back){
+      if(pageEvent)return;
+      static constexpr const wchar_t *commands[]={
+        L"pad-up",L"pad-down",L"pad-left",L"pad-right",L"pad-activate",L"pad-pointer",L"pad-back"
+      };
+      static_assert(std::size(commands)==Back-FocusUp+1);
+      if(FAILED(web->PostWebMessageAsString(commands[action-FocusUp])) && action==Back)Show(false);
+      return;
+    }
     if(action==Release||action==Cancel){
       if(touching)web->CallDevToolsProtocolMethod(L"Input.dispatchTouchEvent",
           action==Release?LR"({"type":"touchEnd","touchPoints":[]})":LR"({"type":"touchCancel","touchPoints":[]})",nullptr);
@@ -370,6 +379,9 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
         return S_OK;
       });
     controller->add_AcceleratorKeyPressed(on_key,&key_token);on_key->Release();
+    // Install in the dashboard and its sandboxed overview, never Unity's
+    // in-game notices or the separate setup window.
+    if(!pageEvent)web->AddScriptToExecuteOnDocumentCreated(bunkerNavigation,nullptr);
     // Chromium may handle Ctrl+B inside a focused document. In that case
     // the DOM event carries the modifiers from the actual keypress.
     web->AddScriptToExecuteOnDocumentCreated(
