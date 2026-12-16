@@ -11,9 +11,12 @@ namespace bunker::battle {
 using Id = uint32_t;
 constexpr int maxActors = 16;
 constexpr int windup = 44, invulnerable = 21, dodgeRecovery = 36, dashDuration = 10;
-constexpr int basicCueDelay = 13, skillCueDelay = 6;
+// Initial contact estimates on the quest field. A repeated move uses
+// the measured delay of each hit, including later strikes in a sequence.
+constexpr int cueLead = 13, basicCueDelay = 31-cueLead, skillCueDelay = 47-cueLead;
+constexpr int perfectTicks = 4, counterWindow = 30, breakDuration = 75;
 constexpr int manualRecovery = 24, allyRecovery = 150, enemyRecovery = 166;
-constexpr int startGap = 16, warningGap = 22, inputBuffer = 24;
+constexpr int startGap = 16, warningGap = 22, inputBuffer = 9;
 constexpr int maxActions = 3;
 
 enum class SkillShot : uint8_t { None, First, Second, Ultimate };
@@ -41,7 +44,53 @@ constexpr bool supported(Story story, unsigned battleType, bool master, bool rep
 struct Input {
     bool attack = false, held = false, dodge = false, cancel = false;
     int change = 0;
-    bool cycle = false, pad = false;
+    bool cycle = false, pad = false, moving = false;
+    float horizontal = 0, vertical = 0;
+    bool walking = false;
+};
+
+struct Vec3 { float x, y, z; };
+
+// A position sample from the last Unity frame. It belongs only to that
+// fighter and target, even if a switch happens between physics updates.
+struct MotionSample {
+    unsigned wave = 0;
+    Id player = 0, target = 0;
+    Vec3 goal{};
+    float distance = 0;
+    bool stepping = false;
+};
+
+struct Footwork {
+    MotionSample sample{};
+    bool close = false, moving = false, walk = false;
+    int changed = 0;
+    void update(MotionSample next,unsigned wave,Id player,Id target,int tick,const Input &in) {
+        if (!player || !target || next.wave!=wave || next.player!=player || next.target!=target ||
+            !(next.distance>.01f && next.distance<100.f) || in.cancel) {
+            *this={};
+            return;
+        }
+        if (next.player!=sample.player || next.wave!=sample.wave) *this={};
+        if (next.target!=sample.target) close=false;
+        sample=next;
+        close=next.distance<=(close ? 4.5f : 3.6f);
+        if (moving!=in.moving) changed=tick;
+        moving=in.moving;
+        walk=in.walking;
+    }
+    // Use the controller's walk and run cycles at their authored speeds.
+    // Start in a walk for three ticks and let the native brake finish a stop.
+    int level(int tick) const { return close || walk || !moving || tick-changed<3 ? 1 : 2; }
+    float weight(int tick) const {
+        const int age=std::clamp(tick-changed,0,3);
+        return moving ? .55f+.15f*age : .75f-.25f*age;
+    }
+    static float approach(float normal) {
+        // The engine tests this against the actual remaining gap after
+        // subtracting both bodies and weapon reach. Retargets are harmless.
+        return normal>.18f ? .18f : normal;
+    }
 };
 
 // Values crossing the boundary to the desktop player. No managed references.
@@ -62,6 +111,13 @@ struct Display {
     uint16_t shotAge = 0;
     bool quickBasic = false;
     bool dodgeCue = false, extending = false;
+    bool recover = false, riposte = false, counterReady = false, perfect = false;
+    bool finalWave = false, transitioning = false;
+    int stage = 0, stagger = 0, broken = 0, impactAge = -1, impactStrength = 0;
+    int contactAt = -1, perfectAt = -1;
+    int dodgeAt = -1;
+    float dodgeX = 0, dodgeY = 0;
+    bool steerable = false;
 };
 
 struct Actor {
@@ -131,6 +187,12 @@ struct Clock {
     int flows = 0;
     bool ally = false, basic = false;
     int readyAt = 0, manualAt = 0, dodgeAt = -dodgeRecovery, evadedAt = -60;
+    int perfectAt = -60, counterUntil = 0, stagger = 0, brokenUntil = 0;
+    bool tagUsed = false, riposte = false;
+    int stage = 0, lastContact = -1, playAt = 0;
+    float dodgeX = 0, dodgeY = 0;
+    Id move = 0;
+    SkillShot skill = SkillShot::None;
 };
 
 struct Battle {
@@ -139,6 +201,11 @@ struct Battle {
     int strikeAt = 0, nextWarning = 0, nextStart = 0, bufferedUntil = 0;
     int chain = 0;
     bool held = false;
+    bool moving = false, requireRelease = false;
+    Id followUp = 0;
+    int tagWait = 0;
+    int impactAt = -60, impactStrength = 0;
+    unsigned capacity = 0;
     SkillShot shot = SkillShot::None;
     int shotAt = 0;
     std::array<Clock,maxActors> clocks{};
@@ -146,16 +213,94 @@ struct Battle {
         uintptr_t token = 0;
         Id from = 0, to = 0;
         int damage = 0, cueAt = 0;
+        int ordinal = 0;
     };
     std::array<Hit,32> hits{};
+    // Keep outbound contacts separate. Their damage has already been applied
+    // by the game. Only the timeline event may drive feedback and recovery.
+    std::array<Hit,32> outgoing{};
+    struct Timing { Id move = 0; int ordinal = 0, delay = 0; };
+    std::array<Timing,32> timings{};
+    unsigned timingIndex = 0;
+
+    void clearFlow(Id id) {
+        for (auto &h:hits) if (h.from==id) h={};
+        for (auto &h:outgoing) if (h.from==id) h={};
+    }
+    void track(uintptr_t token,Id from,Id to) {
+        auto *c=clock(from), *enemy=clock(to);
+        if (!token || from!=control || !c || c->flows!=1 || !enemy || enemy->ally) return;
+        for (auto &h:outgoing) if (!h.token) {
+            h={token,from,to};
+            return;
+        }
+    }
+    bool contact(uintptr_t token,Id from,Id to) {
+        for (auto &h:outgoing) if (token && h.token==token && h.from==from && h.to==to) {
+            h={};
+            auto *c=clock(from), *enemy=clock(to);
+            if (!c || !enemy || !c->flows || from!=control) return false;
+            impactAt=tick;
+            impactStrength=c->skill==SkillShot::Ultimate ? 3 :
+                (c->riposte || c->stage==3 || !c->basic) ? 2 : 1;
+            c->lastContact=tick;
+            // Award once per target on its final strike, even for an area skill.
+            for (auto &other:outgoing)
+                if (other.token && other.from==from && other.to==to) return true;
+            if (enemy->brokenUntil>tick) return true;
+            enemy->stagger+=c->skill==SkillShot::Ultimate ? 70 : c->riposte ? 40 :
+                !c->basic ? 30 : c->stage==3 ? 60 : c->stage==2 ? 25 : 15;
+            if (enemy->stagger>=100) {
+                enemy->stagger=0;
+                enemy->brokenUntil=tick+breakDuration;
+                enemy->readyAt=std::max(enemy->readyAt,enemy->brokenUntil);
+                enemy->tagUsed=false;
+                if (incoming==to) incoming=0;
+                impactStrength=3;
+            }
+            return true;
+        }
+        return false;
+    }
+    bool tagged(Id target) {
+        auto *c=clock(control), *enemy=clock(target);
+        if (!c || !enemy || enemy->ally || enemy->brokenUntil<=tick || enemy->tagUsed) return false;
+        enemy->tagUsed=true;
+        followUp=target;
+        tagWait=90;
+        bufferedUntil=std::min(enemy->brokenUntil,tick+counterWindow);
+        return true;
+    }
+    bool perfectEvade(Id id) {
+        auto *c=clock(id);
+        if (!c || !evading(id)) return false;
+        c->evadedAt=tick;
+        if (tick-c->dodgeAt>perfectTicks || c->perfectAt>=c->dodgeAt) return false;
+        c->perfectAt=tick;
+        c->counterUntil=tick+counterWindow;
+        return true;
+    }
+    static int bonus(int damage) {
+        return int(std::min<int64_t>(INT32_MAX,int64_t(damage)+damage/4));
+    }
+    void learn(const Hit &h) {
+        const auto *c=clock(h.from);
+        if (!c || !c->move || tick<=c->playAt || tick-c->playAt>180) return;
+        for (auto &t:timings) if (t.move==c->move && t.ordinal==h.ordinal) {
+            t.delay=tick-c->playAt;
+            return;
+        }
+        timings[timingIndex++%timings.size()]={c->move,h.ordinal,tick-c->playAt};
+    }
 
     bool defer(uintptr_t token,Id from,Id to,int damage) {
         auto *attacker=clock(from);
         if (!token || !attacker || attacker->ally || attacker->flows!=1 ||
             to!=control || damage<=0) return false;
+        int ordinal=0;
+        for (const auto &h:hits) if (h.token && h.from==from) ++ordinal;
         for (auto &h:hits) if (!h.token) {
-            // Field basics usually connect 30-33 ticks after playback starts.
-            h={token,from,to,damage,tick+(attacker->basic ? basicCueDelay : skillCueDelay)};
+            h={token,from,to,damage,tick+(attacker->basic ? basicCueDelay : skillCueDelay),ordinal};
             return true;
         }
         return false;
@@ -181,7 +326,8 @@ struct Battle {
             if (auto *c = clock(id)) c->readyAt = std::min(c->readyAt,c->manualAt);
             control = id;
             bufferedUntil = 0;
-            held=false;
+            moving=held=requireRelease=false;
+            followUp=0;
             chain=0;
             shot = SkillShot::None;
         }
@@ -192,6 +338,11 @@ struct Battle {
     void reserve(Id id) {
         if (auto *c = clock(id)) {
             c->basic = false;
+            c->lastContact=-1;
+            c->stage=0;
+            c->move=0;
+            c->skill=SkillShot::None;
+            c->riposte=false;
             ++c->flows;
         }
         preparing = id;
@@ -203,19 +354,36 @@ struct Battle {
         return a && b && a->ally!=b->ally && a->flows==1 && b->flows==1 && a->basic && b->basic;
     }
 
-    void playing(Id id, SkillShot skill = SkillShot::None) {
+    void playing(Id id, SkillShot skill = SkillShot::None,Id move=0) {
         if (id == preparing) preparing = 0;
+        if (auto *c=clock(id)) {
+            c->playAt=tick;
+            c->skill=skill;
+            c->move=move;
+            for (auto &h:hits) if (h.token && h.from==id) {
+                h.cueAt=tick+(c->basic ? basicCueDelay : skillCueDelay);
+                for (auto &t:timings) if (move && t.move==move && t.ordinal==h.ordinal)
+                    h.cueAt=tick+std::max(0,t.delay-cueLead);
+            }
+        }
         if (id == control) {
+            // A manually queued skill can take the place of the tag attack.
+            // Don't dispatch another automatic basic when the skill ends.
+            if (followUp && skill!=SkillShot::None) {
+                bufferedUntil=0;
+                followUp=0;
+            }
             shot = skill;
             shotAt = tick;
         }
     }
 
     void release(Id id) {
-        playing(id);
+        if (id==preparing) preparing=0;
+        if (id==control) shot=SkillShot::None;
         if (auto *c = clock(id); c && c->flows) {
             --c->flows;
-            if (!c->flows) for (auto &h:hits) if (h.from==id) h={};
+            if (!c->flows) clearFlow(id);
         }
     }
 
@@ -225,6 +393,26 @@ struct Battle {
     }
 
     void advance(const Roster &roster, Id selected, int elapsed) {
+        if (followUp) {
+            auto *target=roster.find(followUp);
+            if (!target || !target->active) {
+                followUp=0;
+                bufferedUntil=0;
+            }
+        }
+        // The shared preparation slot can remain occupied for an entire
+        // hostile animation. Protect a committed tag for up to three extra
+        // seconds while neither a basic nor a skill can start.
+        if (followUp && selected==control && preparing && tagWait && buffered()) {
+            auto *enemy=clock(followUp);
+            if (enemy && enemy->brokenUntil>tick) {
+                const int blocked=std::min(tagWait,elapsed);
+                tagWait-=blocked;
+                bufferedUntil+=blocked;
+                enemy->brokenUntil+=blocked;
+                enemy->readyAt=std::max(enemy->readyAt,enemy->brokenUntil);
+            }
+        }
         tick += elapsed;
         select(selected);
         const auto *player = roster.find(control);
@@ -269,28 +457,43 @@ struct Battle {
 
     bool input(const Input &keys) {
         auto *c = clock(control);
-        held=keys.held && !keys.cancel && c;
+        if (!keys.held || keys.attack) requireRelease=false;
+        held=keys.held && !requireRelease && !keys.cancel && c;
+        moving=keys.moving && !keys.cancel && c;
+        if (tick>bufferedUntil) followUp=0;
+        if (followUp && keys.cycle) {
+            followUp=0;
+            bufferedUntil=0;
+        }
         if (!held || keys.attack) chain=0;
         if (keys.cancel || !c) {
+            followUp=0;
             bufferedUntil = 0;
             return false;
         }
         if (keys.dodge && tick - c->dodgeAt >= dodgeRecovery) {
+            followUp=0;
+            requireRelease=keys.held;
+            held=false;
             chain=0;
             c->dodgeAt = tick;
+            c->dodgeX=keys.horizontal;
+            c->dodgeY=keys.vertical;
             // Don't swing back into a long cast after a defensive dash.
             shot = SkillShot::None;
             bufferedUntil = 0;
             return true;
         }
-        if (keys.attack) bufferedUntil = tick + inputBuffer;
-        if (keys.held) bufferedUntil = std::max(bufferedUntil,tick);
+        if (keys.attack && !followUp) bufferedUntil = std::max(tick+inputBuffer,c->counterUntil-1);
+        if (held) bufferedUntil = std::max(bufferedUntil,tick);
         return false;
     }
 
     bool canAttack(const Actor &a) {
         auto *c = clock(a.id);
-        return c && !c->flows && a.active && !a.busy && c->readyAt <= tick && tick - c->dodgeAt >= dashDuration;
+        const bool counter=c && a.id==control && (c->counterUntil>tick || followUp);
+        return c && !c->flows && a.active && !a.busy && (counter || c->readyAt <= tick) &&
+               tick-c->dodgeAt >= (counter ? 5 : dashDuration);
     }
 
     bool buffered() const { return bufferedUntil && tick<=bufferedUntil; }
@@ -341,7 +544,11 @@ struct Battle {
         nextStart = tick + startGap;
         if (a.id == control) {
             bufferedUntil = 0;
-            chain=basic && held ? std::min(2,chain+1) : 0;
+            c->stage=basic ? chain+1 : 0;
+            c->riposte=basic && (followUp || c->counterUntil>tick);
+            followUp=0;
+            c->counterUntil=0;
+            chain=basic && held ? (chain+1)%3 : 0;
         }
         if (a.id == incoming) {
             incoming = 0;
@@ -354,23 +561,18 @@ struct Battle {
         auto *c = clock(control);
         if (!a || !c) return {};
         const int since = tick - c->dodgeAt;
-        // Keep the bar moving towards the actual cue, including the few
-        // frames between dequeue and playback. Never prompt on windup alone.
-        const int warning=std::max(0,strikeAt-tick)+basicCueDelay+4;
-        Display d{wave, a->slot, incoming && warning<=windup ? warning : -1,
+        Display d{wave, a->slot, -1,
                 std::max(0,dodgeRecovery-since), std::max(0,dashDuration-since),
                 std::max(0,16+c->evadedAt-tick),
                 canAttack(*a) && !preparing && running<maxActions && queued!=control && !targetCasting(target),
                 buffered(), evading(control), r.neighbour(control,1)!=0};
         d.player = control;
-        d.threat = incoming;
-        if (auto *source=clock(preparing); source && !source->ally) {
-            d.threat=source->id;
-            d.warning=source->basic ? basicCueDelay : skillCueDelay;
-        }
+        // The scheduler doesn't know the victim. Only show a confirmed
+        // attack on this fighter and always count down to the nearest cue.
         for (const auto &h:hits) if (h.token && h.to==control) {
+            if (h.from==preparing) continue;
             int left=std::max(0,h.cueAt-tick);
-            if (!d.dodgeCue) {
+            if (left<=windup && (d.warning<0 || left<d.warning)) {
                 d.threat=h.from;
                 d.warning=left;
                 d.dodgeCue=left==0;
@@ -378,11 +580,31 @@ struct Battle {
         }
         d.portrait = r.presenter(control);
         d.attacking = c->flows != 0;
+        d.steerable=a->active && !d.attacking && preparing!=control && queued!=control;
+        d.dodgeAt=c->dodgeAt;
+        d.dodgeX=c->dodgeX;
+        d.dodgeY=c->dodgeY;
         // Only accelerate playback, never the wait for the shared skill
         // computer or the next command queued behind the current one.
         d.quickBasic = c->basic && c->flows==1 && preparing!=control &&
                        shot==SkillShot::None && a->active;
-        d.extending=d.quickBasic && held && chain>0 && tick-shotAt>=3;
+        d.stage=d.quickBasic ? c->stage : 0;
+        d.extending=d.quickBasic && held && tick-shotAt>=3;
+        d.riposte=d.quickBasic && c->riposte;
+        d.counterReady=c->counterUntil>tick || followUp;
+        d.perfectAt=c->perfectAt;
+        d.perfect=tick-c->perfectAt<18;
+        d.impactAge=tick-impactAt;
+        d.impactStrength=impactStrength;
+        d.contactAt=c->flows ? c->lastContact : -1;
+        d.recover=d.quickBasic && c->lastContact>=0 && ((moving && !held) || since<dashDuration);
+        for (auto &h:outgoing) if (h.token && h.from==control) d.recover=false;
+        if (const auto *enemy=clock(target)) {
+            d.broken=std::clamp(enemy->brokenUntil-tick,0,breakDuration);
+            d.stagger=enemy->stagger;
+        }
+        d.finalWave=capacity && wave==capacity;
+        d.transitioning=capacity && wave<capacity;
         d.shot = shot;
         if (shot!=SkillShot::None) d.shotAge = uint16_t(std::min(65535,tick-shotAt));
         for (int i=0;i<r.count;++i) {

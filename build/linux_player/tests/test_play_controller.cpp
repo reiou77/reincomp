@@ -325,7 +325,7 @@ void realTime() {
     CHECK(input.attack && input.held && input.dodge && input.change==-1 && input.cycle && input.pad);
     CHECK(requests.empty() && !out.back);
     d.dashLeft=5;
-    CHECK(tick().stick.y<-.9f);
+    CHECK(tick().stick.y==0); // Native backstep owns a neutral dodge.
     r.pad.lx=32767;
     CHECK(tick().stick.x>.9f);
     r.pad.lx=0;

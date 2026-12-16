@@ -374,7 +374,6 @@ public:
         // In a battle the D-pad switches Auto and double speed; it does not also move.
         if (screen==desktop_pad::Battle) up=down=left=right=false;
         out.stick=left_stick;
-        if (playing && combat->state.dashLeft && !out.stick.x && !out.stick.y) out.stick.y=-1;
         out.up=up; out.down=down; out.left=left; out.right=right;
         out.walking=game && state.walking;
         return out;

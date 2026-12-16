@@ -29,6 +29,22 @@ struct Controls {
 
     bool active(uint64_t now) const { return state.wave && now-updated < 250; }
 
+    // Preserve the direction at button down even if another input poll
+    // sees the stick released before the battle consumes the dodge.
+    float x = 0, y = 0;
+    bool latched = false;
+    void steer(float horizontal,float vertical,bool walk) {
+        x=horizontal;
+        y=vertical;
+        pending.moving=x || y;
+        pending.walking=walk;
+        if (!latched) {
+            pending.horizontal=x;
+            pending.vertical=y;
+            latched=pending.dodge;
+        }
+    }
+
     void frame(const Display *d, Input *input, uint64_t now) {
         if (!d || !input) {
             *this = {};
@@ -39,9 +55,11 @@ struct Controls {
             pending.cancel = true;
         }
         *input = pending;
-        const bool held = pending.held;
+        const bool held = pending.held, walk = pending.walking;
         pending = {};
         pending.held = held;
+        latched=false;
+        steer(x,y,walk);
         state = *d;
         updated = now;
     }
@@ -52,6 +70,8 @@ struct Controls {
         const unsigned down = keyboard.poll(keys,live) | pad.poll(buttons,live && connected);
         if (!live || lost) {
             pending = {};
+            x=y=0;
+            latched=false;
             pending.cancel = true;
             return false;
         }

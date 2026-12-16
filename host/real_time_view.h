@@ -10,7 +10,6 @@
 
 namespace bunker::battle {
 struct Point { float x, y; };
-struct Vec3 { float x, y, z; };
 struct Colour { float r,g,b,a; };
 constexpr Colour paper{.96f,.93f,.84f,1.f}, ivory{.91f,.87f,.74f,1.f};
 constexpr Colour brass{.83f,.75f,.56f,1.f}, soot{.13f,.12f,.10f,1.f};
@@ -116,6 +115,12 @@ struct View {
         Object root{}, face{}, rect{};
         Tag self{}, lock{};
         Piece strip{}, alert{}, cue{}, countdown{};
+        Piece threat{}, threatText{}, stagger{};
+        Id counting=0;
+        int warningSpan=1;
+        Object playAccent{};
+        uint32_t audioManager=0, accent=0;
+        int soundedAt=-1;
         Piece member[3]{}, portrait{}, lockOn{};
         int selected = 0;
         unsigned wave = 0;
@@ -325,12 +330,54 @@ struct View {
         v.cue=piece(v.alert.rect,0,0,112,26,soot,"DODGE",14);
         v.countdown=piece(v.alert.rect,0,-10,84,2,soot);
         show(v.alert,false);
+        v.threat=motif(v.rect,0,0,94,24,Inlay::Cue);
+        v.threatText=piece(v.threat.rect,0,0,94,24,soot,"ATTACK",13);
+        show(v.threat,false);
+        v.stagger=piece(v.lock.group.rect,0,-16,76,2,ivory);
+        show(v.stagger,false);
         v.portrait=motif(v.rect,0,0,148,148,Inlay::Portrait);
         show(v.portrait,false);
         if (touch) touchStrip(w,h,party);
         else strip(pad,party);
         if (!u.failed && u.report) u.report(v.gameFont ? "Real-time battles: wave HUD font" : "Real-time battles: default HUD font");
         return !u.failed;
+    }
+    // Layer an already loaded battle hit using the game's effects channel.
+    // The manager handles mute, duplicate sounds and disabled audio.
+    void bindAccent() {
+        Unity audio=u;
+        auto manager=audio.klass("Dark.Audio","AudioManager");
+        auto managers=audio.call(find,nullptr,{audio.type(manager)});
+        if (!Unity::read<uintptr_t>(managers,24)) return;
+        auto instance=Unity::read<Object>(managers,32);
+        auto name=audio.method(audio.klass("UnityEngine","Object"),"get_name");
+        auto all=audio.method(audio.klass("UnityEngine","Resources"),"FindObjectsOfTypeAll",1);
+        auto clips=audio.call(all,nullptr,{audio.type(audio.klass("UnityEngine","AudioClip"))});
+        const auto count=Unity::read<uintptr_t>(clips,24);
+        if (!instance || !count || count>8192) return;
+        Object chosen=nullptr;
+        for (uintptr_t i=0;i<count;++i) {
+            auto clip=Unity::read<Object>(clips,32+i*sizeof(Object));
+            if (!Unity::read<Object>(clip,16)) continue;
+            auto label=audio.call(name,clip);
+            const int length=Unity::read<int>(label,16);
+            if (length<11) continue;
+            auto chars=static_cast<char *>(label)+20;
+            if (length>=14 && !std::memcmp(chars,u"se_sk_weakhit_",28)) { chosen=clip; break; }
+            const auto suffix=Unity::read<char16_t>(label,40);
+            if (suffix>=u'0' && suffix<=u'9' && !std::memcmp(chars,u"se_sk_hit_",20)) chosen=clip;
+        }
+        v.playAccent=audio.method(manager,"PlayOneShotSe",2);
+        if (chosen && !audio.failed) {
+            v.audioManager=u.gchandle_new(instance,0);
+            v.accent=u.gchandle_new(chosen,0);
+            if (u.report) u.report("Real-time battles: finisher accent ready");
+        }
+    }
+    void dropAccent() {
+        if (v.accent) u.gchandle_free(v.accent);
+        if (v.audioManager) u.gchandle_free(v.audioManager);
+        v.accent=v.audioManager=0;
     }
     void clearPortrait() {
         if (selected) u.gchandle_free(selected);
@@ -368,6 +415,7 @@ struct View {
     }
 
     void release() {
+        dropAccent();
         clearPortrait();
         inlay.release(u,destroy);
         if (!handle) return;
@@ -381,6 +429,7 @@ struct View {
         v = {};
     }
     void hide() {
+        dropAccent();
         clearPortrait();
         v.selected = 0;
         if (handle && visible && Unity::read<Object>(u.gchandle_get_target(handle),16))
@@ -449,7 +498,22 @@ struct View {
         if (handle && (w!=v.w || h!=v.h || touch!=v.touch || v.party!=d.canSwitch ||
             !Unity::read<Object>(u.gchandle_get_target(handle),16))) release();
         if (!handle && !build(w,h,d.pad,touch,d.canSwitch)) { release(); return; }
-        if (!visible) { u.set(active,v.root,true); visible = true; }
+        if (!visible) {
+            u.set(active,v.root,true);
+            visible=true;
+            v.soundedAt=-1;
+            if (!v.accent) bindAccent();
+        }
+        if (d.stage==3 && d.contactAt>=0 && d.impactAge<=1 && v.soundedAt<0 && v.accent && v.audioManager) {
+            v.soundedAt=d.contactAt;
+            auto manager=u.gchandle_get_target(v.audioManager), clip=u.gchandle_get_target(v.accent);
+            if (Unity::read<Object>(manager,16) && Unity::read<Object>(clip,16)) {
+                Unity audio=u;
+                float volume=.44f;
+                audio.call(v.playAccent,manager,{clip,&volume});
+            }
+        }
+        if (d.stage!=3) v.soundedAt=-1;
         if (!touch && d.pad!=v.pad) {
             v.pad=d.pad;
             write(v.move.key,d.pad ? "LS" : "WASD");
@@ -473,13 +537,39 @@ struct View {
         if (v.alert.on) {
             const bool success=d.evadeLeft || d.guarded || d.dashLeft;
             paint(v.alert,success ? ivory : cue ? neutral : brass);
-            write(v.cue,d.evadeLeft ? "EVADED" : success ? "DODGING" : !cue ? "INCOMING" :
+            write(v.cue,d.perfect ? "PERFECT" : d.evadeLeft ? "EVADED" : success ? "DODGING" : !cue ? "INCOMING" :
                   !touch && d.pad ? "B   DODGE" : "DODGE");
             // Only prompt a dodge once it can actually cover the strike.
             show(v.countdown,!success && d.warning>0);
-            if (v.countdown.on) resize(v.countdown,84.f*d.warning/windup,2);
+            if (v.countdown.on) {
+                if (v.counting!=d.threat) v.warningSpan=1;
+                v.counting=d.threat;
+                v.warningSpan=std::max(v.warningSpan,d.warning);
+                resize(v.countdown,84.f*d.warning/v.warningSpan,2);
+            }
+        }
+        if (!v.alert.on || !v.countdown.on) v.counting=0;
+        const bool marked=d.warning>=0 && d.threat && !d.guarded;
+        auto source=!marked ? Mark{} : d.threat==d.target ? enemy : locate(camera,map,d.threat,false);
+        show(v.threat,source.valid && d.threat!=d.target);
+        if (v.threat.on) {
+            float y=source.at.y;
+            if (me.valid && std::abs(me.at.x-source.at.x)<102 && std::abs(me.at.y-y)<70)
+                y=me.at.y+74;
+            if (enemy.valid && std::abs(enemy.at.x-source.at.x)<102 && std::abs(enemy.at.y-y)<26)
+                y=enemy.at.y+28;
+            move(v.threat,source.at.x,std::min(y,halfY-50));
+            paint(v.threat,cue ? neutral : brass);
         }
         marker(v.lock,enemy,d.targetHealth,false);
+        write(v.lock.label,marked && d.threat==d.target ? "ATTACK" : d.broken ? "BREAK" : "TARGET");
+        show(v.stagger,d.broken || d.stagger);
+        if (v.stagger.on) {
+            const float width=76.f*(d.broken ? float(d.broken)/breakDuration : d.stagger*.01f);
+            resize(v.stagger,width,2);
+            move(v.stagger,(width-76)*.5f,-16);
+            paint(v.stagger,d.broken ? paper : brass);
+        }
         const auto centre = enemy.centre;
         const bool brackets = enemy.valid && !enemy.side && std::isfinite(centre.x) && std::isfinite(centre.y) &&
             std::abs(centre.x)<halfX-22 && centre.y<halfY-60 && centre.y>-halfY*.48f;
@@ -500,7 +590,9 @@ struct View {
             }
         }
         const bool queued = d.buffered && !d.ready && !d.attacking;
-        write(v.attack.status,d.extending ? "Chain" : d.attacking ? "Attacking" : queued ? "Queued" : d.ready ? "Ready" : "Cooldown");
+        write(v.attack.status,d.counterReady ? "Counter" : d.riposte ? "Riposte" :
+              d.stage==3 ? "Finisher" : d.extending ? (d.stage==2 ? "Chain II" : "Chain I") :
+              d.attacking ? "Attacking" : queued ? "Queued" : d.ready ? "Ready" : "Cooldown");
         paint(v.attack.button,d.ready || (touched & Controls::Attack) ? neutral : grey);
         if (!touch) paint(v.attack.key,d.ready ? paper : grey);
         paint(v.attack.status,d.ready || queued ? ivory : grey);

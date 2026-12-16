@@ -748,8 +748,14 @@ int main(){
     pad.wButtons=XINPUT_GAMEPAD_X|XINPUT_GAMEPAD_B;next();frame();
     assert(input.attack && input.held && input.dodge && !padBack);
     next();frame();assert(!input.attack && input.held && !input.dodge && !padBack);
-    hud.dashLeft=3;frame();assert(next()==1 && movement.visible);frame();
-    assert(next()==1 && movement.touch.delta.y<0);
+    // A neutral dodge requests the native retreat without a second
+    // camera-back gesture. A real stick direction still passes through.
+    hud.dashLeft=3;frame();assert(next()==0 && !movement.visible);frame();
+    assert(!input.moving && input.horizontal==0 && input.vertical==0);
+    pad.sThumbLX=32767;
+    assert(next()==1 && movement.visible);frame();
+    assert(input.moving && input.horizontal>0 && input.vertical==0);
+    pad.sThumbLX=0;next();next();
     combat.frame(nullptr,nullptr,clockMs);
     shown=desktop_pad::Field;next();next();
     assert(!padBack && !autoRunRequested && requests.size()==fired+1);

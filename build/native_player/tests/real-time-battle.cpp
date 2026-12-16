@@ -2,6 +2,7 @@
 #include "../../../host/real_time_controls.h"
 #include "../../../host/real_time_camera.h"
 #include "../../../host/real_time_arena.h"
+#include "../../../host/real_time_scene.h"
 
 #include <cassert>
 #include <cstdio>
@@ -196,7 +197,9 @@ static void dodges() {
     assert(b.defer(1,97,17,10) && b.defer(2,97,17,15));
     b.playing(97);
     assert(!b.display(r,1).dodgeCue);
-    b.advance(r,17,14);
+    b.advance(r,17,basicCueDelay-1);
+    assert(!b.display(r,1).dodgeCue && b.display(r,1).warning==1);
+    b.advance(r,17,1);
     assert(b.display(r,1).dodgeCue && b.display(r,1).threat==97);
     assert(b.input(roll));
     b.advance(r,17,16);
@@ -240,6 +243,192 @@ static void chains() {
     assert(b.choose(r,1,0,98)==17); // free to retarget during a special
     b.release(97);
     assert(b.choose(r,0,0,97)==17);
+}
+
+static void combatFeel() {
+    auto r=party();
+    // The two recorded field specials reached the player on frame 47.
+    // Rolling on the first visible cue must cover that contact.
+    Battle special;
+    special.advance(r,17,1);
+    special.reserve(97);
+    special.started(*r.find(97),false);
+    assert(special.defer(9,97,17,200));
+    special.playing(97,SkillShot::None,7);
+    special.advance(r,17,33);
+    assert(!special.display(r,1).dodgeCue);
+    special.advance(r,17,1);
+    assert(special.display(r,1).dodgeCue && special.input({false,false,true}));
+    special.advance(r,17,13);
+    assert(special.evading(17));
+    Battle b;
+    b.advance(r,17,1);
+    b.advance(r,17,30);
+    assert(b.incoming && b.display(r,1).warning<0);
+    b.reserve(97);
+    b.started(*r.find(97));
+    assert(!b.defer(1,97,18,25) && b.display(r,1).warning<0);
+    assert(b.defer(1,97,17,25) && b.display(r,1).warning<0);
+    b.playing(97,SkillShot::None,55);
+    b.advance(r,17,8);
+    b.reserve(98);
+    b.started(*r.find(98));
+    assert(b.defer(2,98,17,10));
+    b.playing(98);
+    auto d=b.display(r,1);
+    assert(d.threat==97 && d.warning==basicCueDelay-8);
+    b.advance(r,17,20);
+    assert(b.input({false,false,true}));
+    b.advance(r,17,perfectTicks);
+    b.learn(b.take(1));
+    assert(b.perfectEvade(17) && !b.perfectEvade(17));
+    assert(b.display(r,1).perfect && b.display(r,1).counterReady);
+    b.release(98);
+    b.release(97);
+    b.reserve(97);
+    b.started(*r.find(97));
+    assert(b.defer(3,97,17,25));
+    b.playing(97,SkillShot::None,55);
+    assert(b.display(r,1).warning==32-cueLead);
+    b.release(97);
+    b.advance(r,17,1);
+    b.input({true});
+    assert(b.choose(r,0)==17);
+    b.reserve(17);
+    b.started(*r.find(17));
+    b.playing(17);
+    assert(b.display(r,1).riposte && !b.display(r,1).counterReady);
+    b.track(4,17,97);
+    b.track(5,17,97);
+    Input move{};
+    move.moving=true;
+    b.input(move);
+    assert(b.contact(4,17,97) && !b.contact(4,17,97));
+    assert(!b.display(r,1).recover && !b.clock(97)->stagger);
+    assert(b.contact(5,17,97) && b.clock(97)->stagger==40);
+    assert(b.display(r,1).recover && !b.canAttack(*r.find(17)));
+    b.release(17);
+    assert(!b.display(r,1).recover);
+    b.reserve(17);
+    b.started(*r.find(17),false);
+    b.playing(17,SkillShot::Ultimate);
+    b.track(6,17,97);
+    assert(b.contact(6,17,97) && b.clock(97)->brokenUntil==b.tick+breakDuration);
+    assert(!b.canAttack(*r.find(97)) && Battle::bonus(100)==125);
+    assert(Battle::bonus(INT32_MAX)==INT32_MAX);
+    b.release(17);
+    b.select(18);
+    assert(b.tagged(97) && !b.tagged(97) && b.choose(r,0)==18);
+    Battle blocked=b;
+    blocked.reserve(98);
+    blocked.started(*r.find(98));
+    // A real wave-three exchange held the shared slot for 70 updates.
+    for(int t=0;t<70;t++) {
+        blocked.advance(r,18,1);
+        blocked.input({});
+        assert(blocked.buffered() && !blocked.choose(r,1));
+    }
+    blocked.playing(98);
+    assert(blocked.choose(r,1)==18);
+    assert(blocked.display(r,1,1,0,97).broken==breakDuration);
+    blocked.reserve(18);
+    blocked.playing(18,SkillShot::First);
+    assert(!blocked.buffered() && !blocked.followUp);
+    Battle expired=b;
+    expired.reserve(98);
+    expired.advance(r,18,200);
+    expired.input({});
+    assert(!expired.buffered() && !expired.followUp);
+    Battle cancelled=b;
+    Input retarget{};
+    retarget.cycle=true;
+    cancelled.input(retarget);
+    assert(!cancelled.buffered() && !cancelled.followUp);
+    b.reserve(18);
+    b.started(*r.find(18));
+    assert(b.clock(18)->riposte);
+    b.release(18);
+    b.advance(r,18,breakDuration);
+    assert(!b.tagged(97) && !b.display(r,1,0,0,97).broken);
+    assert(b.input({false,false,true}));
+    b.advance(r,18,perfectTicks+1);
+    assert(b.evading(18) && !b.perfectEvade(18));
+
+    b={};
+    b.advance(r,17,1);
+    for (int i=0;i<7;++i) {
+        b.input({i==0,true});
+        assert(b.chain==i%3);
+        b.reserve(17);
+        b.started(*r.find(17));
+        b.playing(17);
+        assert(b.display(r,1).stage==i%3+1);
+        b.release(17);
+        b.advance(r,17,32);
+    }
+    b.input({});
+    assert(!b.chain && !b.buffered());
+    assert(b.input({false,true,true}));
+    b.advance(r,17,dashDuration);
+    b.input({false,true});
+    assert(!b.held && !b.buffered());
+    b.input({});
+    b.input({true,true});
+    assert(b.held && b.buffered());
+    b.capacity=3;
+    assert(b.display(r,2).transitioning && !b.display(r,2).finalWave);
+    assert(!b.display(r,3).transitioning && b.display(r,3).finalWave);
+    Scene scene;
+    d=b.display(r,2);
+    d.cleared=true;
+    scene.update(&d,40);
+    scene.update(nullptr,41);
+    assert(scene.bridgeUntil>4000);
+    d=b.display(r,3);
+    scene.update(&d,4300);
+    assert(!scene.bridgeUntil);
+    assert(std::abs(1.4/Arena::recoverySpeed(2.f,1.4,false)+1./30-.175)<.001);
+    assert(Arena::recoverySpeed(2.f,1.4,true)==14.f);
+    assert(Arena::recoverySpeed(2.f,.1,false)==2.f);
+}
+
+static void feedback() {
+    static float rate=1.f;
+    Tempo tempo;
+    tempo.initialized=true;
+    tempo.read=(Object)1;
+    tempo.write=(Object)2;
+    tempo.u.object_unbox=[](Object p){return p;};
+    tempo.u.runtime_invoke=[](Object method,Object,Object *args,Object *)->Object {
+        if (method==(Object)2) rate=*static_cast<float *>(args[0]);
+        return &rate;
+    };
+    tempo.pulse(nullptr,nullptr,120,.4f,215);
+    assert(rate==.4f && tempo.until==335);
+    tempo.release();
+    assert(rate==1.f);
+    tempo.pulse(nullptr,nullptr,390,.4f,215);
+    rate=0; // A native pause during slow motion wins.
+    tempo.release();
+    assert(rate==0);
+    tempo.pulse(nullptr,nullptr,700,1.65f,3000);
+    assert(!tempo.applied && rate==0);
+
+    CameraRig rig;
+    rig.heading={0,0,1};
+    Display d{};
+    d.shot=SkillShot::Ultimate;
+    d.shotAge=15;
+    auto step=[&] {return rig.compose(d,{0,0,0},{0,0,4},44,16.f/9,1.f/60,false);};
+    for (int i=0;i<30;++i) step();
+    float close=step().range;
+    d.contactAt=16;
+    d.impactStrength=3;
+    d.impactAge=0;
+    step();
+    assert(rig.recoil>0);
+    for(int i=0;i<30;++i) step();
+    assert(rig.recoil<.001f && step().range>close+1);
 }
 
 static void manualPlayback() {
@@ -293,6 +482,7 @@ static void timelineSpeed() {
         if (method==(Object)5) clip.speed=*static_cast<float *>(args[0]);
         if (method==(Object)6) ++positionWrites;
         if (method==(Object)9) return &duration;
+        if (method==(Object)10) return &clip.speed;
         return &clip;
     };
     Display d{1,1}; d.player=17; d.quickBasic=true;
@@ -316,6 +506,22 @@ static void timelineSpeed() {
     a.cleared=true;
     a.restore();
     assert(!refs && !positionWrites && rate==1.f);
+    a.stepSpeed=(Object)10;
+    a.setStepSpeed=(Object)5;
+    a.pace(&clip,4);
+    a.pace(&clip,4);
+    assert(rate==4 && refs==1);
+    a.stopStep();
+    assert(rate==1 && !refs);
+    a.pace(&clip,3.2f);
+    rate=.5f;
+    a.stopStep();
+    a.pace(&clip,4);
+    assert(rate==.5f && !refs);
+    rate=1;
+    a.pace(&clip,2.6f);
+    a.restore();
+    assert(!refs && rate==1.f);
 }
 
 static void cinematics() {
@@ -394,6 +600,54 @@ static void cinematics() {
     }
 }
 
+static void footwork() {
+    Footwork f;
+    MotionSample s{1,17,97,{0,0,6},6};
+    Input in;
+    in.moving=true;
+    auto tick=[&](int n){ f.update(s,1,17,97,n,in); };
+    tick(10);
+    assert(!f.close && f.level(10)==1 && f.weight(10)<1);
+    tick(13);
+    assert(f.level(13)==2 && std::abs(f.weight(13)-1)<.0001f);
+    // A distant attack already takes the step route. A new lock-on
+    // between the attack order and playback must not change its gait.
+    assert(3.f>Footwork::approach(1.5f) && .55f>Footwork::approach(1.5f));
+    assert(.1f<Footwork::approach(1.5f));
+    in.walking=true;
+    tick(14);
+    assert(f.level(14)==1);
+    in.walking=false;
+    s.distance=3.5f;
+    tick(15);
+    assert(f.close && f.level(15)==1 && f.approach(2.f)==.18f && f.approach(.1f)==.1f);
+    s.distance=4.2f;
+    tick(16);
+    assert(f.close && f.level(16)==1);
+    s.distance=4.6f;
+    tick(17);
+    assert(!f.close && f.level(17)==2);
+    in.moving=false;
+    tick(18);
+    assert(f.weight(18)>f.weight(19) && f.weight(21)==0);
+    f.update(s,2,17,97,19,in);
+    assert(!f.sample.player);
+    f.update(s,1,18,97,20,in);
+    assert(!f.sample.player);
+    f.update(s,1,17,98,21,in);
+    assert(!f.sample.player);
+    in.cancel=true;
+    tick(22);
+    assert(!f.sample.player);
+    auto neutral=Arena::dash({3,0,0},{0,0,1},0,0);
+    assert(neutral.retreat && neutral.direction.x==-1 && neutral.direction.z==0);
+    auto side=Arena::dash({1,0,0},{1,-1,0},100,0);
+    assert(!side.retreat && side.direction.z==-1);
+    auto diagonal=Arena::dash({0,0,1},{0,-1,1},1,-1);
+    assert(diagonal.retreat && std::abs(diagonal.direction.x-.7071f)<.001f);
+    assert(std::abs(diagonal.direction.z+.7071f)<.001f);
+}
+
 static void devices() {
     Controls d;
     Input i;
@@ -413,16 +667,32 @@ static void devices() {
     // Sample a whole tap between simulation steps.
     poll(0);
     poll(K::Attack,K::Dodge);
+    d.steer(-1,0,false);
     poll(0);
+    d.steer(0,0,false);
     frame();
     assert(i.attack && !i.held && i.dodge);
+    assert(i.horizontal==-1 && !i.moving);
+    Battle b;
+    auto r=party();
+    b.advance(r,17,4);
+    assert(b.input(i) && b.display(r,1).dodgeX==-1);
+    b.advance(r,17,1);
+    assert(b.display(r,1).dodgeX==-1 && b.display(r,1).steerable);
+    b.reserve(17);
+    assert(!b.display(r,1).steerable);
     frame();
+    assert(i.horizontal==0 && !i.moving);
     assert(!i.attack && !i.held && !i.dodge);
     poll(K::Attack);
     frame();
     assert(i.attack && i.held);
+    d.steer(1,0,false);
     frame();
-    assert(!i.attack && i.held);
+    assert(!i.attack && i.held && i.moving);
+    frame();
+    assert(i.moving);
+    d.steer(0,0,false);
     poll(0,K::Next);
     poll(0,K::Next);
     frame();
@@ -517,7 +787,10 @@ int main() {
     timelineSpeed();
     dodges();
     chains();
+    combatFeel();
+    feedback();
     cinematics();
+    footwork();
     devices();
     simulation();
     std::puts("Real-time battle checks passed.");

@@ -23,7 +23,7 @@ void *linuxBunkerResolve(const char *name); // play_core.cpp: the IL2CPP API for
 
 extern "C" void DesktopBattleSelection(int);
 void RealTimeBattleFrame(const bunker::battle::Display *,bunker::battle::Input *);
-void RealTimeBattleHud(const bunker::battle::Display *);
+void RealTimeBattleHud(const bunker::battle::Display *,bunker::battle::MotionSample *);
 
 namespace linux_events {
 namespace {

@@ -66,6 +66,7 @@ if [ -f "$core/real_time_battle.h" ]; then
             real_time_arena.h)  base=8be3e1feb40f012ffa574a83e292789afcaa1bb879fe75284ed53e7b4f26b6c7 ;;
             real_time_battle.h) base=7b346ddfac9a38330ede4385b8d47f8e890a24a2fde0ec89acc5a0e64a301e1b ;;
             real_time_camera.h) base=35b2d431c45b33418482b1a5f3660d7c709b56921ed7a50e2f76bc090671d12b ;;
+            real_time_controls.h) base=1e87af2130626d4d97018b7f91ca166d1b313ea50671ad18ddf223d1b9cc6b33 ;;
             real_time_scene.h)  base=4466af7287d846fa8c818eeae47155d66fdc4d5d7d09c95abbca836b682a0edf ;;
             real_time_view.h)   base=bdae2160fd8a81f1451e00327aefc6625d48b35b1470ddfcf535c6cde023d3f0 ;;
             *) cmp "$header" "$upstream"; continue ;;

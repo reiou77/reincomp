@@ -133,8 +133,8 @@ bunker::battle::Controls *linuxBattleControls() { return &battleControls; }
 void RealTimeBattleFrame(const bunker::battle::Display *state,bunker::battle::Input *out) {
     battleControls.frame(state,out,combatMs());
 }
-void RealTimeBattleHud(const bunker::battle::Display *state) {
-    battleScene.update(state,combatMs());
+void RealTimeBattleHud(const bunker::battle::Display *state,bunker::battle::MotionSample *motion) {
+    battleScene.update(state,combatMs(),motion);
 }
 void *linuxFreeCamLateUpdate() { return freeCamLateUpdate.load(std::memory_order_acquire); }
 void linuxFreeCamLate(void *brain) {

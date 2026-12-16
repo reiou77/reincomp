@@ -13,6 +13,10 @@ struct CameraRig {
     Vec3 heading{}, centre{};
     float arenaBlend = 0;
     float distance = 0, tilt = 0, yaw = 0, focus = 0;
+    Vec3 lastEye{}, lastLook{};
+    bool posed=false;
+    int lastImpact=-1;
+    float recoil=0;
     bool init(Resolve resolve,Log log) {
         if (prepared) return !u.failed;
         prepared = true;
@@ -78,10 +82,14 @@ struct CameraRig {
     Frame compose(const Display &d,Vec3 me,Vec3 target,float degrees,float aspect,float seconds,bool start) {
         const bool ultimate=d.shot==SkillShot::Ultimate, second=d.shot==SkillShot::Second;
         const float age=d.shotAge;
-        const float duration=ultimate ? 84.f : 48.f;
+        const float duration=ultimate ? 84.f : 54.f;
         const float travel=ease(age/duration);
+        const float pullback=ultimate ? 22.f : 18.f;
         float intensity=d.shot==SkillShot::None ? 0.f :
-            ease(age/(ultimate ? 10.f : 7.f))*ease((duration-age)/(ultimate ? 22.f : 14.f));
+            ease(age/(ultimate ? 10.f : 7.f))*ease((duration-age)/pullback);
+        // Reopen the frame on contact, even for a short or interrupted cast.
+        if (d.contactAt>=0) intensity*=.24f;
+        if (d.cleared && d.finalWave) intensity=0;
         // Return control of the frame as an enemy closes in or the player
         // dashes. Never rotate the stored arena heading itself.
         if (d.warning>=0 && !d.guarded)
@@ -90,7 +98,12 @@ struct CameraRig {
         const float sweep=ultimate ? .34f+.58f*travel :
                           second ? -.56f+.34f*travel : .24f+.32f*travel;
         const float blend=1-std::exp(-seconds*13.f);
-        if (start) focus=yaw=0;
+        if (start) { focus=yaw=recoil=0; lastImpact=-1; }
+        if (d.contactAt>=0 && d.contactAt!=lastImpact && d.impactAge<=2) {
+            lastImpact=d.contactAt;
+            recoil=.048f*d.impactStrength;
+        }
+        recoil*=std::exp(-seconds*14.f);
         yaw+=(sweep*intensity-yaw)*blend;
         // Ease the entire push, including the pullback, so an interrupted
         // cast can't jump to the opening close-up for one frame.
@@ -126,6 +139,20 @@ struct CameraRig {
         return ease(arenaBlend);
     }
 
+    // Bridge only consecutive waves in the same area. Drop the cached
+    // world pose on a cut, a different camera or a distant spawn.
+    bool bridge(Object brain,const View &view) {
+        if (!posed || !brain || u.failed || view.u.failed) return false;
+        auto cam=u.call(output,brain);
+        if (!cam || cam!=u.call(view.main)) return false;
+        auto root=u.call(transform,cam);
+        if (!root) return false;
+        const auto pos=u.value<Vec3>(u.call(position,root));
+        if (!valid(pos) || length(add(pos,lastEye,-1))>12.f) return false;
+        u.set(setPos,root,lastEye);
+        u.set(setForward,root,lastLook);
+        return !u.failed;
+    }
     bool late(Object brain,const Display &d,const View &view) {
         if (!brain || !d.player || !view.prepared || view.u.failed || u.failed) return false;
         auto cam = u.call(output,brain);
@@ -144,7 +171,9 @@ struct CameraRig {
         Vec3 target = goal ? u.value<Vec3>(u.call(view.actorPos,goal)) : me;
         Object root = u.call(transform,cam);
         if (!root || !valid(me) || !valid(target)) return false;
-        const bool start = !wave || wave!=d.wave;
+        const bool continuing=posed && wave && wave+1==d.wave && length(add(me,centre,-1))<12.f;
+        const bool start = !wave || (wave!=d.wave && !continuing);
+        if (continuing) { wave=d.wave; lastImpact=-1; recoil=0; }
         if (start) {
             auto axis = u.value<Vec3>(u.call(forward,root));
             axis.y=0;
@@ -174,11 +203,10 @@ struct CameraRig {
         }
         distance=room;
         if (!std::isfinite(distance) || !valid(direction) || !valid(centre) || u.failed) return false;
-        // Cinemachine has just placed the intro/outro camera. Cross back
-        // to that live pose as the wave clears, and ease into the next one.
-        const float weight=handoff(start,d.cleared,seconds);
+        const float weight=handoff(start,d.cleared && !d.transitioning,seconds);
         if (weight<=0) return true;
-        Vec3 eye=add(centre,direction,distance);
+        Vec3 eye=add(centre,direction,std::max(.9f,distance-recoil));
+        eye.y+=recoil*.36f;
         Vec3 look=add({},direction,-1.f);
         if (weight<1.f && position) {
             const auto nativeEye=u.value<Vec3>(u.call(position,root));
@@ -192,6 +220,9 @@ struct CameraRig {
         }
         u.set(setPos,root,eye);
         u.set(setForward,root,look);
+        lastEye=eye;
+        lastLook=look;
+        posed=!u.failed;
         return !u.failed;
     }
 };

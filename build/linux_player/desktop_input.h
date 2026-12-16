@@ -216,6 +216,9 @@ class LinuxDesktopInput {
         const bool moving=target.active || out.stick.x || out.stick.y;
         // Walking (L3): the push stays short enough for the game to read a walk.
         const bool walking=out.walking && (to.x!=origin.x || to.y!=origin.y);
+        // Latch dodge direction once, after combining keys and analog input.
+        if (battle && !inactive && !f.covered && !flying && !play.combat->pending.cancel)
+            play.combat->steer(to.x-origin.x,to.y-origin.y,walking);
         if (walking) pad_walk_limit(origin.x,origin.y,&to.x,&to.y,pad_walk_radius(dpi ? dpi() : 0.f));
         // Reverse immediately in combat instead of crossing the stick's
         // dead zone over several frames. Walking keeps its usual ramp.

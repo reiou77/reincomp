@@ -895,13 +895,11 @@ static void advance(){
     }
     auto stick=keys.Target(w,h);
     auto analog=thumb(pad.sThumbLX,pad.sThumbLY,int(XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE*tuning.dead));
-    // A neutral dodge steps back. Directional dodges keep the normal camera
-    // axes and collision checks of the game's free-run mover.
-    if(playing && combat.state.dashLeft && !stick.active && !analog.x && !analog.y)analog.y=-1;
     Point origin{stick.origin_x,h-stick.origin_y};
     const float radius=std::fmin(w,h)*.15f;
     Point target=stick.active?Point{stick.x,h-stick.y}:Point{origin.x+analog.x*radius,origin.y+analog.y*radius};
     const bool walkInput=(walking || heldKey(VK_LSHIFT)) && (target.x!=origin.x || target.y!=origin.y);
+    combat.steer(playing ? target.x-origin.x : 0,playing ? target.y-origin.y : 0,walkInput);
     if(walkInput){
         // The field measures pans in centimetres. 0.35 cm lies between the
         // gesture dead zone and the first running step, at any window size.

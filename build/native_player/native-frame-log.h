@@ -89,8 +89,8 @@ static void bunkerLog(const char *message){std::fprintf(stderr,"%s\n",message);}
 #include "../../host/real_time_scene.h"
 namespace battle_hud {
 static bunker::battle::Scene scene;
-extern "C" __declspec(dllexport) void RealTimeBattleHud(const bunker::battle::Display *d) {
-    scene.update(d,GetTickCount64());
+extern "C" __declspec(dllexport) void RealTimeBattleHud(const bunker::battle::Display *d,bunker::battle::MotionSample *motion) {
+    scene.update(d,GetTickCount64(),motion);
 }
 static void render() {
     scene.render(bunkerApi,bunkerLog,GetTickCount64());

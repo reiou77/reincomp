@@ -12,9 +12,22 @@ struct Arena {
     Object partyViews{}, componentTr{}, parent{}, rect{}, scale{}, setScale{}, anchored{}, setAnchored{};
     Object manager{}, list{}, root{}, controller{}, position{}, setPosition{}, actorPos{}, setActorPos{};
     Object ray{}, bounds{}, transformClass{}, ally{}, lookup{};
+    Object actorId{}, camera{}, forward{}, strategy{}, inMotion{}, face{}, crab{};
+    Object avoidClip{}, oneShot{}, slotBusy{};
+    Object status{}, setFacing{}, getCrab{}, stepSpeed{}, setStepSpeed{};
+    Object stopMotion{}, idle{}, blendIdle{};
+    uint32_t paced = 0;
+    float rate=1;
+    bool paceRequested=false;
+    struct Step { Object get{}, supported{}, move{}, playing{}; } front, back;
+    bool dodging=false, retreating=false;
+    MotionSample motion{};
+    Id stepped = 0;
+    int started = -1;
     Object skillTimeline{}, assetPlayer{}, director{}, component{}, rateType{}, setSpeed{};
     size_t playerOffset{}, currentOffset{}, speedOffset{};
-    Object clipLength{};
+    Object clipLength{}, clipTime{};
+    bool returning = false, carryFormation = false;
     size_t anchorOffset{};
     size_t areaOffset{}, distanceOffset{};
     Vec3 centre{};
@@ -56,6 +69,29 @@ struct Arena {
         root=u.method(actor,"FieldTurnBattleActorRootPosition",1);
         ally=u.method(u.klass(tb,"CalculatorActor"),"IsMinePartyActor",1);
         controller=u.method(actor,"FieldTurnBattleActorActorController",1);
+        actorId=u.method(actor,"FieldTurnBattleActorActorHash",1);
+        avoidClip=u.method(actor,"FieldTurnBattleActorAvoidAnimationClip",1);
+        oneShot=u.method(ctrl,"PlayOneShotSlot",3);
+        slotBusy=u.method(ctrl,"get_IsInSlotting");
+        strategy=u.method(ctrl,"get_ActorMovementStrategy");
+        inMotion=u.method(u.klass("Dark.Animation.Actor.Strategy","ActorMovementStrategy"),"get_IsPlaying");
+        stopMotion=u.method(u.klass("Dark.Animation.Actor.Strategy","ActorMovementStrategy"),"Stop");
+        idle=u.method(ctrl,"get_AnimationIdling");
+        blendIdle=u.method(u.klass("Dark.Animation.Actor.Animation","ActorAnimationIdling"),"ForceIdling",2);
+        face=u.method(ctrl,"set_Direction",1);
+        crab=u.method(ctrl,"set_WithCrabWalk",1);
+        getCrab=u.method(ctrl,"get_WithCrabWalk");
+        status=u.method(ctrl,"get_ActorStatus");
+        setFacing=u.method(u.klass("Dark.Animation.Actor.State","ActorStateStatus"),"set_ViewForward",1);
+        stepSpeed=u.method(ctrl,"get_CustomSpeed");
+        setStepSpeed=u.method(ctrl,"set_CustomSpeed",1);
+        auto step=[&](const char *property,const char *name) {
+            auto anim=u.klass("Dark.Animation.Actor.Animation",name);
+            return Step{u.method(ctrl,property),u.method(anim,"get_WithSupport"),
+                        u.method(anim,"MoveAt",3),u.method(anim,"get_IsPlaying")};
+        };
+        front=step("get_Frontstep","AnimationFrontstep");
+        back=step("get_Backstep","AnimationBackstep");
         actorPos=u.method(ctrl,"get_Position");
         setActorPos=u.method(ctrl,"set_Position",1);
         skillTimeline=u.method(actor,"FieldTurnBattleActorBattleSkillTimelinePlayer",1);
@@ -68,6 +104,7 @@ struct Arena {
         rateType=u.type(playable);
         speedOffset=u.offset(playable,"_speedWeightByTimelineClip");
         clipLength=u.method(u.klass("UnityEngine.Playables","PlayableDirector"),"get_duration");
+        clipTime=u.method(u.klass("UnityEngine.Playables","PlayableDirector"),"get_time");
         setSpeed=u.method(playable,"SetSpeedByTimelineClip",1);
         bounds=u.method(col,"get_bounds");
         ray=u.method(u.klass("UnityEngine","Physics"),"Raycast",6);
@@ -85,6 +122,8 @@ struct Arena {
         auto tr=u.klass("UnityEngine","Transform");
         auto rt=u.klass("UnityEngine","RectTransform");
         transformClass=tr;
+        camera=u.method(u.klass("UnityEngine","Camera"),"get_main");
+        forward=u.method(tr,"get_forward");
         auto formation=u.klass("Dark.Variable.Game.TurnBattle","BattleActorRootPosition");
         anchorOffset=u.offset(formation,"_rootTransform");
         position=u.method(tr,"get_position");
@@ -127,7 +166,16 @@ struct Arena {
         if (!std::isfinite(duration)) return 1.f;
         return float(std::clamp(duration/.82,1.,2.85));
     }
+    // Complete the actual return track, including its cleanup callbacks.
+    // A dodge takes priority over the ordinary 175 ms steering recovery.
+    static float recoverySpeed(float current,double remaining,bool dodge) {
+        if (!(remaining>0) || !std::isfinite(remaining)) return current;
+        // The native conductor releases one battle update after playback.
+        const double seconds=dodge ? .085 : .175 - 1./30;
+        return std::max(current,float(std::min(14.,remaining/seconds)));
+    }
     void stopBasic() {
+        returning=false;
         if (!accelerated) return;
         if (auto ctrl=get(accelerated)) {
             // A scripted speed change during playback takes precedence.
@@ -145,7 +193,24 @@ struct Arena {
         // A killing blow can clear the roster before the return animation
         // completes. Keep the same playback speed through that return.
         Id next=d.quickBasic ? d.player : 0;
-        if (next==attacker) return;
+        if (next==attacker) {
+            if (!next || !d.recover || returning) return;
+            auto ctrl=get(accelerated);
+            if (!ctrl || Unity::read<float>(ctrl,speedOffset)!=appliedSpeed) return;
+            auto output=basicDirector(next);
+            if (!Unity::read<Object>(output,16) || u.call(component,output,{rateType})!=ctrl) return;
+            const double remaining=u.value<double>(u.call(clipLength,output))-
+                                  u.value<double>(u.call(clipTime,output));
+            appliedSpeed=recoverySpeed(appliedSpeed,remaining,d.dashLeft>0);
+            u.set(setSpeed,ctrl,appliedSpeed);
+            returning=true;
+            if (u.report && std::getenv("REINCOMP_TRACE_REAL_TIME")) {
+                char msg[120];
+                std::snprintf(msg,sizeof msg,"Real-time battles: recovery %.3fs at %.2fx",remaining,appliedSpeed);
+                u.report(msg);
+            }
+            return;
+        }
         stopBasic();
         if (!next) return;
         auto output=basicDirector(next);
@@ -154,8 +219,7 @@ struct Arena {
         if (!Unity::read<Object>(ctrl,16)) return;
         if (Unity::read<float>(ctrl,speedOffset)!=1.f) return;
         const double duration=u.value<double>(u.call(clipLength,output));
-        appliedSpeed=basicSpeed(duration);
-        if (appliedSpeed==1.f) return;
+        appliedSpeed=d.riposte ? std::min(4.f,1.45f*basicSpeed(duration)) : basicSpeed(duration);
         accelerated=u.gchandle_new(ctrl,0);
         if (!accelerated) return;
         attacker=next;
@@ -169,14 +233,19 @@ struct Arena {
 
     void restore() {
         stopBasic();
+        stopStep();
+        motion={};
+        stepped=0;
+        started=-1;
+        dodging=false;
         if (!wave) return;
         // Give native regrouping the initial destinations. Writing the
         // controllers' positions here used to teleport the visible party.
         for (auto &start : formation) {
-            if (cleared) if (auto tr=get(start.anchor)) u.set(setPosition,tr,start.home);
+            if (cleared && !carryFormation) if (auto tr=get(start.anchor)) u.set(setPosition,tr,start.home);
             drop(start.anchor);
         }
-        saved=cleared=false;
+        saved=cleared=carryFormation=false;
         for (auto &lane : lanes) {
             if (auto owner = get(lane.field)) {
                 auto ref = reference(owner);
@@ -254,13 +323,160 @@ struct Arena {
         return true;
     }
 
-    void keepOnField() {
+    // ActorController.GlobalSpeed drives both AnimationPlayer and movement
+    // strategy time. Own only a neutral CustomSpeed and yield to other casts.
+    void stopStep() {
+        if (!paced) return;
+        if (auto ctrl=get(paced)) {
+            Object error=nullptr;
+            auto box=u.runtime_invoke(stepSpeed,ctrl,nullptr,&error);
+            if (!error && u.value<float>(box)==rate) {
+                float normal=1;
+                Object args[]{&normal};
+                u.runtime_invoke(setStepSpeed,ctrl,args,&error);
+            }
+        }
+        drop(paced);
+        rate=1;
+    }
+    void pace(Object ctrl,float speed) {
+        if (paced && (get(paced)!=ctrl || speed!=rate)) stopStep();
+        if (!paced && u.value<float>(u.call(stepSpeed,ctrl))==1.f) {
+            paced=u.gchandle_new(ctrl,0);
+            if (!paced) return;
+            rate=speed;
+            u.set(setStepSpeed,ctrl,rate);
+        }
+        paceRequested=true;
+    }
+    struct Dash {
+        Vec3 direction{};
+        bool retreat = false;
+    };
+    static Dash dash(Vec3 toEnemy,Vec3 heading,float x,float y) {
+        const float length=std::hypot(toEnemy.x,toEnemy.z);
+        if (!(length>.01f)) return {};
+        const float dx=toEnemy.x/length, dz=toEnemy.z/length;
+        const float size=std::hypot(x,y)*std::hypot(heading.x,heading.z);
+        if (!(size>.001f)) return {{-dx,0,-dz},true};
+        Vec3 dir{(x*heading.z+y*heading.x)/size,0,(y*heading.z-x*heading.x)/size};
+        return {dir,dir.x*dx+dir.z*dz<-.35f};
+    }
+
+    // A step is an existing movement strategy with its own clip, curve and
+    // collision handling. Never teleport the fighter or stop a skill to run it.
+    void footwork(const Display &d,Object actor,Object ctrl,Object anchor,Vec3 me,Vec3 goal) {
+        Vec3 toward{goal.x-me.x,0,goal.z-me.z};
+        float distance=std::hypot(toward.x,toward.z);
+        if (!(distance>.01f && distance<100.f) || !std::isfinite(goal.y)) return;
+        motion={wave,d.player,d.target,goal,distance,false};
+        if (!d.steerable || stepped!=d.player || started!=d.dodgeAt) dodging=false;
+        if (d.quickBasic && d.contactAt<0) {
+            auto step=u.call(front.get,ctrl);
+            if (step && u.value<bool>(u.call(front.supported,step)) && u.value<bool>(u.call(front.playing,step)))
+                pace(ctrl,2.6f);
+        }
+        if (!d.steerable || !anchor || u.failed) return;
+        if (stepped!=d.player) { stepped=d.player; started=-1; }
+        if (dodging) {
+            // Only finish the exact manual step we started. The native
+            // strategy can hold its final pose long after the feet land.
+            const auto &step=retreating ? back : front;
+            auto clip=u.call(step.get,ctrl);
+            auto mover=u.call(strategy,ctrl);
+            const bool playing=clip && u.value<bool>(u.call(step.playing,clip));
+            if (playing && d.dashLeft>0) {
+                motion.stepping=true;
+                paceRequested=paced && get(paced)==ctrl;
+                return;
+            }
+            dodging=false;
+            if (!mover || d.dodgeLeft<dodgeRecovery-dashDuration-2) return;
+            if (!playing && u.value<bool>(u.call(inMotion,mover))) return;
+            if (playing) u.call(stopMotion,mover);
+            stopStep();
+            if (auto stance=u.call(idle,ctrl)) {
+                float blend=.08f;
+                bool overrideIdle=false;
+                u.call(blendIdle,stance,{&blend,&overrideIdle});
+            }
+            u.set(setPosition,anchor,me);
+            return;
+        }
+        if (d.dashLeft<=0 || d.dodgeAt<0) {
+            // Travel and view direction are independent during a strafe.
+            // Keep the target even when reversing out of a forward step.
+            if (distance<=4.5f && u.value<bool>(u.call(getCrab,ctrl))) {
+                auto body=u.call(status,ctrl);
+                if (body) u.set(setFacing,body,Vec3{toward.x/distance,0,toward.z/distance});
+            }
+            return;
+        }
+        auto mover=u.call(strategy,ctrl);
+        if (!mover) return;
+        if (started==d.dodgeAt) return;
+        if (u.value<bool>(u.call(inMotion,mover))) return;
+        auto cam=u.call(camera);
+        auto tr=cam ? u.call(componentTr,cam) : nullptr;
+        if (!tr) return;
+        const auto move=dash(toward,u.value<Vec3>(u.call(forward,tr)),d.dodgeX,d.dodgeY);
+        const auto &step=move.retreat ? back : front;
+        auto clip=u.call(step.get,ctrl);
+        started=d.dodgeAt;
+        // Sample the floor along the step and shorten it at an arena edge.
+        Vec3 end=me;
+        int segments=0;
+        for (int i=1;i<=6;++i) {
+            Vec3 p{me.x+move.direction.x*i*.35f,me.y,me.z+move.direction.z*i*.35f};
+            if (std::hypot(p.x-centre.x,p.z-centre.z)>radius || !ground(p,end.y) ||
+                std::abs(p.y-end.y)>.48f) break;
+            end=p;
+            segments=i;
+        }
+        // At a wall there may be no safe landing. Use the actor's own
+        // evasive gesture if loaded, leaving the formation anchor alone.
+        if (segments<2 || !clip || !u.value<bool>(u.call(step.supported,clip))) {
+            if (u.value<bool>(u.call(slotBusy,ctrl))) return;
+            auto avoid=u.call(avoidClip,nullptr,{actor});
+            if (Unity::read<Object>(avoid,16)) {
+                float blend=.06f, offset=0;
+                u.call(oneShot,ctrl,{avoid,&blend,&offset});
+                if (u.report && std::getenv("REINCOMP_TRACE_REAL_TIME"))
+                    u.report("Real-time battles: stationary evade");
+            }
+            return;
+        }
+        Vec3 looking=move.direction;
+        if (move.retreat) { looking.x=-looking.x; looking.z=-looking.z; }
+        u.set(crab,ctrl,false);
+        u.set(face,ctrl,looking);
+        bool timed=true;
+        motion.stepping=u.value<bool>(u.call(step.move,clip,{&end,nullptr,&timed}));
+        if (motion.stepping) {
+            dodging=true;
+            retreating=move.retreat;
+            u.set(setPosition,anchor,end);
+            pace(ctrl,move.retreat ? 3.2f : 4.f);
+        }
+        if (u.report && std::getenv("REINCOMP_TRACE_REAL_TIME")) {
+            char msg[160];
+            std::snprintf(msg,sizeof msg,"Real-time battles: %s step %u, %.2f units, direction %.2f %.2f, active %d",
+                          move.retreat ? "back" : "front",d.player,segments*.35f,move.direction.x,
+                          move.direction.z,int(motion.stepping));
+            u.report(msg);
+        }
+    }
+
+    void keepOnField(const Display &d) {
         auto map=u.call(manager);
         auto actors=map ? u.call(list,map) : nullptr;
         auto array=Unity::read<Object>(actors,16);
         auto count=Unity::read<int>(actors,24);
         if (count<=0 || count>maxActors || Unity::read<uintptr_t>(array,24)<unsigned(count)) return;
         size_t next=0;
+        Object player=nullptr, parameter=nullptr, homeAnchor=nullptr;
+        Vec3 me{},goal{};
+        bool found=false;
         for (int i=0;i<count;++i) {
             auto actor=Unity::read<Object>(array,32+i*sizeof(Object));
             if (!actor) continue;
@@ -284,7 +500,18 @@ struct Arena {
                 }
             }
             if (check(p)) u.set(setActorPos,ctrl,p);
+            const Id id=u.value<Id>(u.call(actorId,nullptr,{actor}));
+            if (id==d.player) {
+                parameter=actor;
+                player=ctrl;
+                me=p;
+                if (Unity::read<Object>(anchor,16) && u.object_get_class(anchor)==transformClass) homeAnchor=anchor;
+            } else if (id && id==d.target) {
+                goal=p;
+                found=true;
+            }
         }
+        if (player && found) footwork(d,parameter,player,homeAnchor,me,goal);
         saved=true;
     }
 
@@ -342,6 +569,7 @@ struct Arena {
         if (u.failed || !number) { restore(); return; }
         if (wave!=number) setup(number);
         cleared |= state.cleared;
+        carryFormation = state.transitioning;
         basic(state);
         // A party switch can re-enable the rail's two contact meshes.
         for (const auto &lane : lanes) if (lane.field)
@@ -349,7 +577,11 @@ struct Arena {
                 auto edge=get(h);
                 if (edge && u.value<bool>(u.call(colliderOn,edge))) u.set(setCollider,edge,false);
             }
-        if (radius>0 && !u.failed && !state.cleared) keepOnField();
+        motion={};
+        paceRequested=false;
+        if (radius>0 && !u.failed && !state.cleared) keepOnField(state);
+        if (!motion.player) dodging=false;
+        if (!paceRequested) stopStep();
         if (u.failed) restore();
     }
 };
