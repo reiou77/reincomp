@@ -15,7 +15,7 @@ struct Arena {
     Object actorId{}, camera{}, forward{}, strategy{}, inMotion{}, face{}, crab{};
     Object avoidClip{}, oneShot{}, slotBusy{};
     Object status{}, setFacing{}, getCrab{}, stepSpeed{}, setStepSpeed{};
-    Object stopMotion{}, idle{}, blendIdle{};
+    Object stopMotion{}, idle{}, blendIdle{}, idling{};
     uint32_t paced = 0;
     float rate=1;
     bool paceRequested=false;
@@ -24,6 +24,7 @@ struct Arena {
     MotionSample motion{};
     Id stepped = 0;
     int started = -1;
+    int settled = -1;
     Object skillTimeline{}, assetPlayer{}, director{}, component{}, rateType{}, setSpeed{};
     size_t playerOffset{}, currentOffset{}, speedOffset{};
     Object clipLength{}, clipTime{};
@@ -77,6 +78,7 @@ struct Arena {
         inMotion=u.method(u.klass("Dark.Animation.Actor.Strategy","ActorMovementStrategy"),"get_IsPlaying");
         stopMotion=u.method(u.klass("Dark.Animation.Actor.Strategy","ActorMovementStrategy"),"Stop");
         idle=u.method(ctrl,"get_AnimationIdling");
+        idling=u.method(ctrl,"get_IsInIdling");
         blendIdle=u.method(u.klass("Dark.Animation.Actor.Animation","ActorAnimationIdling"),"ForceIdling",2);
         face=u.method(ctrl,"set_Direction",1);
         crab=u.method(ctrl,"set_WithCrabWalk",1);
@@ -166,6 +168,16 @@ struct Arena {
         if (!std::isfinite(duration)) return 1.f;
         return float(std::clamp(duration/.82,1.,2.85));
     }
+    static float attackSpeed(const Display &d,double duration,double elapsed) {
+        if (!std::isfinite(duration) || duration<=0) return 1.f;
+        // On a swap, run the remaining automatic attack through its native
+        // events. Never seek past a pending hit or end the conductor early.
+        if (d.takingOver && std::isfinite(elapsed) && elapsed>=0 && elapsed<duration)
+            return std::max(basicSpeed(duration),float(std::min((duration-elapsed)/.16,12.)));
+        if (d.riposte) return std::min(4.f,1.45f*basicSpeed(duration));
+        if (d.stage==1) return float(std::clamp(duration/.64,1.,3.6));
+        return basicSpeed(duration);
+    }
     // Complete the actual return track, including its cleanup callbacks.
     // A dodge takes priority over the ordinary 175 ms steering recovery.
     static float recoverySpeed(float current,double remaining,bool dodge) {
@@ -219,7 +231,8 @@ struct Arena {
         if (!Unity::read<Object>(ctrl,16)) return;
         if (Unity::read<float>(ctrl,speedOffset)!=1.f) return;
         const double duration=u.value<double>(u.call(clipLength,output));
-        appliedSpeed=d.riposte ? std::min(4.f,1.45f*basicSpeed(duration)) : basicSpeed(duration);
+        const double elapsed=d.takingOver ? u.value<double>(u.call(clipTime,output)) : 0.;
+        appliedSpeed=attackSpeed(d,duration,elapsed);
         accelerated=u.gchandle_new(ctrl,0);
         if (!accelerated) return;
         attacker=next;
@@ -236,7 +249,7 @@ struct Arena {
         stopStep();
         motion={};
         stepped=0;
-        started=-1;
+        started=settled=-1;
         dodging=false;
         if (!wave) return;
         // Give native regrouping the initial destinations. Writing the
@@ -372,12 +385,37 @@ struct Arena {
         motion={wave,d.player,d.target,goal,distance,false};
         if (!d.steerable || stepped!=d.player || started!=d.dodgeAt) dodging=false;
         if (d.quickBasic && d.contactAt<0) {
-            auto step=u.call(front.get,ctrl);
-            if (step && u.value<bool>(u.call(front.supported,step)) && u.value<bool>(u.call(front.playing,step)))
-                pace(ctrl,2.6f);
+            // Off-type attacks and short adjustments can use a native run
+            // or backstep instead of the frontstep. Pace the approach only.
+            auto mover=u.call(strategy,ctrl);
+            if (mover && u.value<bool>(u.call(inMotion,mover)))
+                pace(ctrl,d.takingOver ? 5.5f : 4.8f);
         }
         if (!d.steerable || !anchor || u.failed) return;
-        if (stepped!=d.player) { stepped=d.player; started=-1; }
+        const bool switched=stepped && stepped!=d.player;
+        if (stepped!=d.player) { stepped=d.player; started=settled=-1; }
+        // The regular attack's return to formation can outlive its skill
+        // flow. Keep the fighter where the attack ended. On a change of
+        // control discard the old follow destination before steering.
+        const bool finished=d.basicEndedAt>=0 && d.basicEndedAt!=settled;
+        if (finished) settled=d.basicEndedAt;
+        if ((finished || switched) && !dodging && !u.value<bool>(u.call(slotBusy,ctrl))) {
+            auto mover=u.call(strategy,ctrl);
+            const bool travelling=mover && u.value<bool>(u.call(inMotion,mover));
+            Vec3 floor=me;
+            if ((!travelling || finished) && std::hypot(me.x-centre.x,me.z-centre.z)<=radius &&
+                ground(floor,me.y) && std::abs(floor.y-me.y)<.48f) {
+                if (travelling) u.call(stopMotion,mover);
+                u.set(setPosition,anchor,floor);
+            }
+        }
+        // Speed up just the incoming fighter's idle-to-motion transition.
+        // Drop the override as soon as the walk or run cycle takes over.
+        if (d.startMoving && !dodging && u.value<bool>(u.call(idling,ctrl)) &&
+            !u.value<bool>(u.call(slotBusy,ctrl))) {
+            auto mover=u.call(strategy,ctrl);
+            if (mover && !u.value<bool>(u.call(inMotion,mover))) pace(ctrl,2.4f);
+        }
         if (dodging) {
             // Only finish the exact manual step we started. The native
             // strategy can hold its final pose long after the feet land.

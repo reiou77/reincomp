@@ -27,7 +27,9 @@ Left-click in the open arena to attack the selected enemy. The party bar, left-h
 
 On open battlefields, hold a direction to start walking and break into a run. Within 3.6 units of your target, movement switches to an eight-direction combat walk. You can circle the enemy with A and D, retreat with S, or change who you face with T. Move beyond 4.5 units to run freely again. The gap between those distances keeps the gait steady near the boundary.
 
-Tap for a quick opener. Hold for a three-stage combo that loops back to the opener. Fighters with fewer moves reuse their last available variant. Release and steer to shorten the return after the last hit. You can queue one tap near the end of an attack. Switching or dodging clears the queue. After dodging, release the attack button and press again to resume.
+Tap for a quick opener. Hold for a three-stage combo that loops back to the opener. Fighters with fewer moves reuse their last available variant. A tap recovers quickly after the last hit. Release and steer to shorten recovery during a combo. You can queue one tap near the end of an attack.
+
+Switching or dodging clears the queue. If you were holding attack, release it and press again to resume. Keep steering through a switch to start moving as soon as the incoming fighter is free. A teammate finishing a basic attack completes it at a faster rate. Skills keep their usual timing.
 
 **INCOMING** means a strike is aimed at your fighter. **ATTACK** marks its source, even if you have another target selected. Wait for **DODGE** during the swing. Steer and dodge to step in that direction, or dodge without steering to backstep away from the selected enemy. At an edge the step shortens. If there is no room, the fighter can evade in place when the animation is available. Protection starts immediately even if a skill is still finishing and the fighter cannot move. **EVADED** confirms a miss.
 
@@ -43,7 +45,7 @@ On Bunker for Android and iOS, drag on the left to steer. Tap or hold **Attack**
 
 [The scheduler](../host/real_time_battle.h) uses the battle clock and each fighter’s agility. At normal speed a dodge protects you for 0.7 seconds and recharges in 1.2 seconds. Enemy attacks against the controlled fighter use the animation's impact event to resolve each hit. Up to three actions can play together. The game shares target data during skill preparation, so only one action enters preparation at a time.
 
-The controlled fighter's basic attacks use the game's own moves in order of hit count. Recovery targets 175 ms when steering after a tap. Playback completes through the original animation so the engine can process all hits and release the action. The camera keeps its heading across nearby waves and yields to the normal victory view on the final wave.
+The controlled fighter's basic attacks use the game's own moves in order of hit count. Recovery targets 175 ms after a tap. Playback completes through the original animation so the engine can process all hits and release the action. On open fields the fighter stays at the end of the attack when the ground there is safe. The camera keeps its heading across nearby waves and yields to the normal victory view on the final wave.
 
 The arena samples each fighter's position on the Unity thread. Only the selected fighter uses the new gait rules. The battle controller still blends walking, running and braking. A dodge uses the original front or back step with a floor-checked landing up to 2.1 units away. Basic attacks use a quick front step to close short gaps beyond weapon reach. The game's distance checks decide when a stationary strike is enough. Skill approaches, companion movement and knockback retain their original rules.
 
