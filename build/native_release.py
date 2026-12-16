@@ -338,7 +338,7 @@ def server_overlay(source, work):
     return replacements
 
 
-def build_windows_server(go, source, work, destination, env):
+def windows_server_overlay(source, work):
     # Bunker 2.0.5 handles Windows master snapshots, replaceable asset
     # handles, and notice pack paths in the shared server.
     web = (source/'internal/service/bunker_panel_web.go').resolve()
@@ -350,14 +350,17 @@ def build_windows_server(go, source, work, destination, env):
     portraits.write_text(pages.replace(category, category+'|companion'), encoding='utf-8')
     details = web.with_name('bunker_gacha_details.go')
     shared = server_overlay(source, work)
-    summon_details = patched_go_file(shared[details], NATIVE/'desktop-consumables.patch', work/'summons-overlay')
+    # Bunker 2.1 ships the regional summon details directly. Older releases
+    # supply the same file through the desktop backport in server_overlay.
+    summon_details = patched_go_file(shared.get(details, details), NATIVE/'desktop-consumables.patch',
+                                     work/'summons-overlay')
     octo = (source/'internal/service/octo.go').resolve()
     static_pages = patched_go_file(octo, NATIVE/'desktop-static-pages.patch', work/'web-overlay')
     list_bin = web.with_name('listbin.go')
     resource_index = patched_go_file(list_bin, NATIVE/'desktop-resource-index.patch', work/'web-overlay')
     mobile = (source/'mobile/server.go').resolve()
     notice_delivery = patched_go_file(shared.get(mobile, mobile), NATIVE/'notice-delivery.patch', work/'web-overlay')
-    overlay = windows_archive_overlay(source, work, {
+    return windows_archive_overlay(source, work, {
         **shared,
         web: portraits,
         details: summon_details, web.with_name('desktop_consumables.go'): NATIVE/'server/desktop_consumables.go',
@@ -368,6 +371,10 @@ def build_windows_server(go, source, work, destination, env):
         web.with_name('asset_index_test.go'): NATIVE/'tests/asset_index_test.go',
         mobile: notice_delivery,
     })
+
+
+def build_windows_server(go, source, work, destination, env):
+    overlay = windows_server_overlay(source, work)
     release = json.loads((ROOT/'bunker.lock.json').read_text())['bunker']['release'].removeprefix('v')
     flags = '-s -w -X lunar-tear/server/internal/bunkerversion.Version='+release
     run(go, 'build', '-trimpath', '-buildvcs=false', '-overlay='+str(overlay), '-ldflags='+flags,

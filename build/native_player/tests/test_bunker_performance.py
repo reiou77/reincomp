@@ -1,5 +1,6 @@
 """Exercise the pinned desktop build and the rendered launcher without a player save."""
 from datetime import datetime, timedelta, timezone
+import json
 import os
 from pathlib import Path
 import shutil
@@ -16,6 +17,16 @@ CHECKOUT = os.environ.get("BUNKER_CHECKOUT")
 
 @unittest.skipUnless(CHECKOUT, "set BUNKER_CHECKOUT to a prepared checkout")
 class DesktopAssets(unittest.TestCase):
+    def test_windows_server_keeps_regional_details_and_consumable_names(self):
+        server = Path(CHECKOUT) / "server"
+        details = (server / "internal/service/bunker_gacha_details.go").resolve()
+        with TemporaryDirectory() as temp:
+            overlay = native_release.windows_server_overlay(server, Path(temp))
+            files = json.loads(overlay.read_bytes())["Replace"]
+            source = Path(files[str(details)]).read_text(encoding="utf-8")
+            self.assertIn("desktopConsumableName(key)", source)
+            self.assertIn("masterdata.JapaneseTerms(*entry)", source)
+
     def test_shared_ui_is_staged_once(self):
         with TemporaryDirectory() as temp:
             work = Path(temp)
