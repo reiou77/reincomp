@@ -63,6 +63,8 @@ supported quests. The controls below describe the standard battle system.
   - **TURN** (F7 or X) attaches the shot and eases around the character as they turn. A shot from behind stays behind, and a side view stays a side view. Movement uses the game's normal camera direction. **FIXED** (F8 or Y) follows movement while keeping the camera facing the same world direction. Both preserve your offset, pitch and zoom. Movement controls return to the character.
   - Click the selected mode or press F6 or both sticks to detach in place. Press F6 or both sticks again to return to the game camera. The buttons hide after three seconds. Click the scene to reveal them.
 - Alt+Enter toggles fullscreen. Ctrl+B, Xbox View (Select/Back), or PlayStation Options opens the Bunker launcher. Press it again to return to the game.
+  - **Bunker on Windows** – Press the D-pad to highlight a control, then move between controls with the D-pad. Press A or Cross to select, and B or Circle to dismiss a dialog or go back. Use left and right on sliders and drop-downs to change the value.
+  - Move the right stick to switch back to the pointer. A or Cross taps or drags, and the left stick scrolls under the pointer.
 
 ## Display
 

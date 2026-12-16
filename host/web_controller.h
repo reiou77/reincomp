@@ -4,7 +4,12 @@
 
 namespace bunker::web_controller {
 inline constexpr UINT ToggleLauncher=WM_APP+0x36b;
-enum Action : UINT { Press=WM_APP+0x374, Move, Release, Cancel, Scroll, Back };
+// 0x374 and 0x375 belong to the launcher's HDR and shadow settings.
+// Keep this range disjoint: the player handles display changes before WebView input.
+enum Action : UINT {
+    Press=WM_APP+0x390, Move, Release, Cancel, Scroll,
+    FocusUp, FocusDown, FocusLeft, FocusRight, Activate, PointerMode, Back
+};
 // Posted to the game window by a game page (bunker_view.cpp) when Escape is pressed in it: the page has
 // given the keyboard back, and the press is the game's Back however short it was.
 inline constexpr UINT PageEscape=WM_APP+0x372;

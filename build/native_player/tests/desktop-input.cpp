@@ -168,6 +168,8 @@ static void readPhysical(int i,desktop_input::Touch *out){
 }
 static void checkBrowserController(){
     namespace web=bunker::web_controller;
+    // The player dispatches launcher HDR/shadow messages before WebView input.
+    static_assert(web::Press>WM_APP+0x375);
     desktop_input::BrowserPad browser;
     static POINT at;
     static uint32_t target,dashboard;
@@ -175,9 +177,9 @@ static void checkBrowserController(){
     std::vector<Delivered> events;
     auto hit=+[](HWND,POINT p,uint32_t *overlay){assert(p.x==at.x && p.y==at.y);*overlay=dashboard;return target;};
     auto post=[&](HWND,uint32_t v,web::Action m,POINT p,int dy){events.push_back({v,m,p,dy});};
-    auto sample=[&](WORD buttons,bool connected=true){
+    auto sample=[&](WORD buttons,bool connected=true,bool aiming=false){
         XINPUT_GAMEPAD input{};input.wButtons=buttons;
-        browser.route(HWND(1),connected,input,at,.02f,hit,post);
+        browser.route(HWND(1),connected,input,at,.02f,hit,post,aiming);
         return input.wButtons;
     };
     target=10;at={40,50};assert(sample(XINPUT_GAMEPAD_A)==0);
@@ -199,6 +201,34 @@ static void checkBrowserController(){
     dashboard=30;
     XINPUT_GAMEPAD unplugged{};
     assert(browser.route(HWND(1),false,unplugged,at,.02f,hit,post));
+    sample(0);
+    events.clear();
+    // A dashboard is navigable without a pointer hit. Repeat directions
+    // after a delay, but send exactly one activation for a held button.
+    assert(!sample(XINPUT_GAMEPAD_DPAD_RIGHT));
+    assert(events.size()==1 && events.back().view==30 && events.back().action==web::FocusRight);
+    clockMs+=350;sample(XINPUT_GAMEPAD_DPAD_RIGHT);assert(events.size()==1);
+    clockMs+=10;sample(XINPUT_GAMEPAD_DPAD_RIGHT);assert(events.size()==2);
+    clockMs+=110;sample(XINPUT_GAMEPAD_DPAD_RIGHT);assert(events.size()==3);
+    sample(XINPUT_GAMEPAD_DPAD_UP);assert(events.back().action==web::FocusUp);
+    sample(XINPUT_GAMEPAD_DPAD_LEFT);assert(events.back().action==web::FocusLeft);
+    sample(XINPUT_GAMEPAD_DPAD_DOWN);assert(events.back().action==web::FocusDown);
+    assert(!sample(XINPUT_GAMEPAD_A) && !sample(XINPUT_GAMEPAD_A));
+    assert(events.size()==7 && events.back().action==web::Activate);
+    sample(0);target=30;
+    sample(XINPUT_GAMEPAD_A,true,true);
+    assert(events.size()==9 && events[7].action==web::PointerMode && events[8].action==web::Press);
+    sample(0);assert(events.back().action==web::Release);
+    XINPUT_GAMEPAD scroll{};scroll.sThumbLY=-32767;
+    assert(browser.route(HWND(1),true,scroll,at,.02f,hit,post));
+    assert(!scroll.sThumbLY && events.back().action==web::Scroll && events.back().scroll>0);
+    sample(XINPUT_GAMEPAD_DPAD_RIGHT);sample(0,false);
+    assert(!browser.selecting);
+    sample(0);sample(XINPUT_GAMEPAD_DPAD_DOWN);sample(XINPUT_GAMEPAD_A);
+    dashboard=target=0;
+    assert(!sample(XINPUT_GAMEPAD_A) && !browser.selecting);
+    sample(0);assert(sample(XINPUT_GAMEPAD_A)==XINPUT_GAMEPAD_A);
+    clockMs=100;
 }
 int main(){
     _wputenv_s(L"REINCOMP_WINDOW_PARENT",L"2");
@@ -555,6 +585,10 @@ int main(){
     next();assert(requests.size()==fired+3);windowsKey=0;next();
     // B with the pop-up over an item open closes the pop-up only: it is not also the game's Back.
     shown=desktop_pad::Field|desktop_pad::Popover;next();
+    dashboardOpen=true;pad.wButtons=XINPUT_GAMEPAD_B;next();
+    dashboardOpen=false;next();
+    assert(requests.size()==fired+3 && !padBack);
+    pad.wButtons=0;next();
     pad.wButtons=XINPUT_GAMEPAD_B;next();
     assert(requests.size()==fired+4 && requests.back()==(desktop_pad::B|desktop_pad::HostBack) && !padBack);
     assert(!escape(1) && !escape(0));
