@@ -39,6 +39,7 @@ def new_design(data):
 ARCHIVE_LINK = re.compile(
     r"/schedule/(?:summon|event|shop)/[0-9]+|/(?:costume|companion)/[a-z0-9_]+"
     r"|/characters/[0-9]+|/characters\?tab=companions|/story/main/[0-9]+/[0-9]+|/story/(?:eid|lid|cid|vid|sid)/[a-zA-Z0-9_]+"
+    r"|/image\?path=ui(?:/|%2[Ff])photo_gallery(?:/|%2[Ff])original(?:/|%2[Ff])photo[0-9]{7}\.assetbundle"
     r"|/records\?tab=(?:weapons|memoirs|debris|reports|archives)&q=[A-Za-z0-9%._~-]+|/search\?q=[A-Za-z0-9%._~-]+"
     r"|/schedule\?tab=(?:summons|events(?:&group=(?:Record|Variation|Special))?|shops|other&group=(?:arena|pass|hunt|campaigns|login|fortune|comeback))"
     r"|/records\?tab=(?:weapons|memoirs|debris|reports|archives)|/(?:characters|story|schedule|records|music|gallery|movies)|/"
@@ -118,10 +119,12 @@ def main():
     def original_master(asset_root, archive_root):
         return (editor_master, True) if editor_master.is_file() else upstream_original(asset_root, archive_root)
     android_archive.original_master = original_master
+    programs_url = ""
     create_archive = android_archive.create_app
     def archive_with_preference(*args, **kwargs):
         app = create_archive(*args, **kwargs)
         app.state.summon_list = argument('--data')/'summon-list.json'
+        app.state.programs_url = programs_url
         app.state.new_design = lambda: new_design(data)
         return app
     android_archive.create_app = archive_with_preference
@@ -134,6 +137,8 @@ def main():
         install_player_restart(control)
     original = android_runtime.create_app
     def app_with_archive(token, origin):
+        nonlocal programs_url
+        programs_url = origin + '/'
         desktop_display.install(os.environ.get('REINCOMP_PLAYER_CONTROL'), os.environ.get('BUNKER_CONTROL_TOKEN', ''))
         app = original(token, origin)
         external_mods.install(app, argument('--tools'))

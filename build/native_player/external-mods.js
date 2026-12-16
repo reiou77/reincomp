@@ -336,7 +336,7 @@
     warn(message);
     try { await action(); }
     catch (err) {
-      if (view) { status(); view.notify(err.message,"error"); }
+      if (window.BunkerNotice) { status(); window.BunkerNotice(err.message,"error"); }
       else warn(err.message);
     }
     finally { busy = false; $("external-mods").inert = false; }
@@ -453,7 +453,7 @@
       const result = await request("apply",JSON.stringify(rows));
       await refresh(selected?.id,false);
       const message = result.rebuilt ? "Game data rebuilt." : "Changes saved.";
-      if (view) view.notify(message);
+      if (window.BunkerNotice) window.BunkerNotice(message);
       else warn(message);
     }, "Applying changes… Keep Pod Programs open.");
   }

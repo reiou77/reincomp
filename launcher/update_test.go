@@ -22,6 +22,39 @@ func (bodies releaseTransport) RoundTrip(r *http.Request) (*http.Response, error
 	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 }
 
+func TestAutoDeployChecksBeforeLaunch(t *testing.T) {
+	newRelease := windowsRelease{Version: "9999.0.0", Bunker: "2.0.0", Runtime: strings.Repeat("a", 64), Executable: strings.Repeat("b", 64)}
+	for _, tc := range []struct {
+		name    string
+		prefs   launcherPreferences
+		release windowsRelease
+		err     error
+		offer   bool
+	}{
+		{"checks off", launcherPreferences{}, newRelease, nil, false},
+		{"ask first", launcherPreferences{Updates: true}, newRelease, nil, true},
+		{"automatic", launcherPreferences{Updates: true, AutoInstall: true}, newRelease, nil, true},
+		{"builder only", launcherPreferences{Updates: true}, windowsRelease{Version: newRelease.Version}, nil, true},
+		{"skipped", launcherPreferences{Updates: true, Skipped: newRelease.Version}, newRelease, nil, false},
+		{"current", launcherPreferences{Updates: true}, windowsRelease{Version: version}, nil, false},
+		{"offline", launcherPreferences{Updates: true}, windowsRelease{}, context.DeadlineExceeded, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			got := startupOffer(tc.prefs, func(ctx context.Context) (windowsRelease, error) {
+				calls++
+				if _, ok := ctx.Deadline(); !ok {
+					t.Fatal("startup check needs a deadline")
+				}
+				return tc.release, tc.err
+			})
+			if calls > 1 || (calls == 1) != tc.prefs.Updates || (got.Version != "") != tc.offer || tc.offer && got != tc.release {
+				t.Fatalf("calls = %d, offer = %+v", calls, got)
+			}
+		})
+	}
+}
+
 func TestUpdateWaitsForLunarTearExit(t *testing.T) {
 	update := &launcherUpdate{release: windowsRelease{Version: "1.0.0"}, serverDone: make(chan error, 1)}
 	window := &resourceWindow{busy: true, services: true, running: true, update: update, restart: make(chan struct{})}

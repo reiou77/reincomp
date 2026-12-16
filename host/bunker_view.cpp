@@ -115,6 +115,11 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
   CreateEnvironment create=nullptr;
   EventRegistrationToken key_token{},navigation_token{};
   EventRegistrationToken completed_token{},request_token{};
+  EventRegistrationToken ready_token{};
+  bool openingDashboard=false,readyHook=false,completionHook=false;
+  bool reportedVisible=true;
+  std::wstring openingAddress;
+  UINT64 openingNavigation=0,preparingNavigation=0;
   PageEvent pageEvent;
   std::wstring address,origin,preferences;
 #ifdef REINCOMP_BUNKER_MODULES
@@ -201,9 +206,29 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
               MulDiv(x+width,w,viewportWidth),MulDiv(y+height,h,viewportHeight)};
     }
     controller->put_Bounds(client);
+    NotifyVisibility();
     if(visible)UpdateArea(&client);
   }
+  void NotifyVisibility(bool newDocument=false){
+    // WebView2 can report a visible document behind another view or in a
+    // minimized window. Send changes only, including after a hidden reload.
+    if(!web || (pageEvent && preferences.empty()))return;
+    const bool shown=visible && !IsIconic(window);
+    if(newDocument)reportedVisible=true;
+    if(shown==reportedVisible)return;
+    reportedVisible=shown;
+    web->PostWebMessageAsJson(shown ? LR"({"type":"bunker-visibility","visible":true})"
+                                   : LR"({"type":"bunker-visibility","visible":false})");
+  }
   void Show(bool on){
+    if(!on){openingDashboard=false;openingNavigation=0;openingAddress.clear();}
+    // A reused WebView still displays its previous document until navigation
+    // commits. Keep the launcher on screen while the requested page loads.
+    if(on && openingDashboard){
+      visible=false;
+      if(controller){controller->put_IsVisible(FALSE);Fit();Load();}
+      return;
+    }
     if(!on){if(touching)ControllerInput(bunker::web_controller::Cancel,{});UpdateArea(nullptr);}
 #ifdef REINCOMP_BUNKER_MODULES
     if(!on && !launcherHome.empty()){dashboardPath.clear();loaded=waiting=false;}
@@ -213,6 +238,7 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
       if(on&&!preferences.empty())ApplyBackground();
       controller->put_IsVisible(on?TRUE:FALSE);
       if(on){Fit();controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);}
+      else NotifyVisibility();
     }
     if(on)Load();else if(!pageEvent){KillTimer(window,kTimer);SetFocus(window);}
     if(!pageEvent&&window)PostMessageW(window,WM_APP+0x36d,on?1:0,0);
@@ -274,7 +300,7 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
         return;
       }
     }
-    const bool requested=visible;
+    const bool requested=visible||openingDashboard;
     runtimeMissing=create&&(result==HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)||result==HRESULT_FROM_WIN32(ERROR_PRODUCT_UNINSTALLED));
     failed=true;creating=false;visible=false;
     startupError=Wide(detail);
@@ -294,6 +320,15 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
   void Create(){
     failed=alternate=false;
     if(!pageEvent)visible=true;
+    // Only resource-window owns the whole WebView process. The game also
+    // hosts transparent Unity pages, so never set a process colour there.
+    // Setting Controller2's colour alone is too late for the first surface.
+    if(!preferences.empty() && (pageEvent || openingDashboard)){
+      ApplyBackground();
+      wchar_t argb[9];
+      swprintf(argb,9,L"FF%02X%02X%02X",background.R,background.G,background.B);
+      SetEnvironmentVariableW(L"WEBVIEW2_DEFAULT_BACKGROUND_COLOR",argb);
+    }
     if(!initialized){
       const auto com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
       if(FAILED(com)&&com!=RPC_E_CHANGED_MODE){Fail("COM initialization",com);return;}
@@ -333,9 +368,11 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
     if(FAILED(result))Fail("WebView2 startup",result);
   }
   void Ready(ICoreWebView2Controller *created){
+    if(openingDashboard)created->put_IsVisible(FALSE);
     const auto result=created->get_CoreWebView2(&web);
     if(FAILED(result)||!web){created->Close();Fail("Reading WebView2",FAILED(result)?result:E_POINTER);return;}
     controller=created;controller->AddRef();creating=false;
+    if(openingDashboard)ApplyBackground();
     if(alternate)Diagnostic("WebView2 retry succeeded.");
     ICoreWebView2Settings *settings=nullptr;
     if(SUCCEEDED(web->get_Settings(&settings))&&settings){
@@ -408,6 +445,9 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
         LPWSTR address=nullptr;
         if(SUCCEEDED(arguments->get_Uri(&address))&&address){
           const std::wstring uri(address);CoTaskMemFree(address);
+          if(self->openingDashboard && self->openingAddress==uri){
+            arguments->get_NavigationId(&self->openingNavigation);
+          }
 #ifdef REINCOMP_BUNKER_MODULES
           if(!self->launcherHome.empty() && uri.rfind(self->launcherHome+L"open/",0)==0){
             arguments->put_Cancel(TRUE);
@@ -461,6 +501,30 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
         return S_OK;
       });
     web->add_NavigationStarting(on_navigation,&navigation_token);on_navigation->Release();
+    if(openingDashboard){
+      // DOMContentLoaded follows deferred scripts, but doesn't wait for a
+      // gallery of images. Use completion for error pages and older runtimes.
+      ICoreWebView2_2 *web2=nullptr;
+      if(SUCCEEDED(web->QueryInterface(kWebView2,reinterpret_cast<void**>(&web2))) && web2){
+        auto *ready=new Handler<ICoreWebView2DOMContentLoadedEventHandler,ICoreWebView2*,ICoreWebView2DOMContentLoadedEventArgs*>(
+          IID_ICoreWebView2DOMContentLoadedEventHandler,[weak](ICoreWebView2*,ICoreWebView2DOMContentLoadedEventArgs *args)->HRESULT{
+            auto self=weak.lock();UINT64 id{};
+            if(self && args && SUCCEEDED(args->get_NavigationId(&id)))self->PrepareDashboard(id);
+            return S_OK;
+          });
+        readyHook=SUCCEEDED(web2->add_DOMContentLoaded(ready,&ready_token));
+        ready->Release();web2->Release();
+      }
+      auto *done=new Handler<ICoreWebView2NavigationCompletedEventHandler,ICoreWebView2*,ICoreWebView2NavigationCompletedEventArgs*>(
+        kCompletedHandler,[weak](ICoreWebView2*,ICoreWebView2NavigationCompletedEventArgs *args)->HRESULT{
+          auto self=weak.lock();UINT64 id{};
+          if(self && args && SUCCEEDED(args->get_NavigationId(&id)))self->PrepareDashboard(id);
+          if(self)self->NotifyVisibility(true);
+          return S_OK;
+        });
+      completionHook=SUCCEEDED(web->add_NavigationCompleted(done,&completed_token));done->Release();
+      if(!readyHook&&!completionHook)openingDashboard=false;
+    }
     if(pageEvent){
       web->AddWebResourceRequestedFilter(L"*",COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT);
       auto *request=new Handler<ICoreWebView2WebResourceRequestedEventHandler,ICoreWebView2*,ICoreWebView2WebResourceRequestedEventArgs*>(
@@ -486,6 +550,7 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
           UINT64 id{};
           if(SUCCEEDED(args->get_NavigationId(&id)) && self->handledPageNavigations.erase(id))return S_OK;
 #endif
+          self->NotifyVisibility(true);
           BOOL ok=FALSE;args->get_IsSuccess(&ok);
           LPWSTR raw=nullptr;sender->get_Source(&raw);
           std::wstring uri=raw?raw:L"";CoTaskMemFree(raw);
@@ -497,6 +562,28 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
     Show(visible);
     if(pageEvent){ApplyBackground();Load();} // The game can wait for PageFinished before showing its dialog.
   }
+  void PrepareDashboard(UINT64 id){
+    if(closed||!openingDashboard||!id||id!=openingNavigation||id==preparingNavigation)return;
+    preparingNavigation=id;
+    // DOMContentLoaded can precede both the header status and the local
+    // fonts. Wait for just that bounded promise, not every image. Classic
+    // pages, error documents and older runtimes still open immediately.
+    std::weak_ptr<Impl> weak=shared_from_this();
+    auto *ready=new Handler<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler,HRESULT,LPCWSTR>(
+      IID_ICoreWebView2CallDevToolsProtocolMethodCompletedHandler,[weak,id](HRESULT,LPCWSTR)->HRESULT{
+        if(auto self=weak.lock())self->RevealDashboard(id);
+        return S_OK;
+      });
+    const auto result=web->CallDevToolsProtocolMethod(L"Runtime.evaluate",
+        LR"json({"expression":"window.BunkerAppearance?.beforeShow?.()","awaitPromise":true,"returnByValue":true})json",ready);
+    ready->Release();
+    if(FAILED(result))RevealDashboard(id);
+  }
+  void RevealDashboard(UINT64 id){
+    if(closed||!openingDashboard||!openingNavigation||id!=openingNavigation)return;
+    openingDashboard=false;openingNavigation=0;openingAddress.clear();
+    Show(true);
+  }
   // Open the pages once the launcher says where they are; until then, say so and look again.
   void Load(){
     if(loaded||!web)return;
@@ -504,7 +591,7 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
       if(!address.empty())loaded=SUCCEEDED(web->Navigate(address.c_str()));
       return;
     }
-    if(!visible)return;
+    if(!visible&&!openingDashboard)return;
 #ifdef REINCOMP_BUNKER_MODULES
     if(!launcherHome.empty() && dashboardPath.empty()){
       loaded=SUCCEEDED(web->Navigate((launcherHome+L"?game").c_str()));
@@ -513,9 +600,13 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
 #endif
     std::ifstream file(state_file.c_str(),std::ios::binary);std::stringstream content;content<<file.rdbuf();
     const auto json=content.str();const auto url=Field(json,"url"),token=Field(json,"token"),error=Field(json,"error");
-    if(!error.empty()){KillTimer(window,kTimer);web->NavigateToString(Page(Wide(error)).c_str());return;}
+    if(!error.empty()){
+      KillTimer(window,kTimer);
+      if(openingDashboard)openingAddress=L"about:blank";
+      loaded=SUCCEEDED(web->NavigateToString(Page(Wide(error)).c_str()));return;
+    }
     if(url.empty()||token.empty()){
-      if(!waiting){waiting=true;web->NavigateToString(Page(L"The Bunker is starting…").c_str());}
+      if(!waiting){waiting=true;if(!openingDashboard)web->NavigateToString(Page(L"The Bunker is starting…").c_str());}
       SetTimer(window,kTimer,500,nullptr);return;
     }
     KillTimer(window,kTimer);
@@ -540,7 +631,13 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
     }
     Drop(cookies);Drop(web2);
 #if REINCOMP_VIEW_REVISION >= 2 || defined(REINCOMP_BUNKER_MODULES)
-    loaded=SUCCEEDED(web->Navigate((Wide(url)+dashboardPath).c_str()));
+    const auto destination=Wide(url)+dashboardPath;
+    if(openingDashboard)openingAddress=destination;
+    loaded=SUCCEEDED(web->Navigate(destination.c_str()));
+    if(!loaded&&openingDashboard){
+      openingAddress=L"about:blank";
+      loaded=SUCCEEDED(web->NavigateToString(Page(L"The Bunker page could not be opened.").c_str()));
+    }
 #else
     loaded=SUCCEEDED(web->Navigate(Wide(url+"/").c_str()));
 #endif
@@ -552,6 +649,13 @@ struct BunkerView::Impl:std::enable_shared_from_this<Impl> {
     UpdateArea(nullptr);
     closed=true;visible=false;if(window&&!pageEvent)KillTimer(window,kTimer);
     if(web&&pageEvent){web->remove_NavigationCompleted(completed_token);web->remove_WebResourceRequested(request_token);}
+    if(web&&completionHook)web->remove_NavigationCompleted(completed_token);
+    if(web&&readyHook){
+      ICoreWebView2_2 *web2=nullptr;
+      if(SUCCEEDED(web->QueryInterface(kWebView2,reinterpret_cast<void**>(&web2))) && web2){
+        web2->remove_DOMContentLoaded(ready_token);web2->Release();
+      }
+    }
     if(web)web->remove_NavigationStarting(navigation_token);
     if(controller){controller->remove_AcceleratorKeyPressed(key_token);controller->Close();}
     Drop(web);Drop(controller);
@@ -594,6 +698,8 @@ void BunkerView::Retry(){
 void BunkerView::OpenDashboard(void *parent,const std::wstring &path){
   if(path.empty()||path.front()!=L'/'||path.find(L"//")!=path.npos||path.find_first_not_of(L"/abcdefghijklmnopqrstuvwxyz")!=path.npos)return;
   auto &p=*impl_;p.window=static_cast<HWND>(parent);p.dashboardPath=path;p.loaded=false;p.waiting=false;
+  p.openingDashboard=!p.controller||p.completionHook||p.readyHook;
+  p.openingAddress.clear();p.openingNavigation=0;
   if(!p.controller&&!p.creating)p.Create();else p.Show(true);
 }
 #endif

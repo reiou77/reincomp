@@ -156,12 +156,15 @@
              # Lunar Tear opens more summons than the configuration lists (weekly ones, multi-steps): a summon
              # gives its shard only while its exchange is open (android_patcher.medal_exchanges).
              shops = join(shops, listed(medal_exchanges()))
-@@ -437,6 +499,22 @@
+@@ -437,6 +499,28 @@
      listed = _server_list() or {}
      paid = {i for i in listed.get("paid") or [] if isinstance(i, int)}
      _told_apart(out["summons"], runs, paid)
 +    optional = japanese_campaigns()
 +    if optional:
++        if browse:
++            from android_calendar import available_banners, campaign_thumb
++            available = available_banners()
 +        rules = runtime.read_json(Path(__file__).with_name("desktop_japanese.json"))
 +        terms = {r["id"]: r for r in rules}
 +        for row in out["summons"]:
@@ -173,15 +176,46 @@
 +                row["campaign"] = int(terms[dest]["asset"].rsplit("_", 1)[-1])
 +                row["paid"] = dest in paid
 +                row["japanese"] = terms[dest]["note"]
-+                row["name"] = "JP only · " + terms[dest]["title"]
++                row["name"] = t("pods.patcher.jp_only") + " · " + terms[dest]["title"]
 +                row["ref"] = ""  # no historical Global schedule entry
++                if browse and row["art"] and not available(row["art"]) and not campaign_thumb(row["art"]):
++                    # Keep the asset name for matching draw details even without a thumbnail.
++                    row["artMissing"] = True
 +                runs[row["id"]] = (dest, None)
      chapters = {r["EventQuestChapterId"]: r for r in _table("EventQuestChapter")}
      event_names = _names("event_quests")
      for family in EVENTS:
 --- a/content.js
 +++ b/content.js
-@@ -110,17 +110,27 @@
+@@ -60,8 +60,10 @@
+       return a;
+     };
+     const heading=(name,fn,...extra)=>bar(button("p-icon co-back",name,fn,"back"),...extra);
++    const pickerViews=new Map(), firstCovers=new Map();
+     function paint(state,...parts) {
+       compactPicker.onchange=null;
++      if(state!=="custom"){pickerViews.clear();firstCovers.clear()}
+       work.dataset.view=state;
+       work.replaceChildren(...parts.filter(Boolean));animate(work);
+       window.scrollTo(0,0);
+@@ -71,13 +73,14 @@
+       // Some restored summons have artwork in only one regional dump.
+       // Keep the date and Archive ID legible without borrowing another banner.
+       const reference=()=>{
+-        const id=item?.ref?.match(/\/(?:summon|event)\/(\d+)/)?.[1];
++        const id=item?.campaign||item?.ref?.match(/\/(?:summon|event)\/(\d+)/)?.[1];
+         const stamp=box("co-reference",icon("diamond"));
++        if(item?.japanese)stamp.append(make("b","",w.jpOnly));
+         if(item?.start)stamp.append(make("b","",date(item.start)));
+         if(id)stamp.append(make("small","","#"+id));
+         wrap.append(stamp);
+       };
+-      if (item?.art){
++      if (item?.art && !item.artMissing){
+         const img=image(banner(item.art),"",cls.includes("co-feature"));
+         if(cls==="tile")img.fetchPriority="low";
+         if(cls==="tile"||cls==="summons"||cls.includes("co-feature"))img.addEventListener("load",()=>{
+@@ -110,17 +113,27 @@
      const manual=form("apply"), start=form("calendar/on"), stop=form("calendar/off");
      const shopKeys=["summons","record"];
      const cat=data?.catalogue||Object.fromEntries(families.map(f=>[f,[]]));
@@ -212,7 +246,7 @@
        if(before.config===rawConfig?.value&&JSON.stringify(before.draft)===JSON.stringify(draft))return;
        undo.push(before);
        if(undo.length>64)undo.shift();
-@@ -131,7 +141,7 @@
+@@ -131,7 +144,7 @@
        if(!from.length)return;
        to.push(snapshot());
        const prior=from.pop();
@@ -221,7 +255,7 @@
        if(rawConfig)rawConfig.value=prior.config;
        if(work.dataset.view==="review")showReview();
        else custom(family);
-@@ -149,8 +159,8 @@
+@@ -149,8 +162,8 @@
          e.preventDefault();step(e.shiftKey);
        }
      });
@@ -232,7 +266,7 @@
        const ids=new Set(c.mode==="all"?all.map(r=>r.id):c.mode==="choose"?c.ids:[]);
        for(const r of items)if(on)ids.add(r.id);else ids.delete(r.id);
        // Before the first Deploy the list is partial. Restoring every visible
-@@ -158,7 +168,22 @@
+@@ -158,7 +171,22 @@
        const canOpenAll=k!=="summons"||!M.pending||data.choices[k].mode==="all";
        const complete=canOpenAll&&ids.size===all.length&&all.every(r=>ids.has(r.id));
        const mode=!ids.size?"none":complete?"all":"choose";
@@ -256,8 +290,8 @@
      }
      function changes(){
        const initial=data.choices;
-@@ -190,7 +215,7 @@
-       });
+@@ -184,7 +212,7 @@
+       return shops;
      }
      const size=(d,k)=>{
 -      if(d[k].mode==="all")return cat[k].length;
@@ -265,16 +299,16 @@
        if(d[k].mode==="none")return 0;
        // Keep previously chosen IDs in the draft during a rebuild, but count
        // only entries the player can actually see in the partial catalogue.
-@@ -198,7 +223,7 @@
+@@ -192,7 +220,7 @@
        return d[k].ids.length;
      };
      const total=d=>sum(families.map(k=>size(d,k)));
 -    const includes=(d,k,id)=>d[k].mode==="all" || d[k].mode==="choose"&&d[k].ids.includes(id);
 +    const includes=(d,k,id)=>d[k].mode==="all"&&(k!=="summons"||!optional.has(id)) || d[k].mode==="choose"&&d[k].ids.includes(id);
-     const story=d=>families.every(f=>d[f].mode==="none");
      const every=d=>families.every(f=>d[f].mode==="all")&&shopKeys.every(k=>d.shops[k]);
-     const modeName=d=>every(d)?M.all:story(d)?M.story:M.custom;
-@@ -277,14 +302,15 @@
+     const modeName=d=>every(d)?M.all:M.custom;
+     const results=d=>{
+@@ -269,14 +297,15 @@
      }
      // Browse state is local to this tab. None of these fields are ever sent
      // with the choices, including when starting a draft from the calendar.
@@ -285,7 +319,7 @@
      const fold=value=>String(value).normalize("NFKC").toLocaleLowerCase().trim();
 -    const itemNumber=r=>Number(r.ref?.split("/").pop())||r.id;
 +    const itemNumber=r=>r.campaign||Number(r.ref?.split("/").pop())||r.id;
-+    const campaignTitle=r=>r.japanese?r.name.replace(/^JP only · /,""):r.name;
++    const campaignTitle=r=>r.japanese?r.name.slice(w.jpOnly.length+3):r.name;
      const shortTitle=(r,f,tile=false)=>{
        if(f==="summons"){
 -        const name=r.name.replace(/^Paid[- ]Only:?\s*/i,"");
@@ -293,7 +327,7 @@
          return (tile?name.replace(/\s+Summons$/i,""):name)||r.name;
        }
        return r.name.replace(/^(Record|Variation|Bonus):\s*/i,"")||r.name;
-@@ -294,7 +320,7 @@
+@@ -286,7 +315,7 @@
      const seriesOf=r=>{
        // Keep paid variants with the regular run. Japanese titles often
        // join the series and character with の instead of a space.
@@ -302,12 +336,12 @@
          .replace(/^ガチャの欠片\s*\(/,"").replace(/^(?:Paid[- ]Only:?\s+|有償限定[:\s]*)/i,"")
          .replace(/(?:ステップアップ|ピックアップ)?ガチャ.*$/,"");
        const prefix=title.match(/^(?:New Year|NieR:\s*\w+|\p{Script=Han}{2,}(?=[のノ])|[\p{L}\p{N}\[\]'’-]+)/u)?.[0];
-@@ -320,17 +346,25 @@
+@@ -312,17 +341,25 @@
        const hero=button("co-enlarge",w.inspect+" · "+r.name,()=>dialog(r.name,
          poster(r,"co-feature co-large "+(summon?"summon":"event"))));
        hero.replaceChildren(pic);
 -      const hint=note([release(r),"#"+itemNumber(r)].filter(Boolean).join(" · "));
-+      const hint=note([r.japanese?"JP only":release(r),"#"+itemNumber(r)].filter(Boolean).join(" · "));
++      const hint=note([r.japanese?w.jpOnly:release(r),"#"+itemNumber(r)].filter(Boolean).join(" · "));
        const badge=make("small","co-state");
        const stamps=bar(badge,hint,book(r.ref,r.name));stamps.classList.add("co-stamps");
 +      const record=summon&&r.japanese&&records.get(r.record), pairing=record&&note("");
@@ -316,8 +350,8 @@
          badge.textContent=on?w.open:w.closed;badge.classList.toggle("is-open",on);
 +        if(record){
 +          const open=includes(draft,"record",record.id);
-+          pairing.textContent=on?record.name+" · "+(open?"Exchange "+(draft.shops.record?w.open:w.closed).toLowerCase():w.closed)
-+            :"Also selects "+record.name+(draft.shops.record?" and its exchange.":". The exchange stays closed.");
++          pairing.textContent=on?record.name+" · "+(open?(draft.shops.record?w.exchangeOpen:w.exchangeClosed):w.eventClosed)
++            :(draft.shops.record?w.jpPaired:w.jpPairedClosed).replace("{name}",record.name);
 +        }
        };
        panel.updateState();
@@ -329,7 +363,7 @@
        panel.replaceChildren(summary,detail);
        panel.scrollTop=0;
        const key=f+"/"+r.id;
-@@ -371,7 +405,9 @@
+@@ -363,7 +400,9 @@
          if(!d.price)price.classList.add("co-free");
          const line=label((d.step?w.stepLabel+" "+d.step+" · ":"")+drawCount(d.n));
          const type={r4w:w.guaranteedWeapon,r4c:w.guaranteedCharacter,r4c_feat:w.guaranteedFeatured}[d.guarantee?.split(":")[0]];
@@ -340,7 +374,78 @@
          const bonuses=(d.bonuses||[]).map(b=>box("co-perk",note(w.bonusItems),prize(b)));
          const limit=d.limit?note((d.daily?w.dailyLimit:w.limit)+" · "+count(d.limit)):null;
          return box("co-offer",bar(line,price),fixed,limit,...bonuses);
-@@ -464,18 +500,23 @@
+@@ -404,7 +443,7 @@
+           items(d.prizes,w.firstClear),items(d.cards,w.contains));
+       }
+       cache.get(key).then(d=>{
+-        if(!detail.isConnected)return;
++        if(!panel.contains(detail))return;
+         const hasShop=d.cards?.length||d.shared?.length||d.shard;
+         const hasDraws=d.featured?.length||d.draws?.length;
+         if(summon&&hasShop&&hasDraws){
+@@ -428,9 +467,48 @@
+         detail.replaceChildren(note(w.failed),plain(w.retry,()=>inspect(f,r,panel,showRelated)));
+       });
+     }
++    // Keep one tab strip and at most four visited panes while editing. Only
++    // the first covers are warmed, never a whole offscreen catalogue.
++    let strip;
++    function warmCovers(i,limit){
++      if(pickerViews.has(i)||navigator.connection?.saveData)return;
++      for(const r of cat[families[i]].slice(0,limit)){
++        if(firstCovers.has(r)||!r.art||r.artMissing)continue;
++        const cover=poster(r,"tile"), img=$("img",cover);
++        firstCovers.set(r,cover);
++        if(img){img.loading="eager";img.decode?.().catch(()=>{})}
++      }
++    }
++    function browseHeader(){
++      strip=tabs(families.map(k=>M[k]),i=>{
++        if(i!==family)custom(i);
++      },family);
++      strip.options.forEach((b,i)=>{
++        b.firstElementChild.textContent=[M.summons,w.record,w.variation,w.bonus][i];
++        const countLabel=make("small");
++        countLabel.style.minWidth=(String(cat[families[i]].length).length*2+1)+"ch";
++        b.append(countLabel);b.style.setProperty("--kind",colors[i]);
++        b.onpointerenter=b.onfocus=()=>warmCovers(i,8);
++      });
++      const ticketInfo=button("co-ticket-help",M.noneNote,()=>dialog(M.summons,note(M.noneNote)));
++      ticketInfo.replaceChildren(make("span","","i"));
++      ticketInfo.setAttribute("aria-haspopup","dialog");
++      strip.prepend(box("co-summon-tab",strip.options[0],ticketInfo));
++      const back=heading(w.content,showHome,strip);back.classList.add("co-browse-head");
++      return back;
++    }
+     function custom(index=0){
+       family=index;
+-      const f=families[family],summon=f==="summons", st=drafts[family], items=cat[f];
++      if(work.dataset.view!=="custom"){
++        const back=browseHeader();
++        paint("custom",back);
++        // On touch devices there is no hover before the first switch.
++        if(window.requestIdleCallback)requestIdleCallback(()=>{
++          if(back.isConnected)families.forEach((_,i)=>warmCovers(i,4));
++        });
++      }
++      if(pickerViews.has(index)){pickerViews.get(index)();return}
++      const f=families[index],summon=f==="summons", st=drafts[index], items=cat[f];
+       const hasItem=r=>includes(draft,f,r.id);
+       const list=box("p-list co-picker "+(summon?"is-summons":"is-event"));
+       const panel=box("co-detail p-list"), query=search(summon?w.searchSummons:w.searchEvents), input=$("input",query);
+@@ -440,11 +518,6 @@
+       query.title=input.getAttribute("aria-label");
+       input.value=st.text;
+       const counter=note(""), tally=label(""), shown=note(""), empty=note(w.waitingList);
+-      const strip=tabs(families.map(k=>M[k]),i=>{
+-        if(i===family)return;
+-        custom(i);$(".co-browse-head .p-tab[aria-pressed=true]",work)?.focus({preventScroll:true});
+-      },family);
+-      strip.options.forEach((b,i)=>{b.firstElementChild.textContent=[M.summons,w.record,w.variation,w.bonus][i];b.append(make("small"));b.style.setProperty("--kind",colors[i])});
+       const picks=["","yes","no"];
+       const status=tabs([w.modeAll,w.open,w.closed],i=>{st.filters.pick=picks[i];restart()},
+         picks.indexOf(st.filters.pick),w.selection,"p-segments co-status-tabs");
+@@ -460,18 +533,23 @@
        }
        const series=unique([...prefixes.keys()].filter(k=>prefixes.get(k)>=3));
        const groups=new Map(items.map(r=>[r,series.includes(titles.get(r))?titles.get(r):"?"]));
@@ -368,37 +473,60 @@
            if(year&&year!==yearOf(r))return false;
            if(series&&groups.get(r)!==series)return false;
            if(paid&&r.paid!==(paid==="yes"))return false;
-@@ -510,6 +551,7 @@
-       },"close");
-       const bulk=button("p-outline co-batch",w.bulk,bulkMenu,"edit");
-       const shops=button("p-outline co-shops",w.shops,editShops,"case");
-+      shops.title=shopKeys.map(k=>M[k+"Shop"]).join("\n");
-       for(const b of [sort,refine,bulk,shops])b.setAttribute("aria-haspopup","dialog");
-       const tools=box("co-controls",query,status,refine,sort,bulk);
+@@ -511,9 +589,8 @@
        shown.setAttribute("role","status");
-@@ -517,23 +559,31 @@
+       refine.disabled=sort.disabled=!items.length;
        const entriesById=new Map();
-       const ticketInfo=button("co-ticket-help",M.noneNote,()=>dialog(M.summons,note(M.noneNote)));
-       ticketInfo.replaceChildren(make("span","","i"));
-+      ticketInfo.setAttribute("aria-haspopup","dialog");
-+      strip.prepend(box("co-summon-tab",strip.options[0],ticketInfo));
+-      const ticketInfo=button("co-ticket-help",M.noneNote,()=>dialog(M.summons,note(M.noneNote)));
+-      ticketInfo.replaceChildren(make("span","","i"));
        const filterNames={
-+        japanese:{only:"JP only",hide:"Hide JP only"},
++        japanese:{only:w.jpOnly,hide:w.jpHide},
          exchange:{yes:w.withExchange,no:w.noExchange},paid:{yes:w.paidOnly,no:w.notPaidOnly},
          kind:{steps:w.stepSequence,ticket:w.takesTicket,free:w.hasFree},year:{"?":w.undated},series:{"?":w.otherSeries}
        };
-       let current=null, rows=[];
-       function openFilters(){
-         const next={...st.filters}, fields=box("co-facets"), controls=[];
+@@ -533,33 +610,49 @@
+           updateCount();
+         }));
+         scope.append(make("legend","",M.story),note(w.storyScope),all,box("co-categories",...categories));
 -        let dlg;
 +        // Keep pending campaign edits inside Filters until Show results.
 +        // Resetting a view must never open or close a campaign.
 +        let dlg,pending;
 +        const isOpen=r=>pending&&r.japanese?pending.has(r.id):hasItem(r);
          function updateCount(){
+           const master=$("input",all);
+           master.checked=chosen.size===families.length;
+           master.indeterminate=chosen.size>0&&!master.checked;
 -          const n=matching(next,st.text).length;
++          scope.disabled=!!pending&&japanese.some(r=>pending.has(r.id)!==hasItem(r));
++          const chooseJP=$(".co-facet button",fields);
++          if(chooseJP)chooseJP.disabled=!!chosen.size;
 +          const n=matching(next,st.text,isOpen).length;
-           describe(dlg.confirm,w.showMatches+" ("+count(n)+")");
+           describe(dlg.confirm,chosen.size?w.reviewTitle:w.showMatches+" ("+count(n)+")");
+         }
+         function applyFilters(){
+-          if(!chosen.size){st.filters=next;restart();return}
++          if(!chosen.size){
++            if(pending&&japanese.some(r=>pending.has(r.id)!==hasItem(r)))edit(()=>{
++              setOpen(f,japanese.filter(r=>!pending.has(r.id)),false);
++              setOpen(f,japanese.filter(r=>pending.has(r.id)),true);
++            });
++            st.filters=next;restart();return;
++          }
+           // The view can be filtered to one year. Story only deliberately
+           // spans every year, so confirm the full scope before editing.
+           const keys=families.filter(k=>chosen.has(k));
+           dialog(w.reviewTitle,section(title(M.story),note(w.storyScope),
+             ...keys.map(k=>metric(M[k],count(size(draft,k))+" → 0"))),{
+             accept:w.updateDraft,onAccept:()=>{
+-              edit(()=>{for(const k of keys)draft[k]={mode:"none",ids:[]}});
++              // Explicitly scoped edits leave every other category untouched,
++              // including a Record previously paired to a JP-only summon.
++              edit(()=>{for(const k of keys)draft[k]={mode:"none",ids:[]}},keys.some(k=>k==="summons"||k==="record"));
+               st.filters=next;dlg.close();restart();
+             }
+           });
+           return false;
          }
 -        function field(key,label,pairs){
 +        function field(key,label,pairs,action){
@@ -413,12 +541,12 @@
            return control;
          }
          const any=["",w.allChoices];
-@@ -541,6 +591,35 @@
+@@ -567,6 +660,35 @@
          if(summon){
            if(items.some(r=>typeof r.paid==="boolean"))field("paid",w.payment,[any,["yes",w.paidOnly],["no",w.notPaidOnly]]);
            if(series.length)field("series",w.series,[any,...series.map(v=>[v,v]),["?",w.otherSeries]]);
 +          if(japanese.length){
-+            const choose=plain("Choose",()=>{
++            const choose=plain(w.modeChoose,()=>{
 +              const ids=new Set(japanese.filter(isOpen).map(r=>r.id));
 +              const choiceTitle=r=>campaignTitle(r)+(records.has(r.record)?" + "+records.get(r.record).name:"");
 +              const rows=japanese.map(r=>choice(choiceTitle(r),ids.has(r.id),
@@ -429,60 +557,36 @@
 +                  if(on)ids.add(japanese[i].id);else ids.delete(japanese[i].id);
 +                });
 +              }
-+              dialog("JP only",section(
-+                note("Choose which campaigns to open on Global. The Everything preset leaves them off."),
-+                bar(plain("Select all "+japanese.length,()=>mark(true)),plain("Clear selection",()=>mark(false))),
++              dialog(w.jpOnly,section(
++                note(w.jpHint),
++                bar(plain(w.jpSelect.replace("{n}",japanese.length),()=>mark(true)),plain(w.jpClear,()=>mark(false))),
 +                ...rows
 +              ),{accept:w.done,onAccept:()=>{pending=ids;summary();updateCount()}});
 +            });
 +            choose.setAttribute("aria-haspopup","dialog");
-+            const control=field("japanese","JP only",[any,["only","Show only"],["hide","Hide"]],choose);
++            const control=field("japanese",w.jpOnly,[any,["only",w.jpShow],["hide",w.hide]],choose);
 +            function summary(){
 +              const n=japanese.filter(isOpen).length;
 +              const caption=control.closest(".co-facet").firstElementChild;
-+              caption.textContent="JP only · "+n+"/"+japanese.length;
-+              choose.title="Choose JP only summons · "+n+" open";
-+              choose.setAttribute("aria-label","Choose JP only summons");
++              caption.textContent=w.jpOnly+" · "+n+"/"+japanese.length;
++              choose.title=w.jpChoose+" · "+n+"/"+japanese.length;
++              choose.setAttribute("aria-label",w.jpChoose);
 +            }
 +            summary();
 +          }
            function exchangeFields(){
              if(!keywords||!fields.isConnected)return;
              const featured=unique(items.flatMap(r=>keywords[r.id]?.featured||[]));
-@@ -557,7 +636,13 @@
-           if(lengths.length>1)field("quests",w.questCount,[any,...lengths.map(n=>[n,n])]);
-           if(levels.some(l=>items.some(r=>!r.levels?.includes(l))))field("level",w.difficulty,[any,...levels.map(v=>[v,v])]);
-         }
--        dlg=dialog(w.filters,fields,{accept:w.showMatches,onAccept:()=>{st.filters=next;restart()}});
-+        dlg=dialog(w.filters,fields,{accept:w.showMatches,onAccept:()=>{
-+          if(pending&&japanese.some(r=>pending.has(r.id)!==hasItem(r)))edit(()=>{
-+            setOpen(f,japanese.filter(r=>!pending.has(r.id)),false);
-+            setOpen(f,japanese.filter(r=>pending.has(r.id)),true);
-+          });
-+          st.filters=next;restart();
-+        }});
-         dlg.classList.add("co-filter-dialog");
-         const reset=plain(w.resetView,()=>{
-           for(const el of controls)next[el.name]=el.value="";updateCount();
-@@ -571,7 +656,7 @@
-       function bulkMenu(){
-         // Freeze the previewed list. A late search response must never add
-         // entries to an operation already being reviewed.
--        const matched=rows.map(o=>o.r), open=matched.filter(hasItem), closed=matched.filter(r=>!hasItem(r));
-+        const matched=rows.map(o=>o.r), open=matched.filter(hasItem), closed=matched.filter(r=>!r.japanese&&!hasItem(r));
-         const apply=(group,on)=>{
-           dlg.close();edit(()=>setOpen(f,group,on));draw();
-         };
-@@ -579,7 +664,7 @@
-         const remove=plain(w.bulkClose+" ("+count(open.length)+")",()=>apply(open,false),"minus");
-         add.disabled=!closed.length;remove.disabled=!open.length;
-         const dlg=dialog(w.bulk,section(title(M[f]+" · "+matched.length+" / "+items.length),
--          note(w.bulkNote),add,remove));
-+          note(w.bulkNote),matched.some(r=>r.japanese)&&note("Open all skips JP only. Choose those summons individually or in Filters."),add,remove));
-         dlg.classList.add("co-batch-dialog");
+@@ -598,7 +720,7 @@
        }
-       function toggle(r,on){
-@@ -596,12 +681,11 @@
+       function batch(on){
+         // Use this rendered result set even if a later search returns more rows.
+-        const matched=rows.map(o=>o.r).filter(r=>hasItem(r)!==on);
++        const matched=rows.map(o=>o.r).filter(r=>(!on||!r.japanese)&&hasItem(r)!==on);
+         if(!matched.length)return;
+         edit(()=>setOpen(f,matched,on));draw();
+       }
+@@ -616,13 +738,12 @@
          for(const {r,cb,cell,b} of rows){
            cb.checked=hasItem(r);cell.classList.toggle("is-picked",cb.checked);selected(b,current===r);
          }
@@ -491,35 +595,92 @@
          const n=changes().length;
          tally.textContent=n?w.changes+" · "+count(n):w.emptyDraft;
          history.replaceChildren(historyButtons());
-         bulk.disabled=!rows.length;
+-        openAll.disabled=!rows.some(o=>!hasItem(o.r));
++        openAll.disabled=!rows.some(o=>!o.r.japanese&&!hasItem(o.r));
+         closeAll.disabled=!rows.some(o=>hasItem(o.r));
 -        ticketInfo.hidden=!summon;
          empty.hidden=!!items.length;
          panel.updateState?.();
        }
-@@ -668,7 +752,12 @@
+@@ -673,6 +794,10 @@
+         const n=labels.length;
+         const limited=n||st.text.trim()||st.filters.pick||(summon&&M.pending);
+         describe(openAll,limited?w.openShown:w.openAll);
++        if(matches.some(r=>r.japanese)){
++          openAll.title+=" · "+w.jpIndividual;
++          openAll.setAttribute("aria-label",openAll.title);
++        }
+         describe(closeAll,limited?w.closeShown:w.closeAll);
+         const active=!!n||!!st.text.trim()||!!st.filters.pick||!!st.filters.order;
+         clear.hidden=!active;
+@@ -692,12 +817,18 @@
            const tick=make("label","co-tick");tick.append(cb);
            const copy=b.firstElementChild;
            copy.textContent=shortTitle(r,f,true);
 -          if(summon&&r.paid)copy.append(note(w.paidOnly));
+-          const cover=poster(r,"tile");
 +          if(r.japanese){
-+            const tag=note("JP only · "+(r.paid?"Paid":"#"+itemNumber(r)));
++            const tag=note(w.jpOnly+" · "+(r.paid?w.paidShort:"#"+itemNumber(r)));
 +            if(r.paid)tag.title=w.paidOnly;
 +            copy.append(tag);
 +          }
 +          else if(summon&&r.paid)copy.append(note(w.paidOnly));
-           const cover=poster(r,"tile");
++          const cover=firstCovers.get(r)||poster(r,"tile");
++          firstCovers.delete(r);
            const img=$("img",cover);
-           if(img&&index<8){img.fetchPriority="auto";img.loading="eager"}
-@@ -687,7 +776,7 @@
-         select(matches.find(r=>r.id===st.id)||matches[0]);
+-          if(img&&index<8){img.fetchPriority="auto";img.loading="eager"}
++          if(img&&index<8){img.fetchPriority="high";img.loading="eager";img.decoding="sync"}
+           b.prepend(cover);
+-          const cell=box("co-entry",b,tick,book(r.ref,r.name));
++          const cell=box("co-entry",b,tick);
+           cell.dataset.entry=itemNumber(r);
+           const row={r,cb,cell,b};
+           entriesById.set(r.id,row);
+@@ -705,15 +836,15 @@
+         });
+         shown.textContent=w.matches+" "+count(matches.length)+" / "+count(items.length);
+         const waiting=summon&&indexing&&!keywords;
+-        list.replaceChildren(...(rows.length?rows.map(o=>o.cell):[
+-          box("co-no-results",icon("search"),label(waiting?w.loading:w.noMatches),
+-            !waiting&&active&&plain(w.clearFilters,()=>clear.click()))]));
++        if(!rows.length)list.replaceChildren(box("co-no-results",icon("search"),label(waiting?w.loading:w.noMatches),
++          !waiting&&active&&plain(w.clearFilters,()=>clear.click())));
++        else if(rows.length!==list.children.length||rows.some((o,i)=>list.children[i]!==o.cell))
++          list.replaceChildren(...rows.map(o=>o.cell));
+         const restoring=summon&&!keywords&&returning;
+         if(!restoring)select(matches.find(r=>r.id===st.id)||matches[0]);
+         else refresh();
        }
        input.oninput=()=>{st.text=input.value;restart()};
--      const back=heading(w.content,showHome,strip,group(shops,ticketInfo));back.classList.add("co-browse-head");
-+      const back=heading(w.content,showHome,strip,group(shops));back.classList.add("co-browse-head");
+-      const back=heading(w.content,showHome,strip,group(ticketInfo));back.classList.add("co-browse-head");
        const hint=note(w.browseHint);hint.classList.add("co-hint");
        const line=box("co-matches",shown,clear,hint);
        // Small landscape windows have room for one complete row of covers.
-@@ -725,7 +814,7 @@
+@@ -725,10 +856,20 @@
+         if(compactPicker.matches)footer.insertBefore(line,shops);
+         else list.parentElement.prepend(line);
+       }
+-      paint("custom",back,tools,split(section(line,empty,list),panel),footer);
+-      compactPicker.onchange=placeMatches;placeMatches();
++      const panes=split(section(line,empty,list),panel);
+       function render(){draw();list.scrollTop=st.offset}
+-      render();list.onscroll=()=>st.offset=list.scrollTop;
++      function mount(){
++        if(!panes.isConnected){
++          while(work.childElementCount>1)work.lastElementChild.remove();
++          work.append(tools,panes,footer);
++          compactPicker.onchange=placeMatches;placeMatches();
++        }
++        $$("input",shops).forEach((box,i)=>box.checked=draft.shops[shopKeys[i]]);
++        render();
++      }
++      pickerViews.set(index,mount);
++      mount();
++      list.onscroll=()=>{if(list.isConnected)st.offset=list.scrollTop};
+       keyRows(list,".co-inspect",b=>select(rows.find(o=>o.b===b).r));
+       if(summon&&!keywords){
+         if(!indexing)indexing=fetch("/patcher/content/search?facets=true").then(r=>{if(!r.ok)throw Error();return r.json()})
+@@ -753,7 +894,7 @@
        if(!delta.length)list.append(note(w.emptyDraft));
        const reset=plain(w.resetDraft,()=>dialog(w.resetDraft,note(w.resetPrompt),{
          accept:w.resetDraft,onAccept:()=>{
@@ -528,7 +689,7 @@
            showReview();
          }
        }));
-@@ -765,7 +854,9 @@
+@@ -796,7 +937,9 @@
              if(a.mode==="choose"&&!a.ids.length)a.mode="none";
            }
            errors.textContent=w.checkValid;errors.classList.remove("bad");update.disabled=false;
@@ -539,9 +700,141 @@
            return d;
          } catch(e){
            errors.textContent=w.jsonError;errors.classList.add("bad");update.disabled=true;
+@@ -809,20 +952,100 @@
+         foot(note(w.reviewConfig),plain(w.resetChanges,reset),update));
+       reset();
+     }
++    let launchRequest, launchIndex=0;
++    function launchWeek(){
++      const stage=box("co-launch-stage"), caption=box("co-launch-caption");
++      const position=note("");
++      const previous=button("p-outline v-icon-only",t.previous,()=>move(-1),"back");
++      const next=button("p-outline v-icon-only",t.next,()=>move(1),"forward");
++      const controls=group(previous,position,next);
++      const reel=box("co-launch",bar(title(w.launchWeek),controls),stage,caption);
++      reel.setAttribute("role","region");reel.setAttribute("aria-label",w.launchWeek);
++      caption.setAttribute("aria-live","polite");caption.setAttribute("aria-atomic","true");
++      const clock=new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric",year:"numeric",timeZone:"UTC"});
++      let rows=[],now,touch;
++      function move(delta){
++        if(rows.length>1)show((launchIndex+rows.length+delta)%rows.length);
++      }
++      function show(i){
++        launchIndex=i;
++        const row=rows[i];
++        position.textContent=(i+1)+" / "+rows.length;
++        for(const [b,action,direction] of [[previous,t.previous,-1],[next,t.next,1]]){
++          b.title=action+" · "+rows[(i+rows.length+direction)%rows.length].name;
++          b.setAttribute("aria-label",b.title);
++        }
++        const slide=poster(row,"co-feature "+row.kind);
++        stage.replaceChildren(slide);
++        const range=clock.formatRange?clock.formatRange(row.start,row.end):clock.format(row.start)+" – "+clock.format(row.end);
++        const state=row.start>now?w.opensLater:row.end<=now?w.ended:w.atStart;
++        caption.replaceChildren(box("co-launch-copy",label(row.name),note((row.kind==="summon"?w.launchSummon:w.launchEvent)+" · "+state+" · "+range)));
++        const shortcut=book(row.ref,row.name);
++        if(shortcut)caption.append(shortcut);
++      }
++      stage.addEventListener("touchstart",e=>{touch=e.touches.length===1?e.touches[0]:null},{passive:true});
++      stage.addEventListener("touchend",e=>{
++        if(!touch||!e.changedTouches.length)return;
++        const x=touch.clientX-e.changedTouches[0].clientX,y=touch.clientY-e.changedTouches[0].clientY;
++        if(Math.abs(x)>42&&Math.abs(x)>Math.abs(y)*1.5)move(Math.sign(x));
++        touch=null;
++      },{passive:true});
++      reel.addEventListener("keydown",e=>{
++        if(!rows.length||e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;
++        e.preventDefault();
++        if(e.key==="Home"||e.key==="End")show(e.key==="Home"?0:rows.length-1);
++        else move(e.key==="ArrowLeft"?-1:1);
++      });
++      function load(){
++        controls.hidden=true;stage.replaceChildren(note(w.loading));
++        // Deriving historical runs is only necessary on entering Calendar.
++        if(!launchRequest)launchRequest=fetch("/patcher/calendar/launch")
++          .then(r=>{if(!r.ok)throw Error();return r.json()});
++        launchRequest.then(data=>{
++          if(!reel.isConnected)return;
++          if(data.error){launchRequest=null;stage.replaceChildren(note(data.error));return}
++          ({rows,now}=data);
++          if(!rows.length){stage.replaceChildren(note(w.noneOpen));return}
++          // Keep the two kinds together and show every dated run, even when
++          // this edition has no image for it. Selection never changes dates.
++          rows=rows.slice().sort((a,b)=>Number(b.kind==="summon")-Number(a.kind==="summon")||a.start-b.start);
++          if(launchIndex>=rows.length)launchIndex=0;
++          controls.hidden=rows.length<2;
++          show(launchIndex);
++        }).catch(()=>{
++          launchRequest=null;
++          if(reel.isConnected)stage.replaceChildren(note(w.failed),plain(w.retry,load));
++        });
++      }
++      load();
++      return reel;
++    }
+     function follow(){
+       const dates=$("dl",start), notes=$$("li",start), last=$("p",start);
+-      let intro=$(":scope>div",start);
+-      const values=Array.from(dates.children).reduce((rows,e,i,a)=>{if(i%2)rows.push(metric(clean(a[i-1]),clean(e)));return rows},[]);
+-      const photos=M.launch.length?box("co-film",...M.launch.map(r=>poster(r))):box("co-file-image",icon("time"));
++      const intro=$(":scope>div",start);
++      const day=$("dd",dates), originalDay=$(".when",day);
++      const values=Array.from(dates.children).reduce((rows,e,i,a)=>{
++        if(i%2)rows.push(metric(clean(a[i-1]),e===day?day.firstChild.textContent.trim():clean(e)));
++        return rows;
++      },[]);
+       const rowIcons=["time","case","diamond","pin"];
+       const list=$$(".label",start);
+       const text=notes.map((li,i)=>box("co-term",icon(rowIcons[i]),make("div","",clean(li))));
++      const reviewStart=()=>{
++        const from=data.known?modeName(data.choices):M.current;
++        const change=box("co-mode-change",make("span","",from),icon("forward"),label(M.follow));
++        const startRow=values[0].cloneNode(true);
++        if(originalDay)$("strong",startRow).append(note(clean(originalDay)));
++        const summary=box("co-confirm-calendar",change,startRow,values[1].cloneNode(true),note(w.restartTiming));
++        dialog(w.startReview,summary,{accept:clean(submit(start)),onAccept:()=>{
++          submit(start).click();V.notify(clean($(".busy-note",start)));
++        }});
++      };
+       paint("follow",heading(w.content,showHome,label(M.follow),note(M.weeks+" "+w.weeks)),
+-        split(section(title(w.launchWeek),photos,...values),section(title(clean(list[0])),...text,
++        split(section(launchWeek(),box("co-launch-dates",...values)),section(title(clean(list[0])),...text,
+           title(clean(list[1])),note(clean(last))),true),
+-        foot(group(label(clean(intro)),$(".info",start)?.cloneNode(true)),plain(w.cancel,showHome),
+-          action(clean(submit(start)),()=>dialog(w.startReview,section(note(clean($("details.info div",start))),...text.map(n=>n.cloneNode(true))),
+-            {accept:clean(submit(start)),onAccept:()=>{submit(start).click();V.notify(clean($(".busy-note",start)))}}))));
++        foot(group(label(clean($("strong",intro))),$(".info",start)?.cloneNode(true)),plain(w.cancel,showHome),
++          action(w.review,reviewStart)));
+     }
+     function fileStats(obj) {
+       return obj?section(metric(w.fileName,obj.name),metric(w.fileSize,(obj.size/1048576).toFixed(2)+" MiB"),
+@@ -1065,7 +1288,7 @@
+     // Keep in-progress work on this page's history entry. An Archive visit
+     // may reload the page instead of restoring the original WebView document.
+     const saved=!page&&V.archiveTrail(()=>({
+-      view:work.dataset.view,initial:data.choices,originalConfig,start:C?.start,
++      view:work.dataset.view,initial:data.choices,originalConfig,start:C?.start,launchIndex,
+       ...snapshot(),undo,redo,drafts,family,scroll:scrollY,
+       detail:$(".co-detail",work)?.scrollTop||0,diff:$(".co-diff",work)?.scrollTop||0,
+       exchange:!!$('.co-dtabs .p-tab:nth-child(2)[aria-pressed=true]',work)
+@@ -1073,12 +1296,13 @@
+     if(page)preflight();
+     else if(saved&&saved.originalConfig===originalConfig&&saved.start===C?.start&&
+             JSON.stringify(saved.initial)===JSON.stringify(data.choices)){
+-      draft=saved.draft;family=saved.family;
++      draft=saved.draft;family=saved.family;addedRecords=new Set(saved.added);
+       drafts.splice(0,drafts.length,...saved.drafts);
+       undo.push(...saved.undo);redo.push(...saved.redo);
+       if(rawConfig)rawConfig.value=saved.config;
+       if(saved.view==="custom"){returning=saved;custom(family)}
+       else if(saved.view==="review"){showReview();$(".co-diff",work).scrollTop=saved.diff}
++      else if(!C&&saved.view==="follow"){launchIndex=saved.launchIndex||0;follow()}
+       else if(C&&saved.view==="schedule")schedule();
+       else if(C&&saved.view==="timeline")timeline();
+       else if(C&&saved.view==="map")map();
 --- a/content.css
 +++ b/content.css
-@@ -80,7 +80,7 @@
+@@ -83,7 +83,7 @@
  .co-term,.co-check {display:flex;gap:14px;align-items:center;border-bottom:1px solid var(--soft);padding:9px 0;line-height:1.42;font-size:var(--fs-ui)}
  .co-check {cursor:pointer;min-height:45px}
  .co-term>.v-icon {width:30px;height:30px;color:var(--brass)}
@@ -550,8 +843,73 @@
  .co-code textarea {width:100%;min-height:clamp(240px,48dvh,690px);padding:15px;line-height:1.6;font:var(--fs-ui)/1.5 var(--mono);resize:vertical}
  .co-status {padding:10px;background:var(--tint);color:var(--good);border-left:2px solid currentColor}
  .co-status.bad,.co-urgent {color:var(--danger)}
-@@ -229,6 +229,17 @@
- .co-facets {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+@@ -214,11 +214,59 @@
+ 
+ .co-work .co-section>.v-meter,.co-detail .co-section>.v-meter {flex:none}
+ .co-scene .co-art {isolation:isolate}
+-.co-work[data-view=follow] .co-film {aspect-ratio:319/162;min-height:0;max-width:65dvh}
+-.co-work[data-view=follow] .co-film .co-art {width:100%;min-width:100%}
+-.co-work[data-view=follow] .co-film {overflow:auto;scroll-snap-type:x mandatory}
+-.co-work[data-view=follow] .co-film>.co-art {scroll-snap-align:start}
+-.co-work[data-view=follow] .co-film .co-art .v-img {transform:scale(1.12)}
++.co-launch {display:grid;gap:10px;align-content:start}
++.co-launch .co-bar {min-height:44px}
++.co-launch .co-group[hidden] {display:none}
++.co-launch .co-group .co-note {font-variant-numeric:tabular-nums;text-align:center;min-width:6ch}
++.co-launch-stage {position:relative;display:flex;width:100%;align-items:center;justify-content:center;gap:8px;aspect-ratio:319/162;max-height:clamp(134px,30dvh,320px);overflow:hidden;touch-action:pan-y pinch-zoom;background:var(--tint);border-block:1px solid var(--line)}
++.co-launch .co-launch-stage .co-art.co-feature {position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;aspect-ratio:auto;border:0;background:none}
++.co-launch .co-launch-stage .co-art .v-img {object-fit:contain}
++.co-launch-stage {container-type:size}
++.co-launch .co-launch-stage .co-art.co-feature.summon {max-width:calc(100cqh * 319 / 162);margin:auto}
++.co-launch-caption {min-height:3.7em;display:flex;align-items:center;justify-content:space-between;gap:10px}
++.co-launch-copy {display:grid;gap:3px;line-height:1.3}
++.co-launch-caption .v-archive {flex:none}
++.co-launch {border-bottom:1px solid var(--line);padding-bottom:7px}
++.co-mode-change {display:flex;align-items:center;justify-content:space-between;gap:14px;border-block:1px solid var(--rule);padding-block:15px;font-size:var(--fs-ui)}
++.co-mode-change strong {text-align:right}
++.co-mode-change>.v-icon {flex:none;color:var(--brass)}
++.co-confirm-calendar>.co-note {padding:15px 0 3px}
++:is(.co-confirm-calendar,.co-launch-dates) .p-metric>span {flex:none;max-width:38%;overflow-wrap:normal}
++.co-confirm-calendar .p-metric {gap:8px}
++.co-confirm-calendar .p-metric .co-note {margin-top:2px}
++.co-launch-dates {display:flex;flex-wrap:wrap;gap:4px 16px}
++.co-launch-dates .p-metric {display:grid;gap:2px;flex:1 0 auto;border:0;max-width:100%}
++.co-launch-dates .p-metric>strong {text-align:start;white-space:normal}
++.co-launch-dates .p-metric:last-child {justify-items:end}
++.co-launch-dates .p-metric:last-child>strong {text-align:end}
++.co-launch-dates .p-metric>span {max-width:100%;font-size:var(--fs-small)}
++.co-work[data-view=follow] {gap:var(--p-pad)}
++.co-work[data-view=follow] .co-foot {min-height:0}
++.co-work[data-view=follow] .co-foot button {flex-basis:auto;white-space:nowrap}
++.co-work[data-view=follow] .co-foot>.co-group {flex-wrap:nowrap;min-width:0}
++.co-work[data-view=follow] .co-foot>.co-group strong {min-width:0}
++@media (max-width:600px) {
++  .co-work[data-view=follow] .co-foot>.co-group {flex-basis:100%}
++  .co-work[data-view=follow] .co-foot>button {flex:1 0 auto}
++}
++@media(max-width:960px) {
++  .co-launch-dates {display:block}
++  .co-launch-dates .p-metric {display:flex;gap:10px;min-height:32px;padding:5px 0}
++  .co-launch-dates .p-metric strong {text-align:end}
++}
++@media(max-height:540px) and (orientation:landscape){
++  .co-work[data-view=follow] {gap:6px}
++  .co-work[data-view=follow]>.co-bar {min-height:36px;padding:0 0 4px}
++  .co-work[data-view=follow] .co-section {gap:5px}
++  .co-work[data-view=follow] .co-term {padding:5px 0;line-height:1.35;font-size:13px}
++  .co-work[data-view=follow] .co-foot {padding-block:5px}
++  .co-launch-dates .p-metric {font-size:12px;min-height:26px;padding-block:3px}
++  .co-launch {gap:5px}
++  .co-launch-stage {max-height:26dvh}
++  .co-launch-caption {min-height:3em;font-size:13px}
++  .co-launch .co-bar {min-height:34px}
++  :root[data-design] .co-launch .co-group button {min-height:34px;padding-block:4px}
++}
+ :root[data-theme=dark] .co-work .p-segments button[aria-pressed=true],
+ :root[data-theme=dark] .co-work .co-group button[aria-pressed=true],
+ :root[data-theme=dark] .co-work button.p-main,
+@@ -238,6 +286,17 @@
+ .co-categories .co-check {border:0}
  .co-facet {display:flex;min-width:0;flex-direction:column;gap:6px;color:var(--muted);font:600 var(--fs-small)/1.3 var(--mono);letter-spacing:normal;text-transform:none}
  :root[data-design] .co-facet .p-select {min-width:0;width:100%;margin:0;font-size:var(--fs-ui)}
 +.co-campaign-select {gap:6px;align-items:stretch;flex-wrap:wrap}
@@ -568,7 +926,7 @@
  .co-filter-dialog>.p-foot>button:first-child {margin-right:auto}
  .co-filter-dialog .p-dialog-body {overscroll-behavior:contain}
  .co-filter-dialog .p-foot {flex-wrap:nowrap;gap:8px}
-@@ -253,7 +264,7 @@
+@@ -262,7 +321,7 @@
  .co-work[data-view=custom] {
    height:calc(100vh - var(--head) - var(--gap) - 4px);
    height:calc(100dvh - var(--head) - var(--gap) - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 4px);
@@ -577,27 +935,52 @@
  }
  .co-work[data-view=custom] .co-panes {min-height:0;grid-template-rows:minmax(0,1fr);align-items:stretch}
  .co-work[data-view=custom] .co-panes>.co-section {min-height:0}
-@@ -269,13 +280,17 @@
- .co-work .co-browse-head>.co-group {flex:none;flex-wrap:nowrap;gap:6px}
- .co-work .co-browse-head>.p-tabs {order:0;flex:1 1 0}
+@@ -280,13 +339,14 @@
  .co-work .co-browse-head>.co-back {flex:none;justify-self:start}
+ :root[data-design] .co-work button.co-back:is(.p-icon,:hover,:focus-visible) {background:none;border-color:transparent;font-weight:600;color:var(--ink)}
+ .co-work button.co-back:is(:hover,:focus-visible) span {text-decoration:underline;text-underline-offset:4px}
 -.co-work .co-browse-head {flex-wrap:nowrap;gap:var(--p-pad);padding:0;min-height:0}
 +.co-work .co-browse-head {flex-wrap:nowrap;gap:var(--p-pad);padding:0 0 clamp(6px,.75vw,12px);min-height:0}
 +.co-browse-head .co-summon-tab {display:flex;align-items:stretch;flex:none}
-+@media(min-width:976px) and (min-height:511px) {
-+  :root[data-design] .co-work :is(.co-shops,.co-batch) {min-width:9.5em;height:43px;min-height:43px;padding-block:0}
-+}
  .co-browse-head .p-tabs {gap:clamp(6px,2vw,38px)}
  .co-work .co-browse-head .p-tab {position:relative;align-items:center;gap:.7em;padding:9px 4px 12px}
  .co-browse-head .p-tab small {font:var(--fs-fine) var(--mono)}
- .co-browse-head .p-tab::before {content:"";position:absolute;bottom:0;height:2px;left:0;width:100%;background:linear-gradient(to right,var(--kind) var(--picked),var(--soft) var(--picked))}
- .co-browse-head .p-tab[aria-pressed=true]::after {bottom:4px}
+-.co-browse-head .p-tab::before {content:"";position:absolute;bottom:0;height:2px;left:0;width:100%;background:linear-gradient(to right,var(--kind) var(--picked),var(--soft) var(--picked))}
+-.co-browse-head .p-tab[aria-pressed=true]::after {bottom:4px}
 -:root[data-design] .co-work .co-ticket-help {display:grid;place-items:center;background:none;border:0;padding:0;min-width:34px;width:34px}
++.co-browse-head .p-tab::before {content:"";position:absolute;bottom:5px;height:2px;left:0;width:100%;background:linear-gradient(to right,var(--kind) var(--picked),var(--soft) var(--picked))}
++.co-browse-head .p-tab[aria-pressed=true]::after {bottom:0;left:0;right:0}
 +:root[data-design] .co-work .co-ticket-help {display:grid;place-items:center;background:none;border:0;padding:0 0 3px;min-width:26px;width:26px;min-height:0;margin:0}
  .co-ticket-help>span {display:grid;place-items:center;font:600 12px/1 var(--mono);width:16px;height:16px;border:1px solid currentColor;border-radius:50%;color:var(--brass)}
  .co-controls,.co-matches {display:flex;gap:10px;align-items:center}
  .co-controls {--control:43px}
-@@ -426,7 +441,7 @@
+@@ -338,8 +398,6 @@
+ .co-entry .co-tick {position:absolute;bottom:0;right:0;width:40px;min-height:43px;display:grid;place-items:center;cursor:pointer}
+ :root[data-design] .co-tick input {width:19px;height:19px;accent-color:var(--ink);outline-offset:3px}
+ :root[data-design] .co-tick input:focus-visible {outline:2px solid var(--brass)}
+-:root[data-design] .co-entry>.v-archive {position:absolute;top:4px;right:4px;width:36px;min-width:36px;height:36px;min-height:36px;
+-  padding:6px;color:var(--ink);background:var(--surface);border:1px solid var(--rule)}
+ .co-entry:not(.is-picked) .v-img {filter:grayscale(.45) brightness(.68)}
+ .co-entry .co-art,.co-art.co-feature,.co-diff .co-art {aspect-ratio:319/162;flex:none;width:100%}
+ .is-event .co-art.tile,.co-art.co-feature.event,.co-diff .co-art:not(.summons) {aspect-ratio:41/50}
+@@ -355,7 +413,6 @@
+   .co-entry:hover {border-color:var(--rule)}
+   :root[data-design] .co-entry>.co-inspect:hover,.co-ticket-help:hover span {background:var(--tint)}
+   .co-inspect:hover .co-art img {filter:brightness(1.08)}
+-  :root[data-design] .co-entry>.v-archive:hover {color:var(--paper);background:var(--ink)}
+ }
+ .co-reward-art {width:44px;height:44px;flex:none;display:grid;place-items:center;position:relative;overflow:hidden;border:1px solid var(--line);
+  background:radial-gradient(ellipse at 45% 48%,#cac1a374,#88867333 82%);isolation:isolate}
+@@ -439,14 +496,15 @@
+   .co-work[data-view=custom] .co-panes {grid-template-columns:minmax(0,1fr) minmax(252px,32%)}
+   .co-work .co-browse-head .p-tab {flex-direction:column;gap:0;padding:4px 3px 8px}
+   .co-levels {font-size:12px}
+-  .co-levels th {font-size:11px}
++  .co-levels th {font-size:11px;letter-spacing:normal}
++  .co-levels tr>:first-child {white-space:normal;overflow-wrap:normal}
+   .co-levels :is(th,td) {padding-inline:2px}
+   .co-detail .co-stamps .co-note {font-size:11px}
+ }
  @media(max-width:760px){
    .co-work[data-view=custom] .co-panes {grid-template-columns:minmax(0,1fr)}
    .co-work .co-detail {display:none}
@@ -606,7 +989,7 @@
    .co-work .co-browse-head .co-group {gap:4px;flex-wrap:nowrap}
    .co-work .co-browse-head .p-tabs {justify-content:space-around;gap:5px}
    :root[data-design] .co-work .co-browse-head .p-tab {font-size:13px;padding-inline:3px}
-@@ -445,7 +460,7 @@
+@@ -465,7 +523,7 @@
    .co-diff-row .co-revert>span {display:none}
    :root[data-design] .co-diff-row .co-revert {min-width:38px;padding:8px}
  }
@@ -615,7 +998,7 @@
    .co-work[data-view=custom] {gap:9px}
    .co-work .co-browse-head {display:grid;grid-template-columns:1fr auto}
    .co-work .co-browse-head>.p-tabs {grid-column:1/-1;grid-row:2;justify-content:space-between}
-@@ -472,9 +487,11 @@
+@@ -493,9 +551,10 @@
    .co-work .co-entry .co-inspect>span {font-size:12px;padding-left:6px}
    .co-work .co-controls {--control:37px}
  }
@@ -625,19 +1008,16 @@
 +  .co-work[data-view=custom] {gap:6px;grid-template-rows:max-content auto minmax(98px,1fr) auto}
    .co-work[data-view=custom] .co-panes>.co-section {gap:4px}
 +  .co-work .co-browse-head {padding-bottom:4px}
-+  :root[data-design] .co-work .co-browse-head .co-shops {height:35px;padding-block:0}
    .co-work .co-browse-head .p-tabs {justify-content:space-evenly;gap:5px}
    :root[data-design] .co-work .co-browse-head .p-tab {font-size:13px;flex-direction:row;gap:4px;min-height:36px;padding:2px 2px 7px}
    .co-work .co-browse-head .p-tab small {font-size:10px}
-@@ -507,6 +524,17 @@
+@@ -528,6 +587,15 @@
    .co-work .co-open-count strong,.co-work .co-open-count .co-note {font-size:12px}
    :root[data-design] .co-work[data-view=custom] .co-foot button {min-height:35px;padding-block:4px}
  }
 +@media(min-width:360px) and (max-width:540px) and (orientation:landscape){
 +  .co-work .co-browse-head .p-tabs {gap:2px}
 +  :root[data-design] .co-work .co-browse-head .p-tab {font-size:12px;padding-inline:0}
-+  :root[data-design] .co-work .co-controls .co-batch svg {display:block}
-+  .co-work .co-controls .co-batch>span {display:none}
 +  :root[data-design] .co-work .co-controls .co-status-tabs .p-tab {min-width:0;padding-inline:5px}
 +}
 +@media(min-width:360px) and (max-width:440px) and (orientation:landscape){
@@ -645,11 +1025,39 @@
 +  .co-work .co-controls .v-search input::placeholder {color:transparent}
 +}
  @media(max-width:760px) and (orientation:landscape){
-   .co-work .co-browse-head .p-tab small,.co-work .co-controls .co-batch svg,.co-work .co-foot .co-matches .co-note {display:none}
-   :root[data-design] .co-work[data-view=custom] .co-foot>.p-main {flex-basis:20%}
+   .co-work .co-browse-head .p-tab small,.co-work .co-foot .co-matches .co-note,.co-browse-head>.co-back>span {display:none}
+   .co-work .co-foot .co-inline-shops {gap:8px}
+@@ -540,6 +608,7 @@
+ }
+ 
+ @media(max-height:510px) and (orientation:landscape) and (min-width:761px) {
++  :root[data-design] .co-work .co-controls .co-direct button {min-width:calc(11ch + 22px)}
+   .co-work .co-hero:not(.is-cover) {grid-template-columns:42% minmax(0,1fr);gap:8px;align-items:center}
+   .co-work .co-hero .co-caption {font-size:13px}
+   .co-work .co-hero .co-feature.summon {width:100%}
+@@ -555,7 +624,6 @@
+   :root[data-design] .co-work .is-event .co-entry .co-inspect {flex-direction:row;align-items:center}
+   .co-work .is-event .co-entry .co-art {width:clamp(62px,calc(72cqh - 16px),min(45%,134px))}
+   .co-work .is-event .co-entry .co-inspect>span {padding:6px 7px 40px}
+-  :root[data-design] .co-work .is-event .co-entry>.v-archive {top:auto;bottom:3px;right:40px;width:32px;height:32px;min-width:32px;min-height:32px}
+ }
+ 
+ /* In short landscape dialogs, keep the art next to the first details. */
 --- a/patcher.html
 +++ b/patcher.html
-@@ -324,9 +324,30 @@
+@@ -314,6 +314,11 @@
+     "contains": t("pods.patcher.contains"), "costumes": t("pods.patcher.costumes"), "weapons": t("pods.patcher.weapons"),
+     "otherRewards": t("pods.patcher.other_rewards"), "summon": t("pods.patcher.kind.summon"), "event": t("pods.patcher.kind.event"),
+     "close": t("common.close"), "loading": t("pods.patcher.loading"), "openNow": t("pods.patcher.open_now"),
++    "jpOnly": t("pods.patcher.jp_only"),
++    "jpHint": t("pods.patcher.jp_hint"),
++    "exchangeOpen": t("pods.patcher.exchange_open"),
++    "exchangeClosed": t("pods.patcher.exchange_closed"),
++    "eventClosed": t("pods.patcher.event_closed"),
+     "afterApply": t("pods.patcher.after_apply")}|tojson }};
+   const FAMILIES = ["summons", "record", "variation", "bonus"];
+   const SHOPS = {summons: MSG.summonShops, record: MSG.recordShops};
+@@ -324,9 +329,30 @@
    for (const k of FAMILIES) { mode[k] = D.choices[k].mode; chosen[k] = new Set(D.choices[k].ids); }
    const shops = {...D.choices.shops};
    // Choose… starts from what is open: All ticks every item, None none.
@@ -682,7 +1090,7 @@
    const first = JSON.stringify({...D.choices});
    // Classic always edits the selected families. The new All preview can
    // temporarily override them without losing a custom draft.
-@@ -384,7 +405,7 @@
+@@ -384,7 +410,7 @@
    function summary() {
      const box = document.getElementById("open-now"); box.replaceChildren();
      const line = (a, b) => { const r = el("div", "on-row"); r.append(el("span", "", a), el("b", "", b)); box.append(r); };
@@ -691,7 +1099,7 @@
      document.querySelectorAll("[data-count]").forEach(n => { n.textContent = fill(MSG.count, {n: count(n.dataset.count), total: total(n.dataset.count)}); });
      line(MSG.medalShops, view === "all" || shops.summons && mode.summons !== "none" ? MSG.medalOpen : MSG.medalClosed);
      {% if new_design %}
-@@ -396,11 +417,21 @@
+@@ -396,11 +422,21 @@
        frame.classList.toggle("on", mode.summons === "all" || mode.summons === "choose" && chosen.summons.has(Number(frame.dataset.id)));
      });
      {% endif %}
@@ -701,8 +1109,8 @@
 +      for (const r of paired) {
 +        if (!chosen.summons.has(r.id)) continue;
 +        const open = mode.record === "all" || (mode.record === "choose" && chosen.record.has(r.record));
-+        const status = open ? (shops.record ? "Exchange open" : "Exchange closed") : "Event closed";
-+        links.append(el("p", "note", r.name.replace(/^JP only · /, "") + " → " + records.get(r.record).name + " · " + status));
++        const status = open ? (shops.record ? MSG.exchangeOpen : MSG.exchangeClosed) : MSG.eventClosed;
++        links.append(el("p", "note", r.name.slice(MSG.jpOnly.length + 3) + " → " + records.get(r.record).name + " · " + status));
 +      }
 +    }
      const picks = document.getElementById("picks"); picks.replaceChildren();
@@ -714,21 +1122,21 @@
        picks.append(b);
      }
      if (!every && !story) { const c = el("button", "tl-chip on", MSG.custom); c.type = "button"; c.setAttribute("aria-pressed", "true"); picks.append(c); }
-@@ -461,6 +492,13 @@
+@@ -461,6 +497,13 @@
      const stats = el("span", "tab-stats");
      const tally = () => { stats.textContent = fill(MSG.ticked, {n: chosen[k].size, total: total(k)}); };
      row.append(input, stats); box.append(row); tally();
 +    if (k === "summons" && D.catalogue[k].some(r => r.japanese)) {
-+      const jp = el("button", "tl-chip", "JP only"); jp.type = "button";
-+      jp.onclick = () => { input.value = input.value === "JP only" ? "" : "JP only"; input.oninput(); };
++      const jp = el("button", "tl-chip", MSG.jpOnly); jp.type = "button";
++      jp.onclick = () => { input.value = input.value === MSG.jpOnly ? "" : MSG.jpOnly; input.oninput(); };
 +      row.append(jp);
-+      box.append(el("p", "note", "Choose which campaigns to open on Global. The Everything preset leaves them off."));
++      box.append(el("p", "note", MSG.jpHint));
 +      const links = el("div"); links.id = "cp-paired"; links.setAttribute("aria-live", "polite"); box.append(links);
 +    }
      const wrap = el("div", "tiles " + (k === "summons" ? "wide" : "tall")); box.append(wrap);
      const shown = () => { const q = (filter[k] || "").toLowerCase(); return D.catalogue[k].filter(r => !q || r.name.toLowerCase().includes(q)); };
      const fillTiles = () => {
-@@ -469,7 +507,14 @@
+@@ -469,7 +512,14 @@
          const tile = el("div", "tile" + (chosen[k].has(r.id) ? " on" : ""));
          const id = `cp-${k}-${r.id}`;
          const cb = el("input"); cb.type = "checkbox"; cb.id = id; cb.checked = chosen[k].has(r.id);
@@ -744,7 +1152,7 @@
          const pic = el("label", "tile-art"); pic.htmlFor = id;
          const plain = () => { pic.replaceChildren(); pic.classList.add("tl-plain"); pic.textContent = k === "summons" ? MSG.summon : MSG.event; };
          if (r.art) { const img = el("img"); img.loading = "lazy"; img.alt = ""; img.src = art(r.art); img.onerror = plain; pic.append(img); } else plain();
-@@ -488,10 +533,12 @@
+@@ -488,10 +538,12 @@
      fillTiles();
    }
  
@@ -759,7 +1167,7 @@
        const f = el("div", "fam"); const head = el("div", "fam-head");
        const stat = el("span", "group-stats"); stat.dataset.count = k;
        head.append(el("strong", "", MSG[k]), stat);
-@@ -499,7 +546,15 @@
+@@ -499,7 +551,15 @@
        for (const m of ["all", "none", "choose"]) {
          const b = el("button", "tl-chip" + (mode[k] === m ? " on" : ""), MSG[m]); b.type = "button";
          if (m === "choose" && !total(k)) b.disabled = true;  // names still being prepared
@@ -776,7 +1184,7 @@
          chips.append(b);
        }
        head.append(chips); f.append(head);
-@@ -509,7 +564,9 @@
+@@ -509,7 +569,9 @@
          cb.onchange = () => { shops[k] = cb.checked; summary(); }; l.append(cb, el("span", "", SHOPS[k])); f.append(l);
        }
        if (mode[k] === "choose") list(k, f);
@@ -800,7 +1208,8 @@
          # On region or data changes, never display the previous banner's prices.
          if isinstance(detail, dict) and detail.get("asset") and detail["asset"] in row.get("art", "").split("/"):
              return detail
-@@ -80,5 +82,8 @@
+@@ -79,6 +81,9 @@
+ 
      featured = c._cards([(c.COSTUME, i) for i in info.get("costumes", [])]
                          + [(c.WEAPON, i) for i in info.get("weapons", [])])
 +    if entry.get("japanese"):

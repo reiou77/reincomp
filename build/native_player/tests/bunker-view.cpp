@@ -27,6 +27,22 @@ int main(int argc,char **argv){
     auto data=fs::current_path()/(L"BunkerViewTest-"+std::to_wstring(GetCurrentProcessId()));
     assert(fs::create_directory(data));
     const auto loader=data/L"missing.dll";
+    // A missing loader lets us check the colour *before* any WebView2
+    // environment exists. In-game views must leave that process setting alone.
+    constexpr auto colour=L"WEBVIEW2_DEFAULT_BACKGROUND_COLOR";
+    wchar_t argb[9]{};
+    const auto prefs=data/L"launcher.json";
+    for(bool dark:{false,true}){
+        std::ofstream(prefs)<<(dark?R"({"theme":"dark"})":R"({"theme":"light"})");
+        BunkerView setup(loader.wstring(),(data/L"webview").wstring(),window,[](auto,auto){});
+        setup.LauncherTheme(prefs.wstring());
+        setup.Navigate(L"http://127.0.0.1:1/");
+        assert(GetEnvironmentVariableW(colour,argb,9)==8);
+        assert(std::wstring(argb)==(dark?L"FF22231F":L"FFD7D1BC"));
+    }
+    fs::remove(prefs);
+    fs::remove(data/L"webview.log");
+    assert(SetEnvironmentVariableW(colour,L"00000000"));
     _wputenv_s(L"REINCOMP_LAUNCHER_URL",L"http://127.0.0.1:1/test-session/");
     BunkerView view(loader.wstring(),(data/L"state").wstring(),(data/L"webview").wstring());
     view.LauncherTheme((data/L"launcher.json").wstring());
@@ -34,6 +50,7 @@ int main(int argc,char **argv){
     for(int i=0;i<2;++i){
         if(!i)ctrlB(window,view);
         else assert(view.Message(window,bunker::web_controller::ToggleLauncher,0,0));
+        assert(GetEnvironmentVariableW(colour,argb,9)==8 && std::wstring(argb)==L"00000000");
         // The dialog is posted, never opened from a WebView2 callback.
         assert(PeekMessageW(&msg,window,WM_APP,0xbfff,PM_REMOVE));
         assert(!view.IsVisible()&&!BunkerView::HasControllerArea());

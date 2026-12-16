@@ -187,22 +187,20 @@ func run(root, resourceDir, assets, fps, render string, prepareOnly, fullscreen,
 	view := filepath.Join(data, "bunker-view.json")
 	// A server on another computer has the game files.
 	readyFiles := resourcesReady(assets) || desktop && readLauncherPreferences(data).ServerHost != ""
+	var offer windowsRelease
 	if desktop && readyFiles && !showLauncher && !regularFile(filepath.Join(data, "manual-deploy")) {
 		prefs := readLauncherPreferences(data)
-		exe, _ := os.Executable()
 		if regularFile(filepath.Join(data, "update-error.txt")) {
 			showLauncher = true
-		} else if prefs.Updates && prefs.AutoInstall && canUpdatePortable(root, exe) {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			release, err := latestWindowsRelease(ctx)
-			cancel()
-			showLauncher = err == nil && release.installable() && release.Version != prefs.Skipped && newerVersion(release.Version, version)
+		} else if regularFile(filepath.Join(root, "game", "resource-window.exe")) {
+			offer = startupOffer(prefs, latestWindowsRelease)
+			showLauncher = offer.Version != ""
 		}
 	}
 	if !readyFiles || desktop && (showLauncher || regularFile(filepath.Join(data, "manual-deploy"))) {
 		dump, master := resourceInputs(resourceDir, root)
 		if desktop && regularFile(filepath.Join(root, "game", "resource-window.exe")) {
-			setup, e = startLauncher(root, server, assets, master, dump, readyFiles, false, nil)
+			setup, e = startLauncherWithOffer(root, server, assets, master, dump, readyFiles, false, nil, offer)
 			if errors.Is(e, context.Canceled) {
 				return nil
 			}

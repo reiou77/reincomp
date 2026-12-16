@@ -59,6 +59,22 @@ func latestWindowsRelease(ctx context.Context) (windowsRelease, error) {
 	return checkWindowsRelease(ctx, version, &http.Client{Timeout: 5 * time.Second})
 }
 
+// Auto deploy must not start the old player when there is a new release.
+// AutoInstall only controls what the launcher does with a compatible build.
+// Offline players can still start, and disabling checks makes no request.
+func startupOffer(prefs launcherPreferences, check func(context.Context) (windowsRelease, error)) windowsRelease {
+	if !prefs.Updates {
+		return windowsRelease{}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	release, err := check(ctx)
+	if err != nil || release.Version == prefs.Skipped || !newerVersion(release.Version, version) {
+		return windowsRelease{}
+	}
+	return release
+}
+
 // latestRelease is the newest release this installation could move to.
 func latestRelease(ctx context.Context) (windowsRelease, error) {
 	if linuxPlayer {

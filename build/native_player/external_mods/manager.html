@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 {% block title %}External Mods{% endblock %}
 {% block content %}
-<link rel="stylesheet" href="{{ static_prefix }}/static/external-mods.css">
 {% if not visual %}<h1>External Mods</h1>{% endif %}
 <div class="em-manager" id="external-mods">
   <div class="p-context em-toolbar">
@@ -30,7 +29,6 @@
   </div>
   <div id="issues" role="alert"></div>
   <div class="p-foot">
-    <a href="/mods" class="v-action" data-icon="options">Built-in Mods</a>
     <small id="message" role="status"></small>
     <button class="p-outline secondary" id="undo">Discard</button>
     <button class="p-main" id="apply">Apply changes</button>

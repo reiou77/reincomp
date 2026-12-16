@@ -304,6 +304,10 @@ func launcherMaster(root, assets, master string, ready bool) string {
 // Only the local WebView receives this random URL. The file picker returns
 // the original path, so even a 20 GB resource dump stays on disk.
 func startLauncher(root, server, assets, master, dump string, ready, inGameOnly bool, resume *launcherUpdate) (*resourceWindow, error) {
+	return startLauncherWithOffer(root, server, assets, master, dump, ready, inGameOnly, resume, windowsRelease{})
+}
+
+func startLauncherWithOffer(root, server, assets, master, dump string, ready, inGameOnly bool, resume *launcherUpdate, startup windowsRelease) (*resourceWindow, error) {
 	l := at(root)
 	master = launcherMaster(root, assets, master, ready)
 	if !regularFile(master) {
@@ -560,7 +564,16 @@ func startLauncher(root, server, assets, master, dump string, ready, inGameOnly 
 				http.Error(out, "Method", 405)
 				return
 			}
-			release, err := latestRelease(r.Context())
+			// Consume the initial check exactly once. A second network call
+			// could time out and lose the offer that brought us here.
+			w.mu.Lock()
+			release := startup
+			startup = windowsRelease{}
+			w.mu.Unlock()
+			var err error
+			if release.Version == "" {
+				release, err = latestRelease(r.Context())
+			}
 			if err != nil {
 				if l.linux {
 					http.Error(out, "Unable to check for Linux updates.", 502)

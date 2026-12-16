@@ -76,10 +76,10 @@
      document.getElementById("bonus-x").textContent = "×" + x;
 --- a/mods.js
 +++ b/mods.js
-@@ -43,4 +43,6 @@
-     const device=note(w.scope);
-     const side=box("md-aside",sideTitle,enabled,preset,device);
+@@ -36,4 +36,6 @@
+     const changedLines=(items=dirty())=>box("md-diff",...items.map(n=>metric(nameOf(n),lineValue(n,initial.get(n))+" → "+lineValue(n,value(n)))));
+     const work=box("md-work",bar,form);
 +    const external=$("#external-controls");
-+    if (external) side.prepend(external);
-     const panels=box("p-columns md-panels",form,side);
-     const work=box("md-work",bar,panels);
++    if (external) bar.after(external);
+     const presetChoices=$$("input[type=radio]",preset);
+     const apply=$("button[type=submit]",preset);

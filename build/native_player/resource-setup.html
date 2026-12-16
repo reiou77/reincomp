@@ -20,7 +20,7 @@ function programTheme(){
 }
 try{shellRoot.dataset.theme=programTheme()||sessionStorage.getItem('launcher-theme')||''}catch{}
 if(!shellRoot.dataset.theme)shellRoot.dataset.theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
-const reveal=()=>shellRoot.classList.remove('starting');
+const reveal=()=>shellRoot.classList.toggle('starting',false);
 setTimeout(reveal,3500);
 </script>
 </head>
@@ -37,10 +37,6 @@ setTimeout(reveal,3500);
 <main class="terminal">
 <header class="masthead"><div><small>LUNAR TEAR // 127.0.0.1</small><h1>BUNKER</h1></div>
 <button class="outline" id="more" aria-label="{{ t('launcher.main.options') }}" aria-haspopup="dialog">⋮</button></header>
-<section class="update" id="release" aria-label="{{ t('launcher.main.update') }}" hidden><div class="panel">
-<div class="update-line"><span id="release-message"></span><a id="release-notes" target="_blank" rel="noopener">{{ t('launcher.main.whats_new') }} ›</a></div>
-<div class="update-actions"><button class="solid" id="install-update" hidden disabled>Update and restart</button><a class="solid" id="update-builder" target="_blank" rel="noopener">Build this release</a>
-<button class="outline" id="later">{{ t('launcher.main.later') }}</button><button class="outline" id="skip">{{ t('launcher.main.skip') }}</button></div></div></section>
 <div class="columns">
 <section class="section system">{{ heading('launcher.main.system') }}<div class="panel">
 <div class="kv"><span class="label">{{ t('launcher.main.game_files') }}</span><span class="chip" id="files"></span>{{ info('launcher.main.game_files','launcher.main.game_files_info') }}<button id="choose" class="outline" aria-label="{{ t('launcher.main.choose_files_hint') }}" disabled>{{ t('launcher.main.choose') }}</button></div>
@@ -50,7 +46,7 @@ setTimeout(reveal,3500);
 <div id="meter" role="progressbar" aria-label="{{ t('launcher.main.game_files') }}" aria-valuemin="0" aria-valuemax="100" hidden></div><span id="progress-label" hidden></span>
 </div></section>
 <div class="column">
-<section class="section">{{ heading('launcher.main.play') }}<div class="panel"><p id="message" role="status" hidden></p><button class="solid" id="deploy" aria-label="{{ t('launcher.main.deploy_hint') }}" disabled>{{ t('launcher.main.deploy') }} &nbsp;▶</button></div></section>
+<section class="section">{{ heading('launcher.main.play') }}<div class="panel"><button class="solid" id="deploy" aria-label="{{ t('launcher.main.deploy_hint') }}" disabled>{{ t('launcher.main.deploy') }} &nbsp;▶</button></div></section>
 <section class="section wide-programs">{{ heading('launcher.main.programs') }}<div class="panel">
 {% for key,route in [('pod_programs','/'),('archive','/bunker/archive')] %}
 <div class="program-row"><a class="program-title" data-program href="{{ route }}" aria-disabled="true">{{ t('launcher.main.'+key) }}</a>{% if loop.first %}{{ info('launcher.main.pod_programs','launcher.main.pod_programs_info') }}{% endif %}<span class="chevron" aria-hidden="true">›</span></div>
@@ -61,8 +57,17 @@ setTimeout(reveal,3500);
 {% endfor %}
 </div></div>
 <footer>END OF TRANSMISSION // GLORY TO MANKIND</footer>
+<div id="launcher-notice" hidden>
+  <p id="message" role="status" aria-atomic="true"></p>
+  <button id="dismiss-notice" aria-label="{{ t('common.close') }}">×</button>
+</div>
 </main>
 <iframe id="overview" title="Bunker" hidden referrerpolicy="no-referrer" sandbox="allow-scripts"></iframe>
+<dialog class="update" id="release" aria-labelledby="release-message"><div class="panel"><div class="scroll">
+<h2 id="release-message"></h2>
+<div class="update-line"><span id="installed-version"></span><a id="release-notes" target="_blank" rel="noopener">{{ t('launcher.main.whats_new') }} ›</a></div>
+<div class="update-actions"><button class="solid" id="install-update" hidden disabled>Update and restart</button><a class="solid" id="update-builder" target="_blank" rel="noopener">Build this release</a>
+<button class="outline" id="later" autofocus>{{ t('launcher.main.later') }}</button><button class="outline" id="skip">{{ t('launcher.main.skip') }}</button></div></div></div></dialog>
 <iframe id="update-worker" title="{{ 'Linux' if linux else 'Windows' }} update" hidden referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin"></iframe>
 <dialog id="options" aria-label="{{ t('launcher.main.options') }}"><div class="panel"><div class="scroll">
 {# Older Bunker runtimes have neither this catalogue entry nor the shared renderer. #}
@@ -166,7 +171,8 @@ if(inGame){
   el('deploy').setAttribute('aria-label',back);
 }
 const systemDark=matchMedia('(prefers-color-scheme: dark)');
-let settings, latest='', postponed=false;
+let settings, latest='', postponed=false, checkingStartup=false;
+const release=el('release');
 let pendingAuto=false, activeSession=inGame, exitScope=inGame?'game':'';
 const words={
 {% for key in ['chip.ready','chip.no_files','chip.importing','chip.running','chip.starting','chip.standing_by','chip.waiting_for_files','main.no_save','main.change','main.choose','index.not_built','index.ready','main.choose_files_hint','main.keep_open','menu.auto_deploy_on','menu.auto_deploy_off','menu.updates_on','menu.updates_off','display.light','display.dark','display.system','menu.check_updates'] %}
@@ -182,22 +188,24 @@ const number=new Intl.NumberFormat(document.documentElement.lang||'en',{maximumF
 // session URL, cookie, file path or access to this page's DOM. Keep native
 // setup available until a valid player snapshot has actually started.
 const terminal=document.querySelector('.terminal');
+const notification=el('launcher-notice');
 let overview=el('overview');
 const design=el('new-design');
 const hostButtons=new Map([['files','choose'],['options','more'],['server','server-ports'],['deploy','deploy']]);
 const programs=new Map([['programs','/'],['archive','/bunker/archive']]);
 for(const page of ['users','items','story','patcher','missions','decks','costumes','weapons','display','backups'])programs.set(page,'/'+page);
-let filesReady=false;
+let filesReady=false,serviceBusy=false,requestingStop=false;
 let revision='', pending, loaded=false, previousStatus='', refreshOnReturn=false;
+let hostCovered=false;
 function syncOverview(target=overview){
   if(target===overview&&!loaded)return;
   const canEdit=programLinks[0].getAttribute('aria-disabled')==='false';
   const status={
-    desktop:true,ready:filesReady,platform:"{{ 'Linux' if linux else 'Windows' }}",inGame,
+    desktop:true,covered:hostCovered,ready:filesReady,platform:"{{ 'Linux' if linux else 'Windows' }}",inGame,busy:serviceBusy,
     dark:document.documentElement.dataset.theme==='dark',canPlay:!el('deploy').disabled,
     canChoose:!el('choose').hidden&&!el('choose').disabled,canEdit,canArchive:canEdit,
     files:el('files').textContent,server:el('server').textContent,save:el('save').textContent,
-    index:el('archive-index').textContent,notice:el('message').textContent
+    index:el('archive-index').textContent,notice:notification.hidden?'':el('message').textContent
   };
   const key=JSON.stringify(status);
   if(target===overview){
@@ -226,7 +234,15 @@ function present(){
   const next=pending.frame;
   clearTimeout(pending.timer);
   pending=undefined;
-  overview.remove();
+  if(loaded){
+    // WebView2 can composite the new iframe one frame after it becomes
+    // visible. Keep the previous image underneath it through that paint.
+    const previous=overview;
+    previous.removeAttribute('id');
+    previous.className='overview-back';
+    previous.inert=true;
+    requestAnimationFrame(()=>requestAnimationFrame(()=>previous.remove()));
+  }else overview.remove();
   overview=next;
   overview.id='overview';
   loaded=true;
@@ -238,7 +254,11 @@ function present(){
 }
 async function showOverview(s){
   filesReady=s.ready;
-  const eligible=design&&settings?.newDesign&&!s.busy&&!s.updating&&(!s.deployed||inGame)&&!settings.serverHost&&el('release').hidden;
+  const home=design&&settings?.newDesign&&!s.updating&&!settings.serverHost;
+  // The server intentionally omits the overview while it shuts down. Keep
+  // the current frame and disable its actions until a fresh state arrives.
+  if(loaded&&home&&s.ready&&s.services&&s.busy)return;
+  const eligible=home&&!s.busy&&(!s.deployed||inGame);
   if(!eligible||!s.overview){
     if(revision)resetOverview();
     else reveal();
@@ -246,7 +266,7 @@ async function showOverview(s){
   }
   // During a session the WAL may change many times a minute. Refresh once
   // on returning to the launcher, never while using the System popover.
-  if(document.hidden||pending||document.querySelector('dialog[open]'))return;
+  if(hostCovered||document.hidden||pending||document.querySelector('dialog[open]:not(#release)'))return;
   if(revision===s.overview){refreshOnReturn=false;return}
   if(loaded&&!refreshOnReturn&&revision.startsWith('guest')===s.overview.startsWith('guest')&&revision.startsWith('setup.')===s.overview.startsWith('setup.'))return;
   refreshOnReturn=false;
@@ -261,6 +281,8 @@ async function showOverview(s){
     if(!r.ok||r.status===204)return fallback();
     const html=await r.text();
     if(pending!==request||!html)return fallback();
+    // A write to the save can leave every visible value unchanged.
+    if(loaded&&overview.srcdoc===html){pending=undefined;return}
     const next=request.frame=overview.cloneNode(false);
     next.removeAttribute('id');
     next.hidden=true;
@@ -269,19 +291,21 @@ async function showOverview(s){
     overview.after(next);
   }catch{fallback()}
 }
-function onReturn(){
+function onReturn(event){
+  if(event.type==='pageshow'&&!event.persisted)return;
   refreshOnReturn=true;
-  if(settings)syncTheme().catch(e=>detail(e.message));
+  if(settings&&!hostCovered&&!document.hidden)update();
 }
 window.addEventListener('focus',onReturn);
 window.addEventListener('pageshow',onReturn);
 window.addEventListener('keydown',e=>{
   // The overview frame handles its own keys. Also handle Escape in the
   // original layout or when the parent still owns focus after a dialog.
-  if(e.key==='Escape'&&inGame&&!e.repeat&&!e.defaultPrevented&&!e.isComposing&&
+  if(e.key==='Escape'&&(!notification.hidden||inGame)&&!e.repeat&&!e.defaultPrevented&&!e.isComposing&&
      !e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!document.querySelector('dialog[open]')){
     e.preventDefault();
-    el('deploy').click();
+    if(!notification.hidden)dismissNotice();
+    else el('deploy').click();
     return;
   }
   if(!loaded||overview.hidden||e.key!=='Enter'||e.target!==document.body||e.repeat||
@@ -289,7 +313,18 @@ window.addEventListener('keydown',e=>{
   e.preventDefault();
   el(filesReady?'deploy':'choose').click();
 });
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)onReturn()});
+function visibilityChanged(event){
+  if(!hostCovered&&!document.hidden)onReturn(event);
+  else if(!fastPoll)clearTimeout(pollTimer);
+}
+document.addEventListener('visibilitychange',visibilityChanged);
+window.chrome?.webview?.addEventListener?.('message',event=>{
+  const data=event.data;
+  if(data?.type!=='bunker-visibility'||typeof data.visible!=='boolean'||hostCovered===!data.visible)return;
+  hostCovered=!data.visible;
+  syncOverview();
+  visibilityChanged(event);
+});
 window.addEventListener('message',e=>{
   if(e.data?.type!=='bunker-home'||!revision)return;
   const name=e.data.action;
@@ -302,7 +337,8 @@ window.addEventListener('message',e=>{
   }
   if(e.source!==overview.contentWindow)return;
   if(!loaded||overview.hidden||document.querySelector('dialog[open]'))return;
-  if(programs.has(name))openProgram(programs.get(name));
+  if(name==='dismiss-notice')dismissNotice();
+  else if(programs.has(name))openProgram(programs.get(name));
   else if(hostButtons.has(name)){
     const button=el(hostButtons.get(name));
     if(!button.hidden&&!button.disabled)button.click();
@@ -310,12 +346,28 @@ window.addEventListener('message',e=>{
     syncTheme({choice:shellRoot.dataset.theme==='dark'?'light':'dark'}).catch(e=>detail(e.message));
   }
 });
-function detail(text){el('message').textContent=text;el('message').hidden=!text;syncOverview()}
+function dismissNotice(){
+  notification.hidden=true;
+  syncOverview();
+}
+el('dismiss-notice').onclick=dismissNotice;
+function detail(text){
+  const message=el('message');
+  // The same state may be polled repeatedly or sent to a replacement frame.
+  if(message.textContent!==text){
+    notification.hidden=!text;
+    message.textContent=text;
+    message.scrollTop=0;
+  }
+  syncOverview();
+}
 function notice(title,text){el('info-title').textContent=title;el('info-text').textContent=text;el('info-dialog').showModal()}
 function closeOptions(){if(el('options').open)el('options').close()}
-let lastBlockedAttempt=0;
+let lastBlockedAttempt=0,deferredConflict=false;
 function reportConflict(blocked){
-  if(!blocked||blocked.attempt<=lastBlockedAttempt||document.querySelector('dialog[open]'))return;
+  deferredConflict=false;
+  if(!blocked||blocked.attempt<=lastBlockedAttempt)return;
+  if(document.querySelector('dialog[open]')){deferredConflict=true;return}
   lastBlockedAttempt=blocked.attempt;
   const dialog=el('port-conflict');
   el('conflict-title').textContent='Port '+blocked.port+' is in use';
@@ -327,19 +379,16 @@ function reportConflict(blocked){
   el('change-port').onclick=()=>{dialog.close();el('server-ports').click()};
   dialog.showModal();
 }
-async function update(){
-  const response=await fetch('state',{cache:'no-store'});if(!response.ok)throw Error('Unable to read the launcher state.');
-  const s=await response.json();
-  await initialPreferences;
-  await syncTheme({current:s.theme});
+function renderState(s){
+  serviceBusy=!!s.busy;
   const frame=el('update-worker');
   if(!inGame&&s.updatePage){
     if(frame.getAttribute('src')!==s.updatePage)frame.src=s.updatePage;
   }else if(frame.hasAttribute('src'))frame.removeAttribute('src');
   el('files').textContent=words[s.ready?'chip.ready':s.busy?'chip.importing':'chip.no_files'];
   el('files').classList.toggle('good',s.ready);
-  el('server').textContent=words[s.running?'chip.running':s.services?'chip.starting':s.ready?'chip.standing_by':'chip.waiting_for_files'];
-  el('server').classList.toggle('good',s.running);
+  el('server').textContent=s.services&&s.busy&&s.message?s.message:words[s.running?'chip.running':s.services?'chip.starting':s.ready?'chip.standing_by':'chip.waiting_for_files'];
+  el('server').classList.toggle('good',s.running&&!s.busy);
   const mb=s.saveBytes>=1048576;
   el('save').textContent=s.saveBytes?'game.db · '+words[mb?'size.mb':'size.kb'].replace('__N__',number.format(mb?s.saveBytes/1048576:Math.round(s.saveBytes/1024))):words['main.no_save'];
   el('archive-index').textContent=words[s.archiveBytes?'index.ready':'index.not_built'];
@@ -357,24 +406,67 @@ async function update(){
   activeSession=s.services||s.deployed;
   el('install-update').disabled=s.busy||(s.services&&!s.running);
   el('auto-install').hidden=!s.portableUpdate;
-  if(s.updating)pendingAuto=false;
-  if(pendingAuto&&!activeSession&&!el('install-update').disabled){
-    pendingAuto=false;
-    if(!s.message.startsWith('Update failed:'))act('install-update');
-  }
-  el('deploy').disabled=!inGame&&(!s.ready||s.busy||s.deployed);
+  el('deploy').disabled=s.busy||(!inGame&&(!s.ready||s.deployed||checkingStartup));
   for(const link of programLinks)link.setAttribute('aria-disabled',String(!s.ready||s.busy||(s.deployed&&!inGame)));
   const progress=s.busy&&!s.ready&&s.message.match(/(\d+)%/);
   el('meter').hidden=el('progress-label').hidden=!progress;
   if(progress){el('meter').style.setProperty('--progress',progress[0]);el('meter').setAttribute('aria-valuenow',progress[1]);el('progress-label').textContent=s.message}
+  return progress?words['main.keep_open']:s.message||(s.ready?'':words['main.choose_files_hint']);
+}
+let lastPaint='',stateMessage='',pollTimer,refreshing,readAgain=false,fastPoll=true;
+async function readState(){
+  const response=await fetch('state',{cache:'no-store'});if(!response.ok)throw Error('Unable to read the launcher state.');
+  const s=await response.json();
+  await initialPreferences;
+  await syncTheme({current:s.theme});
+  if(requestingStop)return; // A poll started before the stop command.
+  // A changing save revision, a dismissed dialog or a new update offer may
+  // need attention even when none of the native controls need repainting.
+  const {overview,blocked,...controls}=s;
+  const key=JSON.stringify(controls);
+  if(lastPaint!==key){
+    stateMessage=renderState(controls);
+    lastPaint=key;
+  }
+  fastPoll=s.busy||s.updating||(s.services&&!s.running)||(s.deployed&&!inGame);
+  if(s.updating){pendingAuto=false;release.close()}
+  if(pendingAuto&&!activeSession&&!el('install-update').disabled){
+    pendingAuto=false;
+    if(!s.message.startsWith('Update failed:')){release.close();act('install-update')}
+  }
   showOverview(s);
-  reportConflict(s.blocked);
-  const message=progress?words['main.keep_open']:s.message||(s.ready?'':words['main.choose_files_hint']);
-  detail(el('port-conflict').open?'':message);
+  reportConflict(blocked);
+  detail(el('port-conflict').open?'':stateMessage);
+}
+// A return or completed command during a read needs one fresh response
+// after it. Never let a slow earlier response overwrite a newer one.
+function update(){
+  clearTimeout(pollTimer);
+  if(refreshing){readAgain=true;return refreshing}
+  refreshing=(async()=>{
+    do{
+      readAgain=false;
+      try{await readState()}catch(e){fastPoll=false;reveal();detail(e.message)}
+    }while(readAgain);
+    refreshing=null;
+    if(fastPoll||(!hostCovered&&!document.hidden))pollTimer=setTimeout(update,fastPoll?650:5000);
+  })();
+  return refreshing;
 }
 async function act(id,action=id,body){
-  if(el(id))el(id).disabled=true;
-  try{const r=await fetch(action,{method:'POST',body});if(!r.ok)throw Error(await r.text());await update()}catch(error){detail(error.message)}
+  const button=el(id);
+  if(button)button.disabled=true;
+  let failure;
+  try{
+    const r=await fetch(action,{method:'POST',body});
+    if(!r.ok)throw Error(await r.text());
+  }catch(error){failure=error}
+  if(id==='stop')requestingStop=false;
+  // The command can finish without changing any server fields. Restore
+  // its locally disabled button from the next authoritative state.
+  if(button)lastPaint='';
+  await update();
+  if(failure)detail(failure.message);
 }
 el('more').onclick=()=>{
   el('options').querySelector('.scroll').scrollTop=0;
@@ -449,6 +541,7 @@ el('ports-form').onsubmit=async e=>{
   finally{button.disabled=false}
 };
 for(const d of document.querySelectorAll('dialog')){
+  d.addEventListener('close',()=>{if(refreshOnReturn||deferredConflict||d.id==='port-conflict')update()});
   d.onclick=e=>{if(e.target===d)d.close()};
   for(const b of d.querySelectorAll('[data-close]'))b.onclick=()=>d.close();
 }
@@ -493,7 +586,10 @@ el('exit').onclick=()=>{
 };
 el('stop').onclick=()=>{
   if(inGame&&!confirm('Close the game and stop Lunar Tear? You can import a save or deploy again from the launcher.'))return;
-  closeOptions();act('stop');
+  requestingStop=serviceBusy=true;
+  el('deploy').disabled=true;
+  for(const link of programLinks)link.setAttribute('aria-disabled','true');
+  closeOptions();syncOverview();act('stop');
 };
 el('import-save').onclick=()=>{closeOptions();if(confirm({{ t('launcher.save_import.message')|tojson }}))act('import-save')};
 el('export-log').onclick=closeOptions;
@@ -568,37 +664,50 @@ if(design)design.onclick=async()=>{
 };
 el('display-theme').onclick=()=>{closeOptions();el('theme-dialog').showModal()};
 for(const b of document.querySelectorAll('[data-theme-choice]'))b.onclick=()=>{el('theme-dialog').close();syncTheme({choice:b.dataset.themeChoice}).catch(e=>detail(e.message))};
-el('updates').onclick=async()=>{closeOptions();try{await prefs({updates:!settings.updates});if(settings.updates)await checkUpdate(false);else el('release').hidden=true}catch(e){detail(e.message)}};
-async function checkUpdate(manual){
+el('updates').onclick=async()=>{closeOptions();try{await prefs({updates:!settings.updates});if(settings.updates)await checkUpdate(false);else {release.close();update()}}catch(e){detail(e.message)}};
+async function checkUpdate(manual,startup=false){
+  const controller=new AbortController();
+  const waiting=startup&&!inGame;
+  const timeout=waiting?setTimeout(()=>controller.abort(),5500):null;
+  if(waiting){checkingStartup=true;lastPaint='';el('deploy').disabled=true;syncOverview()}
   try{
-    const r=await fetch('update');if(!r.ok)throw Error(await r.text());
+    const r=await fetch('update',{cache:'no-store',signal:controller.signal});if(!r.ok)throw Error(await r.text());
     const {version,current,available,portable}=await r.json();
+    if(!manual&&!settings.updates)return;
     if(!available){
-      pendingAuto=false;el('release').hidden=true;if(manual)notice(words['menu.check_updates'],'re[in]comp '+current+' is up to date.');return;
+      pendingAuto=false;release.close();if(manual)notice(words['menu.check_updates'],'re[in]comp '+current+' is up to date.');return;
     }
     latest=version;
     el('install-update').hidden=!portable;
     el('update-builder').hidden=portable;
     if(manual){postponed=false;if(settings.skipped)await prefs({skipped:''})}
     el('release-message').textContent=words['main.update_available'].replace('__VERSION__',version);
+    el('installed-version').textContent='Installed · '+current;
     const tag='v'+encodeURIComponent(version);
     el('release-notes').href='https://github.com/veritr1x/reincomp/releases/tag/'+tag;
     el('update-builder').href={% if linux %}'https://veritr1x.github.io/bunker/'{% else %}'https://github.com/veritr1x/reincomp/blob/'+tag+'/BUILDING.md#build-the-portable-exe'{% endif %};
-    el('release').hidden=postponed||settings.skipped===latest;
-    if(!el('release').hidden&&revision)resetOverview();
-    pendingAuto=portable&&!manual&&!el('release').hidden&&settings.autoInstall;
+    if(postponed||settings.skipped===latest){pendingAuto=false;release.close();return}
+    if(!release.open)release.showModal();
+    pendingAuto=portable&&!manual&&settings.autoInstall;
+    if(pendingAuto)update();
   }catch(e){if(manual)notice(words['menu.check_updates'],e.message)}
+  finally{
+    if(waiting){clearTimeout(timeout);checkingStartup=false;lastPaint='';update()}
+  }
 }
 el('check-updates').onclick=()=>{closeOptions();checkUpdate(true)};
 el('install-update').onclick=()=>{
   pendingAuto=false;
   if(activeSession&&!confirm(inGame?'Close the game, stop Lunar Tear, and install the update?':'Stop Lunar Tear and install the update?'))return;
+  release.close();
   act('install-update',activeSession?'install-update?stop=1':'install-update');
 };
 el('auto-install').onclick=async()=>{try{await prefs({autoInstall:!settings.autoInstall})}catch(error){detail(error.message)}};
-el('later').onclick=()=>{pendingAuto=false;postponed=true;el('release').hidden=true};
-el('skip').onclick=async()=>{try{await prefs({skipped:latest});el('release').hidden=true}catch(e){detail(e.message)}};
-const initialPreferences=syncTheme().then(()=>{if(settings.updates)checkUpdate(false)}).catch(e=>{reveal();detail(e.message)});
-(async function poll(){try{await update()}catch(e){reveal();detail(e.message)}finally{setTimeout(poll,650)}})();
+el('later').onclick=()=>{pendingAuto=false;postponed=true;release.close();update()};
+release.addEventListener('cancel',()=>{pendingAuto=false;postponed=true});
+release.onclick=e=>{if(e.target===release)el('later').click()};
+el('skip').onclick=async()=>{pendingAuto=false;try{await prefs({skipped:latest});release.close();update()}catch(e){notice(words['menu.check_updates'],e.message)}};
+const initialPreferences=syncTheme().then(()=>{if(settings.updates)checkUpdate(false,true)}).catch(e=>{reveal();detail(e.message)});
+update();
 </script>
 </body></html>

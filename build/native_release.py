@@ -157,6 +157,13 @@ def prepare_mod_library(app):
 
 
 def prepare_desktop_app(app):
+    # Backport Bunker's UI changes to the staged copy until the release pin
+    # includes them. Keep the player's checkout and its revision untouched.
+    if 'pod_static.mount(' not in (app/'android_runtime.py').read_text(encoding='utf-8'):
+        run('git', '-c', 'core.autocrlf=false', 'apply', '--no-index', '--ignore-space-change',
+            NATIVE/'bunker-ui.patch', cwd=app,
+            env={**os.environ, 'GIT_CEILING_DIRECTORIES': str(app.resolve().parent)})
+        shutil.copyfile(NATIVE/'pod_static.py', app/'pod_static.py')
     prepare_story_challenges(app)
     summons = NATIVE/'summons'
     picker = [app/'android_content.py', app/'bunker_content.py',
@@ -211,37 +218,25 @@ def add_desktop_pages(app):
 
 
 def add_mod_pages(app):
-    # Give the local program a normal tab and an entry next to Mods in
-    # both directories. The visual editor builds its toolbar after parsing.
-    for filename, marker, addition in (
-        ('templates/base.html', '{{ t("pods.menu.mods") }}</a>', """
-    {% if request.app.state.external_mods %}<a href="/external-mods" {% if active == "external-mods" %}class="active"{% endif %}>External Mods</a>{% endif %}"""),
-        ('templates/index.html', '{{ program("/mods", t("pods.home.mods"), t("pods.home.mods_about"), False) }}', """
-  {% if request.app.state.external_mods %}
-  {{ program("/external-mods", "External Mods", "Packs, options & load order", False) }}
-  {% endif %}"""),
-        ('templates/mods.html', '{% block content %}', """
-{% if request.app.state.external_mods %}
-{% if visual %}
-<style>
-  @media(max-width: 930px) {
-    .md-work .p-context-meta a[href="/external-mods"] span {display:none}
-  }
-</style>
-{% else %}<a href="/external-mods">External Mods →</a>{% endif %}
-{% endif %}"""),
-        ('static/js/programs.js', '"textures","mods",', '"external-mods",'),
-        ('static/js/programs.js', 'mods:"options",', ' "external-mods":"cube",'),
-        ('static/js/mods.js', 'const bar=context(nav);', """
-    if ($('nav.primary a[href="/external-mods"]'))
-      $(".p-context-meta",bar).prepend(link("/external-mods","v-action","External Mods","cube"));"""),
-    ):
-        path = app/'web'/filename
-        source = path.read_text(encoding='utf-8')
-        if marker + addition not in source:
-            if source.count(marker) != 1:
-                raise ValueError(f'Pod Programs menu changed in {filename}')
-            path.write_text(source.replace(marker, marker + addition), encoding='utf-8')
+    # The directory has a single Mods entry. Both sources share its header.
+    path = app/'web/templates/base.html'
+    source = path.read_text(encoding='utf-8')
+    marker = '  <main>'
+    enabled = '{% if active in ("mods", "external-mods") and request.app.state.external_mods %}'
+    sheet = '  <link rel="stylesheet" href="{{ static_prefix }}/static/external-mods.css">'
+    sources = '\n    ' + enabled + """
+    <nav class="mod-sources" aria-label="Mod source">
+      {% for key, name in [("mods", "Built-in mods"), ("external-mods", "External mods")] %}
+      {% if active == key %}<span aria-current="page">{{ name }}</span>
+      {% else %}<a href="/{{ key }}">{{ name }}</a>{% endif %}
+      {% endfor %}
+    </nav>
+    {% endif %}"""
+    if sources not in source:
+        if source.count(marker) != 1 or source.count('</head>') != 1:
+            raise ValueError('Pod Programs main section changed')
+        source = source.replace('</head>', f'  {enabled}\n{sheet}\n  {{% endif %}}\n</head>')
+        path.write_text(source.replace(marker, marker + sources), encoding='utf-8')
     for name in ('external-mods.css', 'external-mods.js'):
         shutil.copy2(NATIVE/name, app/'web/static'/name)
 
@@ -320,8 +315,11 @@ def server_overlay(source, work):
                           ('mods', 'external_progress_test.go'), ('mods', 'external_server_test.go')]:
         replacements[(source/'internal'/package/name).resolve()] = NATIVE/'tests'/name
     replacements[(source/'mobile/external_saves_test.go').resolve()] = NATIVE/'tests/external_saves_test.go'
-    summons = NATIVE/'summons'
+    # Newer shared servers already include the regional catalogue and draw rules.
     master = (source/'internal/masterdata').resolve()
+    if (master/'bunker_japanese.go').is_file():
+        return replacements
+    summons = NATIVE/'summons'
     originals = [master/name for name in ('gacha.go', 'bunker_content_summons.go',
                                            'bunker_summon_rules.go', 'gacha_pool.go', 'shop.go')]
     originals += [master.parent/name for name in ('store/types.go', 'gacha/draw.go',
@@ -396,13 +394,22 @@ def checked_archive_import(archive, work):
     return patched_go_file(archive, NATIVE/'windows-resource-import.patch', work/'import-overlay')
 
 
+def overview_overlay(source, work):
+    # Go embeds the page and computes its CSP hashes from these same bytes.
+    home = (source/'mobile/overview').resolve()
+    if not (home/'home.js').is_file() or 'restTimer' in (home/'home.js').read_text(encoding='utf-8'):
+        return {}
+    return patched_sources([home/'home.html', home/'home.js', home/'home.css'],
+                           NATIVE/'bunker-overview.patch', work/'overview-overlay')
+
+
 def windows_archive_overlay(source, work, extra=None):
     # Apply the same streaming verifier to the server's local imports and
     # the Archive helper's resumable HTTP imports.
     archive = (source/'mobile/archive.go').resolve()
     checked = checked_archive_import(archive, work)
     replacements = {archive: checked, archive.with_name('resource_workers_windows.go'): NATIVE/'resource_workers.go',
-                    **(extra or {})}
+                    **overview_overlay(source, work), **(extra or {})}
     overlay = (work/('windows-server-overlay.json' if extra else 'windows-archive-overlay.json')).resolve()
     overlay.write_text(json.dumps({'Replace': {str(k): str(v) for k,v in replacements.items()}}), encoding='utf-8')
     return overlay
