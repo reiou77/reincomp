@@ -18,6 +18,7 @@ constexpr int cueLead = 13, basicCueDelay = 31-cueLead, skillCueDelay = 47-cueLe
 constexpr int perfectTicks = 4, counterWindow = 30, breakDuration = 75;
 constexpr int manualRecovery = 24, allyRecovery = 150, enemyRecovery = 166;
 constexpr int startGap = 16, warningGap = 22, inputBuffer = 9;
+constexpr int handoffTicks = 9;
 constexpr int maxActions = 3;
 
 enum class SkillShot : uint8_t { None, First, Second, Ultimate };
@@ -120,6 +121,8 @@ struct Display {
     int dodgeAt = -1;
     float dodgeX = 0, dodgeY = 0;
     bool steerable = false;
+    bool takingOver = false, startMoving = false;
+    int basicEndedAt = -1;
     QuickBar bar{};
 };
 
@@ -193,6 +196,8 @@ struct Clock {
     int perfectAt = -60, counterUntil = 0, stagger = 0, brokenUntil = 0;
     bool tagUsed = false, riposte = false;
     int stage = 0, lastContact = -1, playAt = 0;
+    int basicEndedAt = -1;
+    bool takingOver = false;
     float dodgeX = 0, dodgeY = 0;
     Id move = 0;
     SkillShot skill = SkillShot::None;
@@ -203,6 +208,7 @@ struct Battle {
     Id control = 0, incoming = 0, preparing = 0;
     int strikeAt = 0, nextWarning = 0, nextStart = 0, bufferedUntil = 0;
     int chain = 0;
+    int handoffUntil = 0;
     bool held = false;
     bool moving = false, requireRelease = false;
     Id followUp = 0;
@@ -324,12 +330,19 @@ struct Battle {
 
     void select(Id id) {
         if (control != id) {
+            handoffUntil = control && id ? tick+handoffTicks : 0;
             // A newly controlled companion should not inherit the AI's
             // much longer delay between basic attacks.
-            if (auto *c = clock(id)) c->readyAt = std::min(c->readyAt,c->manualAt);
+            if (auto *c = clock(id)) {
+                c->readyAt = std::min(c->readyAt,c->manualAt);
+                c->takingOver = c->basic && c->flows==1;
+            }
+            // A hold belongs to the outgoing fighter. A new press may still
+            // attack immediately, and a stagger tag keeps its own follow-up.
+            requireRelease = control && (held || requireRelease);
             control = id;
             bufferedUntil = 0;
-            moving=held=requireRelease=false;
+            moving=held=false;
             followUp=0;
             chain=0;
             shot = SkillShot::None;
@@ -341,6 +354,8 @@ struct Battle {
     void reserve(Id id) {
         if (auto *c = clock(id)) {
             c->basic = false;
+            c->basicEndedAt=-1;
+            c->takingOver=false;
             c->lastContact=-1;
             c->stage=0;
             c->move=0;
@@ -386,7 +401,13 @@ struct Battle {
         if (id==control) shot=SkillShot::None;
         if (auto *c = clock(id); c && c->flows) {
             --c->flows;
-            if (!c->flows) clearFlow(id);
+            if (!c->flows) {
+                if (c->basic && c->skill==SkillShot::None) {
+                    c->basicEndedAt=tick;
+                    if (id==control && c->takingOver) handoffUntil=tick+handoffTicks;
+                }
+                clearFlow(id);
+            }
         }
     }
 
@@ -584,13 +605,22 @@ struct Battle {
         d.portrait = r.presenter(control);
         d.attacking = c->flows != 0;
         d.steerable=a->active && !d.attacking && preparing!=control && queued!=control;
+        if (d.steerable && !a->busy) {
+            d.startMoving=moving && since>=dashDuration && tick<handoffUntil;
+            // A teammate can still be returning from an earlier attack
+            // when selected. Otherwise only settle a just-finished basic.
+            const int grace=tick<handoffUntil ? 45 : 3;
+            if (c->basicEndedAt>=0 && tick-c->basicEndedAt<=grace)
+                d.basicEndedAt=c->basicEndedAt;
+        }
         d.dodgeAt=c->dodgeAt;
         d.dodgeX=c->dodgeX;
         d.dodgeY=c->dodgeY;
         // Only accelerate playback, never the wait for the shared skill
         // computer or the next command queued behind the current one.
         d.quickBasic = c->basic && c->flows==1 && preparing!=control &&
-                       shot==SkillShot::None && a->active;
+                       shot==SkillShot::None && c->skill==SkillShot::None && a->active;
+        d.takingOver=d.quickBasic && c->takingOver;
         d.stage=d.quickBasic ? c->stage : 0;
         d.extending=d.quickBasic && held && tick-shotAt>=3;
         d.riposte=d.quickBasic && c->riposte;
@@ -600,7 +630,8 @@ struct Battle {
         d.impactAge=tick-impactAt;
         d.impactStrength=impactStrength;
         d.contactAt=c->flows ? c->lastContact : -1;
-        d.recover=d.quickBasic && c->lastContact>=0 && ((moving && !held) || since<dashDuration);
+        d.recover=d.quickBasic && c->lastContact>=0 &&
+                  ((!held && (moving || c->stage==1)) || since<dashDuration);
         for (auto &h:outgoing) if (h.token && h.from==control) d.recover=false;
         if (const auto *enemy=clock(target)) {
             d.broken=std::clamp(enemy->brokenUntil-tick,0,breakDuration);

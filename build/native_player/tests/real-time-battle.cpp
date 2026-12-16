@@ -431,6 +431,54 @@ static void feedback() {
     assert(rig.recoil<.001f && step().range>close+1);
 }
 
+static void controlHandoff() {
+    auto r=party();
+    Battle b;
+    b.advance(r,17,1);
+    b.input({true,true});
+    b.reserve(18);
+    b.started(*r.find(18));
+    b.playing(18);
+    b.select(18);
+    Input held{};
+    held.held=held.moving=true;
+    b.input(held);
+    const auto incoming=b.display(r,1);
+    assert(incoming.quickBasic && incoming.takingOver && !incoming.steerable);
+    assert(!b.buffered() && !b.held && b.moving);
+    b.release(18);
+    const auto free=b.display(r,1);
+    assert(free.steerable && free.basicEndedAt==b.tick && !free.takingOver && free.startMoving);
+    b.advance(r,18,manualRecovery);
+    b.input(held);
+    assert(!b.buffered()); // still holding the outgoing character's attack
+    assert(!b.display(r,1).startMoving);
+    b.input({});
+    b.input({true,true});
+    assert(b.buffered() && b.held);
+    b.reserve(18);
+    b.started(*r.find(18));
+    b.playing(18);
+    assert(!b.display(r,1).takingOver && b.display(r,1).basicEndedAt<0);
+    b.track(11,18,97);
+    b.track(12,18,98);
+    b.input({});
+    assert(b.contact(11,18,97) && !b.display(r,1).recover);
+    assert(b.contact(12,18,98) && b.display(r,1).recover);
+    b.release(18);
+    b.advance(r,18,46);
+    assert(b.display(r,1).basicEndedAt<0);
+
+    // Switching into a teammate's special cannot speed it up or interrupt it.
+    b.reserve(19);
+    b.started(*r.find(19),false);
+    b.playing(19,SkillShot::Ultimate);
+    b.select(19);
+    assert(!b.display(r,1).quickBasic && !b.display(r,1).takingOver);
+    b.release(19);
+    assert(b.display(r,1).basicEndedAt<0);
+}
+
 static void manualPlayback() {
     const auto r=party();
     Battle b;
@@ -462,6 +510,17 @@ static void timelineSpeed() {
     assert(Arena::basicSpeed(0)==1.f && Arena::basicSpeed(.72)==1.f);
     assert(Arena::basicSpeed(2.3)>2.7f && Arena::basicSpeed(2.3)<2.85f);
     assert(Arena::basicSpeed(4.067)==2.85f);
+    Display opener{};
+    opener.stage=1;
+    assert(Arena::attackSpeed(opener,1.6,0)==2.5f);
+    assert(Arena::attackSpeed(opener,6,0)==3.6f);
+    opener.stage=2;
+    assert(Arena::attackSpeed(opener,1.6,0)==Arena::basicSpeed(1.6));
+    opener.takingOver=true;
+    assert(Arena::attackSpeed(opener,6,0)==12.f);
+    assert(Arena::attackSpeed(opener,6,5.9)==Arena::basicSpeed(6));
+    assert(Arena::attackSpeed(opener,1,0.5)>2.6f);
+    assert(Arena::attackSpeed(opener,0,0)==1.f);
     struct Mock { Object header[3]; Object next; float speed; };
     static Mock clip{{nullptr,nullptr,reinterpret_cast<Object>(1)},nullptr,1.f};
     static double duration=2.3;
@@ -783,6 +842,7 @@ int main() {
     selection();
     opponents();
     commands();
+    controlHandoff();
     manualPlayback();
     timelineSpeed();
     dodges();
