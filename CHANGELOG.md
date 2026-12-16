@@ -3,6 +3,48 @@
 What changed, newest first, by date and area. A release's heading comes
 above the dated sections it holds.
 
+## 1.1.0 (2026-12-16)
+
+### Bunker 2.1
+
+- **Content and Calendar.** Open or close all matching banners beside the
+  filters. Medal shops are on the Content screen. The calendar groups
+  launch-week summons and events separately.
+- **Optional summons for Global.** In **Content → Summons → Filters**, choose
+  **JP only** to browse 26 additional summons with English notices. They
+  stay off by default. Choosing the Lars or Rion summon also selects its
+  linked Record event.
+- **Windows controller navigation.** Use the D-pad to move through Bunker,
+  A or Cross to select, and B or Circle to go back. Press left or right to
+  adjust a slider or change a drop-down selection. [#28](https://github.com/veritr1x/reincomp/issues/28)
+- **Navigation and performance.** Return from the Archive to the editor
+  you came from. Pages reuse images, styles and fonts, and hidden views
+  pause their background effects. The Windows launcher now applies the
+  selected theme before showing the window.
+
+### Playing and creating
+
+- **Mods.** Manage built-in options and external ZIP packs from **Mods**.
+  Set pack order and options there. The [picturebook editor](https://github.com/veritr1x/reincomp/blob/v1.1.0/docs/picturebooks.md)
+  lets authors draw a walkable path and add interactions to a scene.
+- **Real-time battles.** The optional [experimental mode](https://github.com/veritr1x/reincomp/blob/v1.1.0/docs/real-time-combat.md)
+  adds attack chains, dodges timed to enemy hits, and follow-up attacks
+  against staggered enemies. Basic attacks now recover faster, so you can
+  move sooner after switching characters. This mode stays off by default.
+- **Force Bonus.** Eligible quest clears now award mission credit when
+  the party meets the required Force margin, including rental parties.
+- **Linux graphics.** Choose AMD FSR 3.1 or NVIDIA DLSS on supported
+  hardware. Select **Native AA** with DLSS for DLAA.
+  See the [Linux guide](https://github.com/veritr1x/reincomp/blob/v1.1.0/docs/linux-web-builder.md)
+  for GPU requirements.
+- **Japanese edition.** On Linux, Japanese preferences are now separate
+  from Global so switching editions keeps the correct language. Mama’s
+  News uses a fallback Map illustration when the original slide is missing.
+
+[Build the player](https://veritr1x.github.io/bunker/) with the APK and
+master file from the same edition. Keep Global and Japanese installs in
+separate folders to preserve their settings and saves.
+
 ## 1.0.5 (2026-12-15)
 
 - **Japanese APK support on Windows and Linux.** Choose your original
