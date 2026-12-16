@@ -95,7 +95,7 @@ jobs:
           (cd parts/toolchain && zip -q -r "../../dist/reincomp-toolchain-$version-windows-x86_64.zip" .)
           cp parts/launcher/reincomp.exe "dist/reincomp-$version.exe"
           cp parts/dlss-bridge/DlssBridge.dll "dist/DlssBridge-$version.dll"
-          awk -v v="## $version" '$0 ~ "^## " { on = index($0, v) == 1 } on' CHANGELOG.md > dist/notes.md
+          python3 release/desktop.py notes "$version" > dist/notes.md
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}

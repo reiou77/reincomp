@@ -1,11 +1,13 @@
 """Build and publish a reincomp desktop release.
 
     python release/desktop.py check 0.6.1
+    python release/desktop.py notes 0.6.1
     python release/desktop.py build 0.6.1
     python release/desktop.py tested 0.6.1 windows linux
     python release/desktop.py pack 0.6.1
     python release/desktop.py publish 0.6.1 [--files <folder>]
 
+notes  Print this version's GitHub release notes with wrapped prose joined.
 check  The versions agree before anything is built: launcher/VERSION is the new
        version and has no tag yet, bunker.lock.json names the Bunker release to
        ship and its commit, the checkout is clean, and release.lock.json still
@@ -394,8 +396,39 @@ def upload(repo, tag, path, sha):
         raise SystemExit(f'{path.name} did not arrive on {repo} {tag}')
 
 
-def changelog_has(text, version):
-    return re.search(rf'^## {re.escape(version)}(\s|$)', text, re.M) is not None
+def release_notes(text, version):
+    """Keep the version heading. GitHub displays each newline in prose as a hard break."""
+    heading = re.compile(rf'^## {re.escape(version)}(?:\s|$)')
+    block = re.compile(r'^\s*(?:[#>|]|[-=*_]{3,}\s*$)')
+    item = re.compile(r'^\s*(?:[-*+]|1[.)])\s')
+    numbered = re.compile(r'^\s*\d+[.)]\s')
+    lines, fence, prose = [], '', False
+    for line in text.splitlines():
+        marker = re.match(r'^\s*(```+|~~~+)', line)
+        if marker or fence:
+            if not fence:
+                fence = marker[1]
+            elif line.strip().startswith(fence) and set(line.strip()) == {fence[0]}:
+                fence = ''
+            if lines:
+                lines.append(line)
+            prose = False
+            continue
+        if not lines and not heading.match(line):
+            continue
+        if lines and line.startswith('## '):
+            break
+        # An indented line can continue a nested bullet, or start a code block after a blank.
+        code = not prose and line.startswith(('    ', '\t'))
+        # A number like "2099." can end a wrapped sentence. Only "1." or
+        # "1)" starts a numbered list in the middle of a paragraph.
+        next_item = item.match(line) or (lines and numbered.match(lines[-1]) and numbered.match(line))
+        if prose and line.strip() and not block.match(line) and not next_item:
+            lines[-1] += ' ' + line.lstrip()
+        else:
+            lines.append(line)
+        prose = bool(line.strip()) and not (code or block.match(line) or line.endswith(('  ', '\\')))
+    return '\n'.join(lines).strip()
 
 
 def check_files(files, release):
@@ -427,7 +460,7 @@ def check_checkout(release):
         problems.append('the checkout has uncommitted changes')
     if (ROOT/'launcher/VERSION').read_text().strip() != version:
         problems.append(f'launcher/VERSION is not {version}')
-    if not changelog_has((ROOT/'CHANGELOG.md').read_text(encoding='utf-8'), version):
+    if not release_notes((ROOT/'CHANGELOG.md').read_text(encoding='utf-8'), version):
         problems.append(f'CHANGELOG.md has no "## {version}" section (the release notes come from it)')
     subprocess.run(['git', '-C', str(ROOT), 'fetch', '-q', 'origin'], check=False)
     if subprocess.run(['git', '-C', str(ROOT), 'merge-base', '--is-ancestor', release['commit'], 'HEAD']).returncode:
@@ -594,7 +627,7 @@ def publish(version, files):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('stage', choices=('check', 'build', 'tested', 'pack', 'publish'))
+    parser.add_argument('stage', choices=('check', 'notes', 'build', 'tested', 'pack', 'publish'))
     parser.add_argument('version')
     parser.add_argument('platforms', nargs='*', choices=('windows', 'linux'), help='tested: what passed')
     parser.add_argument('--machine', type=Path, default=ROOT/'release/machine.json')
@@ -613,6 +646,12 @@ def main():
         parser.error('--check compares the native tools; add --native')
     if a.resume and not a.native:
         parser.error('--resume restarts a native build; add --native (a browser build always starts clean)')
+    if a.stage == 'notes':
+        notes = release_notes((ROOT/'CHANGELOG.md').read_text(encoding='utf-8'), a.version)
+        if not notes:
+            parser.error(f'CHANGELOG.md has no "## {a.version}" section')
+        print(notes)
+        return
     if a.stage == 'check':
         facts = check(a.version)
         print(json.dumps(facts, indent=2))

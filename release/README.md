@@ -97,9 +97,11 @@ refuses files that were not tested and writes `<work>/<version>/publish`:
 It also writes the new pins into `release.lock.json` and `bunker.lock.json`.
 For a release with Japanese support, [attach the JP files](#japanese-desktop-files)
 after `pack` and before committing. Each pack needs its own tested JP binaries.
-Commit them with the changelog's `## <version>` section, which becomes the
-GitHub release notes. Nothing else may change after the build: publish refuses
-a commit that ships code the build did not.
+Commit them with the changelog's `## <version>` section. Preview the GitHub
+release notes with `python release/desktop.py notes <version>`. The command
+joins wrapped lines within paragraphs and list items so GitHub can fit the
+text to the reader's screen. Publish checks that only the pins and changelog
+changed after the build.
 
 `publish` needs git and the GitHub CLI signed in as the owner of the
 repositories, so it may run on another machine: copy the publish folder there

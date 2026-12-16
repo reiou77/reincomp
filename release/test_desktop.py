@@ -55,8 +55,25 @@ class Publish(unittest.TestCase):
 
     def test_changelog_heading(self):
         text = '# Changelog\n\n## 0.6.10 (2026-12-04)\n\n## 0.6.1 (2026-12-03)\n'
-        self.assertTrue(desktop.changelog_has(text, '0.6.1'))
-        self.assertFalse(desktop.changelog_has('## 0.6.10 (x)\n', '0.6.1'))
+        self.assertEqual(desktop.release_notes(text, '0.6.1'), '## 0.6.1 (2026-12-03)')
+        self.assertEqual(desktop.release_notes('## 0.6.10 (x)\n', '0.6.1'), '')
+
+    def test_github_notes_reflow_only_prose(self):
+        source = ('## 1.1.0 (2026-12-16)\n\n### Bunker\n\n- **Controls.** Move\n  with the D-pad.\n'
+                  '  - A nested\n    item.\n- See the [Linux guide](https://example.org/)\n  for GPU requirements.\n\n'
+                  'Use files from\none edition.  \nKeep each install separate.\n\n'
+                  '```sh\none\n## example\ntwo\n```\n\n## 1.0.5 (2026-12-15)\nOld entry.\n')
+        expected = ('## 1.1.0 (2026-12-16)\n\n### Bunker\n\n- **Controls.** Move with the D-pad.\n'
+                    '  - A nested item.\n- See the [Linux guide](https://example.org/) for GPU requirements.\n\n'
+                    'Use files from one edition.  \nKeep each install separate.\n\n```sh\none\n## example\ntwo\n```')
+        self.assertEqual(desktop.release_notes(source, '1.1.0'), expected)
+        self.assertEqual(desktop.release_notes(expected, '1.1.0'), expected)
+
+    def test_notes_keep_ordered_lists_and_code(self):
+        notes = '## 1.0.0\n\n1. Open\n2. Save\n\n    first\n    second\n\n| A | B |\n|---|---|\n| 1 | 2 |'
+        self.assertEqual(desktop.release_notes(notes, '1.0.0'), notes)
+        self.assertEqual(desktop.release_notes('## 1.0.0\n\n- Until\n  2099. See the guide.', '1.0.0'),
+                         '## 1.0.0\n\n- Until 2099. See the guide.')
 
     def test_web_pins(self):
         release = {'version': '0.6.1', 'bunker': '1.14.1', 'runtimeManifestSHA256': 'd' * 64,
