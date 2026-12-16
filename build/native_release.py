@@ -315,6 +315,12 @@ def server_overlay(source, work):
                           ('mods', 'external_progress_test.go'), ('mods', 'external_server_test.go')]:
         replacements[(source/'internal'/package/name).resolve()] = NATIVE/'tests'/name
     replacements[(source/'mobile/external_saves_test.go').resolve()] = NATIVE/'tests/external_saves_test.go'
+    # The Japanese Map announcement references an image absent from the 3.7.1 library.
+    banners = (source/'internal/translation/banners.go').resolve()
+    if 'mapNewsPath' not in banners.read_text(encoding='utf-8'):
+        replacements[banners] = patched_go_file(banners, NATIVE/'desktop-map-news.patch', work/'news-overlay')
+        replacements[banners.with_name('desktop_map_news.go')] = NATIVE/'server/desktop_map_news.go'
+        replacements[banners.with_name('desktop_map_news_test.go')] = NATIVE/'tests/desktop_map_news_test.go'
     # Newer shared servers already include the regional catalogue and draw rules.
     master = (source/'internal/masterdata').resolve()
     if (master/'bunker_japanese.go').is_file():

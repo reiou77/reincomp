@@ -1,0 +1,49 @@
+--- a/banners.go
++++ b/banners.go
+@@ -45,7 +45,7 @@
+ // (prm218 with recreate_promotions.py's image from the pack, its title text in
+ // the language's own lettering; prm219 has none), and global events' pages
+ // Japanese never had, from English.
+-const bannerVersion = "3"
++const bannerVersion = "3-map1"
+ 
+ // promotionImages: the Mama's News image, the language it is missing in, and
+ // the language its bundle is built from; withImage: only with the pack's image.
+@@ -406,7 +406,7 @@
+ // what it was built from) and returns them; nil when the game files lack the
+ // templates. A build already on disk is used as it is.
+ func buildBanners(assets, listPath, listMD5, dir string, packFile func(string) ([]byte, error)) (*Banners, error) {
+-	specs := bannerSpecs()
++	specs := append(bannerSpecs(), mapNewsTemplate)
+ 	images := map[string][]byte{}
+ 	key := sha256.New()
+ 	key.Write([]byte(bannerVersion + ":" + listMD5))
+@@ -436,7 +436,7 @@
+ 			return &b, nil
+ 		}
+ 	}
+-	want := map[string]bool{}
++	want := map[string]bool{mapNewsPath: true}
+ 	for _, s := range specs {
+ 		want[s.Template] = true
+ 	}
+@@ -454,6 +454,9 @@
+ 	os.RemoveAll(dir)
+ 	b := &Banners{ID: id, Entries: map[string]Entry{}}
+ 	for _, s := range specs {
++		if s.Path == mapNewsPath && templates[s.Path] != nil {
++			continue
++		}
+ 		template, ok := templates[s.Template]
+ 		if !ok {
+ 			log.Printf("[Banners] %s: no %s in the game files", s.Path, s.Template)
+@@ -465,6 +468,9 @@
+ 			continue
+ 		}
+ 		pixels := images[s.Path]
++		if s.Path == mapNewsPath {
++			pixels = mapNewsPixels()
++		}
+ 		if s.NeedsImage && pixels == nil {
+ 			continue
+ 		}
