@@ -79,6 +79,16 @@ def compile_fsr(work, dest, cxx, link_flags=(), import_name=None):
     subprocess.run(args,check=True,cwd=work if import_name else None)
 
 
+def field_sync_libraries(cxx, library):
+    # Older Rust staticlibs supply these imports. Linking them again changes
+    # the adapter's import table and breaks reproduction of the pinned player.
+    symbols = subprocess.check_output([cxx.with_name('nm.exe'), '-g', '-j', '--defined-only', library],
+                                      stderr=subprocess.PIPE).splitlines()
+    if {b'WaitOnAddress', b'WakeByAddressAll', b'WakeByAddressSingle'}.issubset(symbols):
+        return []
+    return ['-lkernel32', '-lsynchronization']
+
+
 def compile_adapter(work, dest, cxx, flags, original, bunker, abi):
     inventory = abi/'player-apis.csv'
     source = lower((SOURCE/'runtime-adapter.cpp').read_text(), original, inventory)
@@ -134,7 +144,8 @@ def compile_adapter(work, dest, cxx, flags, original, bunker, abi):
     target = 'x86_64-pc-windows-gnu'
     run('cargo', 'build', '--locked', '--release', '--manifest-path', ROOT/'host/field_vm/Cargo.toml',
         '--target', target, '--target-dir', vm)
+    field = vm/target/'release/libreincomp_field.a'
     run(cxx, *flags, '-DREINCOMP_BUNKER_MODULES', '-I'+str(work), '-I'+str(mobile),
         '-static', '-shared', cpp, SOURCE/'hdr-output.cpp', SOURCE/'scene-shadows.cpp', *modules, ROOT/'host/bunker_view.cpp',
-        vm/target/'release/libreincomp_field.a', '-lbcrypt', '-lws2_32', '-luserenv', '-lntdll',
+        field, '-lbcrypt', '-lws2_32', '-luserenv', '-lntdll', *field_sync_libraries(cxx, field),
         '-lole32','-luuid','-lcomctl32','-lopengl32','-lgdi32','-ldxgi','-ld3d11','-ldcomp','-o',dest/'GameAssembly.dll')

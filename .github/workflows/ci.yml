@@ -57,7 +57,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo build --manifest-path host/field_vm/Cargo.toml --locked --release --target x86_64-pc-windows-gnu --target-dir "$env:RUNNER_TEMP/field-vm"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          g++ -std=c++17 -O2 -static "-Wa,-mbig-obj" build/native_player/tests/portable-field.cpp "$env:RUNNER_TEMP/field-vm/x86_64-pc-windows-gnu/release/libreincomp_field.a" -lbcrypt -lws2_32 -luserenv -lntdll -o portable-field.exe
+          g++ -std=c++17 -O2 -static "-Wa,-mbig-obj" build/native_player/tests/portable-field.cpp "$env:RUNNER_TEMP/field-vm/x86_64-pc-windows-gnu/release/libreincomp_field.a" -lbcrypt -lws2_32 -luserenv -lntdll -lkernel32 -lsynchronization -o portable-field.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./portable-field.exe
       # No pack and no link: this compiles every host source against game/ and third_party/.

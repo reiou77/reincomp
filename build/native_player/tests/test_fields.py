@@ -4,16 +4,24 @@ import os
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "build/native_player"))
+from compile_player import field_sync_libraries
 from external_mods import parse
 from external_mods.manifest import PLATFORMS
 from mod_fixtures import field_spec
 
 
 class Fields(unittest.TestCase):
+    def test_windows_field_link_preserves_bundled_imports(self):
+        bundled = b'WakeByAddressSingle\r\nWakeByAddressAll\r\nWaitOnAddress\r\n'
+        for exports, expected in ((bundled, []), (b'__imp_WaitOnAddress\n', ['-lkernel32', '-lsynchronization'])):
+            with self.subTest(exports=exports), patch('compile_player.subprocess.check_output', return_value=exports):
+                self.assertEqual(field_sync_libraries(Path('bin/g++.exe'), Path('libreincomp_field.a')), expected)
+
     def test_settings_and_scene_correspondence(self):
         spec = field_spec()
         for platform in PLATFORMS:
