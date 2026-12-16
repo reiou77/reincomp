@@ -683,6 +683,17 @@ func serveAndPlay(root, data, assets, game, server, view, native, apk, fps, rend
 				return nil, err
 			}
 			cmd = linuxCommand(game, root, data, view, menu.homeURL, menu.input != nil, display)
+			if gameRegion == "jp" {
+				base, err := os.UserConfigDir()
+				if err != nil {
+					return nil, err
+				}
+				cfg, err := japaneseUnityConfig(base)
+				if err != nil {
+					return nil, fmt.Errorf("preparing Japanese game preferences: %w", err)
+				}
+				cmd.Env = append(cmd.Env, "XDG_CONFIG_HOME="+cfg)
+			}
 			if setup != nil {
 				if display.windowMode == "borderless" {
 					setup.send("borderless")

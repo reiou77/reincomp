@@ -554,3 +554,46 @@ func TestLinuxDisplay(t *testing.T) {
 		t.Fatalf("player arguments with a chosen window mode = %q", got)
 	}
 }
+
+func TestJapaneseUnityConfig(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux Unity preferences")
+	}
+	base := t.TempDir()
+	const prefs = "unity3d/unknown/unknown/prefs"
+	const old = "<unity_prefs>\n" +
+		"\t<pref name=\"CurrentVoiceLanguage\" type=\"string\">english</pref>\n" +
+		"\t<pref name=\"PlayerRegistrations\" type=\"string\">registered</pref>\n" +
+		"\t<pref name=\"CurrentSystemLanguage\" type=\"string\">english</pref>\n</unity_prefs>\n"
+	write(t, filepath.Join(base, prefs), old, 0600)
+	cfg, err := japaneseUnityConfig(base)
+	if err != nil || cfg == base {
+		t.Fatalf("fresh JP %q %v", cfg, err)
+	}
+	dst := filepath.Join(cfg, prefs)
+	if _, err := os.Stat(dst); !os.IsNotExist(err) {
+		t.Fatal("fresh JP inherited Global login")
+	}
+	const cache = "unity3d/SQUARE ENIX Co_,Ltd_ (JP)/Nier Reincarnation/Unity/marker"
+	write(t, filepath.Join(base, cache), "retained", 0600)
+	if _, err := japaneseUnityConfig(base); err != nil {
+		t.Fatal(err)
+	}
+	current, err := os.ReadFile(dst)
+	if err != nil || strings.Contains(string(current), "Language") || !bytes.Contains(current, []byte("registered")) {
+		t.Fatal("failed to migrate JP registration and reset inherited language")
+	}
+	if data, err := os.ReadFile(filepath.Join(cfg, cache)); err != nil || string(data) != "retained" {
+		t.Fatal("JP cache not reused")
+	}
+	write(t, dst, "JP replacement", 0600)
+	if _, err := japaneseUnityConfig(base); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(dst); err != nil || string(data) != "JP replacement" {
+		t.Fatal("overwrote JP settings")
+	}
+	if data, err := os.ReadFile(filepath.Join(base, prefs)); err != nil || string(data) != old {
+		t.Fatal("modified Global settings")
+	}
+}

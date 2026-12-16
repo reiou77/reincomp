@@ -668,3 +668,60 @@ func configureLinuxPorts(data, value string) error {
 	show(port)
 	return nil
 }
+
+// Unity 2019 reads unity3d/unknown/unknown/prefs before it knows the
+// product name on Linux. With a Global language the JP player can get
+// stuck in Mama's News. Scope the override to the JP game process.
+func japaneseUnityConfig(base string) (string, error) {
+	const company = "SQUARE ENIX Co_,Ltd_ (JP)"
+	cfg := filepath.Join(base, "reincomp-jp")
+	unity := filepath.Join(cfg, "unity3d")
+	old := filepath.Join(base, "unity3d")
+	oldCompany := filepath.Join(old, company)
+	if err := os.MkdirAll(unity, 0700); err != nil {
+		return "", err
+	}
+	// A new installation must never inherit a Global account. Existing JP
+	// players keep their local registration, progress and downloaded assets.
+	if _, err := os.Stat(filepath.Join(oldCompany, "Nier Reincarnation", "Unity")); os.IsNotExist(err) {
+		return cfg, nil
+	} else if err != nil {
+		return "", err
+	}
+	if err := os.Symlink(oldCompany, filepath.Join(unity, company)); err != nil && !os.IsExist(err) {
+		return "", err
+	}
+	prefs := filepath.Join("unknown", "unknown", "prefs")
+	dst := filepath.Join(unity, prefs)
+	if _, err := os.Lstat(dst); err == nil {
+		return cfg, nil
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
+	original, err := os.ReadFile(filepath.Join(old, prefs))
+	if os.IsNotExist(err) {
+		return cfg, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	// Unity serializes these two preferences as single-line strings.
+	lang := regexp.MustCompile(`(?m)^[\t ]*<pref name="Current(System|Voice)Language" type="string">[^<]*</pref>\r?\n?`)
+	if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
+		return "", err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(dst), "prefs-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(lang.ReplaceAll(original, nil))
+	if err = errors.Join(err, tmp.Close()); err != nil {
+		return "", err
+	}
+	// Publish atomically without replacing an already initialized profile.
+	if err = os.Link(tmp.Name(), dst); err != nil && !os.IsExist(err) {
+		return "", err
+	}
+	return cfg, nil
+}
