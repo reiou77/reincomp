@@ -13,18 +13,28 @@ set(header_builder "${root}/build/native_player/header_button.py")
 set(header_source "${CMAKE_CURRENT_BINARY_DIR}/bunker_button.c")
 set(startup_builder "${root}/build/native_player/startup_backport.py")
 set(controller_source "${CMAKE_CURRENT_BINARY_DIR}/controller_actions.c")
-add_custom_command(OUTPUT "${controller_source}"
-    COMMAND "${Python3_EXECUTABLE}" "${startup_builder}" "${bunker_core}" "${CMAKE_CURRENT_BINARY_DIR}"
-    DEPENDS "${startup_builder}" "${root}/build/native_player/bunker-1.17.3-startup.patch"
-            "${root}/build/native_player/real-time-battle.patch" "${bunker_core}/controller_actions.c" VERBATIM)
+set(mod_src "${root}/build/native_player")
+set(mod_driver_sources "${controller_source}" "${CMAKE_CURRENT_BINARY_DIR}/free_cam.c"
+    "${CMAKE_CURRENT_BINARY_DIR}/free_cam_ui.c" "${CMAKE_CURRENT_BINARY_DIR}/free_cam_pose.c"
+    "${CMAKE_CURRENT_BINARY_DIR}/battle_mods.c" "${CMAKE_CURRENT_BINARY_DIR}/battle_mods_ui.c")
+add_custom_command(OUTPUT ${mod_driver_sources}
+    BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/external-player.h" "${CMAKE_CURRENT_BINARY_DIR}/external-follow.h"
+        "${CMAKE_CURRENT_BINARY_DIR}/external-follow.inc" "${CMAKE_CURRENT_BINARY_DIR}/external-inertia.h"
+    COMMAND "${Python3_EXECUTABLE}" "${mod_src}/mod_player.py" "${bunker_core}" "${CMAKE_CURRENT_BINARY_DIR}"
+    DEPENDS "${startup_builder}" "${header_builder}" "${mod_src}/bunker-1.17.3-startup.patch"
+            "${mod_src}/real-time-battle.patch" "${mod_src}/mod_player.py" "${mod_src}/external-player.patch"
+            "${mod_src}/external-player.h" "${mod_src}/external-follow.h" "${mod_src}/external-follow.inc"
+            "${mod_src}/external-stick.patch" "${mod_src}/external-inertia.h"
+            "${bunker_core}/controller_actions.c" "${bunker_core}/free_cam.c" "${bunker_core}/battle_mods.c"
+            "${bunker_core}/free_cam_ui.c" "${bunker_core}/free_cam_pose.c" "${bunker_core}/free_cam_pose.h" "${bunker_core}/free_cam.h"
+            "${bunker_core}/battle_mods_ui.c" VERBATIM)
 add_custom_command(OUTPUT "${header_source}"
     COMMAND "${Python3_EXECUTABLE}" "${header_builder}" "${bunker_core}" "${header_source}"
     DEPENDS "${header_builder}" "${bunker_core}/bunker_button.c" "${bunker_core}/controller_actions.h" VERBATIM)
 set(bunker_sources
     "${header_source}" "${bunker_core}/bunker_button_layout.c" "${bunker_core}/arena_season.c" "${bunker_core}/big_hunt_season.c"
-    "${bunker_core}/controller_rules.c" "${controller_source}"
-    "${bunker_core}/voice_language.c" "${bunker_core}/voice_language_step.c" "${bunker_core}/roulette_ads.c" "${bunker_core}/title_now.c"
-    "${bunker_core}/free_cam.c" "${bunker_core}/free_cam_pose.c" "${bunker_core}/free_cam_ui.c")
+    "${bunker_core}/controller_rules.c" ${mod_driver_sources} "${bunker_core}/battle_mods_settings.c"
+    "${bunker_core}/voice_language.c" "${bunker_core}/voice_language_step.c" "${bunker_core}/roulette_ads.c" "${bunker_core}/title_now.c")
 set_source_files_properties(${bunker_sources} PROPERTIES COMPILE_OPTIONS "-std=gnu11")
 add_library(GameAssembly SHARED api.S asset_bundles.cpp bunker_events.cpp engine_bridge.cpp firebase_linux.cpp display_settings.cpp supersample.cpp game_assembly.cpp game_pages.cpp game_traces.S header_button.cpp movie_player.cpp native_gc.cpp octo_download.cpp play_core.cpp restart_scene.cpp
     ${bunker_sources}
@@ -37,12 +47,21 @@ target_sources(GameAssembly PRIVATE hdr_linux.cpp upscaler.cpp ../native_player/
 target_compile_features(GameAssembly PRIVATE cxx_std_17)
 target_compile_options(GameAssembly PRIVATE -O2 -fvisibility=hidden)
 target_compile_definitions(GameAssembly PRIVATE ADDRESS_SIZE_BITS=64)
-target_include_directories(GameAssembly PRIVATE "${GENERATED}" "${root}/runtime" "${root}/host" "${root}/third_party/remill-include" "${bunker_core}")
+target_include_directories(GameAssembly PRIVATE "${GENERATED}" "${root}/runtime" "${root}/host" "${root}/third_party/remill-include" "${CMAKE_CURRENT_BINARY_DIR}" "${bunker_core}")
 # A verification build: the core writes what each press met to bunker-pad.log beside the player.
 if(BUNKER_PAD_TRACE)
   target_compile_definitions(GameAssembly PRIVATE BUNKER_PAD_TRACE)
 endif()
-target_link_libraries(GameAssembly PRIVATE pthread dl atomic m OpenSSL::Crypto GL X11)
+set(vm_src "${root}/host/field_vm")
+set(vm_dest "${CMAKE_CURRENT_BINARY_DIR}/field-vm")
+set(vm_library "${vm_dest}/x86_64-unknown-linux-gnu/release/libreincomp_field.a")
+add_custom_command(OUTPUT "${vm_library}"
+    COMMAND cargo build --locked --release --target x86_64-unknown-linux-gnu
+            --manifest-path "${vm_src}/Cargo.toml" --target-dir "${vm_dest}"
+    DEPENDS "${vm_src}/Cargo.toml" "${vm_src}/Cargo.lock" "${vm_src}/src/lib.rs" VERBATIM)
+add_custom_target(field_vm DEPENDS "${vm_library}")
+add_dependencies(GameAssembly field_vm)
+target_link_libraries(GameAssembly PRIVATE "${vm_library}" pthread dl atomic m OpenSSL::Crypto GL X11)
 # The generated export list belongs to the game. Include the player's GLX
 # entry points at link time, even when reusing previously translated objects.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${GENERATED}/exports.map")
@@ -50,7 +69,7 @@ file(READ "${GENERATED}/exports.map" game_exports)
 if(NOT game_exports MATCHES "global:")
   message(FATAL_ERROR "Missing global symbols in the game export list")
 endif()
-foreach(entry glXSwapBuffers glXGetProcAddressARB)
+foreach(entry glXSwapBuffers glXGetProcAddressARB ReincompRegisterSceneV1 ReincompFieldsV1)
   if(NOT game_exports MATCHES "${entry};")
     string(REPLACE "global:" "global: ${entry};" game_exports "${game_exports}")
   endif()

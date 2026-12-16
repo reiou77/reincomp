@@ -69,6 +69,9 @@ void AddGuestRedirect(addr_t address, std::function<addr_t(State &)> redirect);
 // Substitute another lifted-ABI body for a guest entry (direct calls and
 // dispatch alike); for host-owned wrappers that run the original themselves.
 void AddGuestDirectEntry(addr_t address, Entry entry);
+// Optional plugin callbacks must not displace player hooks. Return true from
+// the callback to supply a result, false to continue into the original trace.
+bool TryGuestInterceptor(addr_t address, std::function<bool(State &)> callback);
 void PublishGuestOverrides();
 
 // Opt-in host worker/once execution only. A request terminates its owned Runs;

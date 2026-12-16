@@ -32,6 +32,7 @@
 #include "native_gc.h"
 #include "standard_streams.h"
 #include "bunker_events.h"
+#include "../native_player/external-mods.h"
 #include "bunker_pointer.h"
 #include "header_button.h"
 #include "hdr_linux.h"
@@ -74,14 +75,16 @@ void deliverLinuxGamePages();
 bool linuxGamePageCovers(int w,int h);
 play_controller::Core linuxPadCore();
 void linuxPadFrame(bool covered);
+bool linuxStoryInput(const reincomp::stories::Input &);
 bunker::battle::Controls *linuxBattleControls();
 // The free camera (play_core.cpp): CinemachineBrain.LateUpdate's MethodInfo once it is ready, the step after
 // that call, and what the input side asks of it.
 void *linuxFreeCamLateUpdate();
 void linuxFreeCamLate(void *brain);
 void linuxFreeCamToggle();
-void linuxFreeCamFollow(int fixed);
+void linuxFreeCamFollow(int command);
 int linuxFreeCamActive();
+int linuxFollowPad(float lx,float ly,float rx,float ry);
 void linuxFreeCamInput(const float *values);
 void applyLinuxDisplay();
 std::function<void(State &)> bindLinuxGamePages(std::string_view name,void *fn);
@@ -340,8 +343,9 @@ public:
         // The controller's buttons and keys on battles, menus and dialogs: Bunker's controller code (play_core.cpp).
         input.play.core=linuxPadCore();
         input.onPadFrame=linuxPadFrame;
+        input.onStory=linuxStoryInput;
         input.play.combat=linuxBattleControls();
-        input.freeCam={linuxFreeCamToggle,linuxFreeCamActive,linuxFreeCamInput,linuxFreeCamFollow};
+        input.freeCam={linuxFreeCamToggle,linuxFreeCamActive,linuxFreeCamInput,linuxFreeCamFollow,linuxFollowPad};
         input.pageCovers=linuxGamePageCovers;
         liveness.install([this](Callback callback){ return bind(std::move(callback)); });
         static const char *const names[] = {
@@ -374,6 +378,9 @@ public:
         bunker::windows::absent_sdks::AddOverrides(bunker::windows::absent_sdks::DeviceReport::Unavailable);
         installLinuxOctoDownloads(bunkerOffset);
         installLinuxGamePages(bunkerView,bunkerOffset);
+        linux_header::installArena(
+            bind([](State &s){ linux_header::arenaTap(0,reinterpret_cast<void *>(s.gpr.x0.qword)); }),
+            bind([](State &s){ linux_header::arenaTap(1,reinterpret_cast<void *>(s.gpr.x0.qword)); }));
         if (!BunkerViewLink::fromEnvironment().empty()) {
             auto tap=bind([](State &s){ linux_header::tap(reinterpret_cast<void *>(s.gpr.x0.qword)); });
             linux_header::install(bunkerView,tap);
@@ -397,6 +404,9 @@ public:
         // The Windows player's story and menu adaptations (native_player/bunker-events.h).
         linux_events::install([this](addr_t pc,const std::vector<addr_t> &args){return runCallback(pc,args);},
                               [this](const char *name){return modules.Symbol(il2cppHandle,name);},linux_ui::mainThread);
+        external_mods::install(runtime,
+            [this](addr_t pc,const std::vector<addr_t> &args){return runCallback(pc,args);},
+            [this](const char *name){return il2cppHandle ? modules.Symbol(il2cppHandle,name) : 0;});
         recomp::PublishGuestOverrides();
         modules.SetProgramHeaderRunner([this](addr_t pc,addr_t info,uint64_t size,addr_t data){
             return int32_t(run(pc,{info,size,data}));

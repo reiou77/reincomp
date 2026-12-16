@@ -1,0 +1,57 @@
+--- a/mods.go
++++ b/mods.go
+@@ -26,4 +26,5 @@
+ // Settings are the mods in use. The zero value is the original game.
+ type Settings struct {
++	external *externalRules
+ 	// StaminaFree: quests, skips and other content cost no stamina.
+ 	StaminaFree bool `json:"staminaFree"`
+@@ -151,5 +152,5 @@
+ // World mods and challenges don't count.
+ func (s Settings) Comfort() bool {
+-	return s.StaminaFree || s.StaminaItemsToGold || s.TicketsToGems || s.ShopUnlimited || s.LostItemGems ||
++	return s.hasExternalGrants() || s.StaminaFree || s.StaminaItemsToGold || s.TicketsToGems || s.ShopUnlimited || s.LostItemGems ||
+ 		s.Multiplier() > 1 || s.NoDuplicateFourStar || s.PityRewards ||
+ 		s.UnlimitedDailyPlays || s.FreeSkips || s.ExpFactor() > 1
+@@ -173,5 +174,5 @@
+ 		bonus *= 2
+ 	}
+-	return min(bonus, MaxChallengeBonus)
++	return min(bonus*s.externalBonus(), MaxChallengeBonus)
+ }
+ 
+@@ -199,4 +200,5 @@
+ 	size    int64
+ 	s       Settings
++	combined Settings
+ 	checked time.Time // when the file was last looked at
+ }
+@@ -224,7 +226,12 @@
+ 	now := time.Now()
+ 	if !current.checked.IsZero() && now.Sub(current.checked) < Recheck {
+-		return current.s
++		return current.combined
+ 	}
+ 	current.checked = now
++	current.combined = withExternal(current.path, readBase())
++	return current.combined
++}
++
++func readBase() Settings {
+ 	info, err := os.Stat(current.path)
+ 	if err != nil {
+--- a/granter.go
++++ b/granter.go
+@@ -83,4 +83,12 @@
+ 		}
+ 		s := mods.Get()
++		if to, total, ok := s.ExternalGrant(possessionId, count); ok {
++			if to == "gems" {
++				return model.PossessionTypeFreeGem, 0, total
++			}
++			if goldItemId != 0 {
++				return model.PossessionTypeConsumableItem, goldItemId, total
++			}
++		}
+ 		if gold, ok := staminaItemGold[possessionId]; ok && s.StaminaItemsToGold && goldItemId != 0 {
+ 			return model.PossessionTypeConsumableItem, goldItemId, count * gold

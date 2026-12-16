@@ -592,7 +592,13 @@ std::atomic<bool> guest_overrides_active{false};
 // returns (a guest tail call, the caller's LR is kept).
 // A direct entry substitutes another lifted body for the trace (both direct
 // lifted calls and dispatch reach it, through the same guest-call protocol).
-struct GuestHook { std::function<void(State &)> bridge; bool probe; std::function<addr_t(State &)> redirect; recomp::Entry direct = nullptr; };
+struct GuestHook {
+  std::function<void(State &)> bridge;
+  bool probe;
+  std::function<addr_t(State &)> redirect;
+  recomp::Entry direct = nullptr;
+  std::function<bool(State &)> intercept;
+};
 std::unordered_map<addr_t, GuestHook> &guest_overrides() {
   static std::unordered_map<addr_t, GuestHook> map;
   return map;
@@ -678,7 +684,7 @@ static void add_guest_hook(addr_t address, std::function<void(State &)> bridge, 
   std::lock_guard lock(guest_override_registration);
   if (guest_overrides_active.load(std::memory_order_relaxed))
     fail("guest overrides must be registered before guest execution", address);
-  if (!guest_overrides().emplace(address, GuestHook{std::move(bridge), probe, std::move(redirect), direct}).second) fail("duplicate guest override", address);
+  if (!guest_overrides().emplace(address, GuestHook{std::move(bridge), probe, std::move(redirect), direct, {}}).second) fail("duplicate guest override", address);
   const auto bit = override_filter_bit(address);
   guest_override_filter[bit / 64] |= uint64_t(1) << (bit % 64);
 }
@@ -695,6 +701,14 @@ void recomp::AddGuestRedirect(addr_t address, std::function<addr_t(State &)> red
 void recomp::AddGuestDirectEntry(addr_t address, Entry entry) {
   if (!entry) fail("guest direct entry requires an entry", address);
   add_guest_hook(address, {}, false, {}, entry);
+}
+bool recomp::TryGuestInterceptor(addr_t address, std::function<bool(State &)> callback) {
+  std::lock_guard lock(guest_override_registration);
+  if (!callback || guest_overrides_active.load(std::memory_order_relaxed) ||
+      !guest_overrides().emplace(address, GuestHook{{}, false, {}, nullptr, std::move(callback)}).second) return false;
+  const auto bit = override_filter_bit(address);
+  guest_override_filter[bit / 64] |= uint64_t(1) << (bit % 64);
+  return true;
 }
 void recomp::PublishGuestOverrides() {
   std::lock_guard lock(guest_override_registration);
@@ -739,8 +753,15 @@ Memory *recomp::Runtime::DispatchMiss(State &state, addr_t address, Memory *memo
       state.gpr.pc.qword = target;
       return Dispatch(state, target, memory);
     }
-    if (!hook->probe) return invoke_host_bridge(*this, state, hook->bridge, memory);
-    hook->bridge(state);
+    if (hook->intercept) {
+      if (hook->intercept(state)) {
+        state.gpr.pc.qword = state.gpr.x30.qword;
+        return memory;
+      }
+    } else {
+      if (!hook->probe) return invoke_host_bridge(*this, state, hook->bridge, memory);
+      hook->bridge(state);
+    }
   } else {
     auto *slots = slots_.load(std::memory_order_acquire);
     if (!slots) slots = AllocateCache();

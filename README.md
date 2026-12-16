@@ -28,6 +28,7 @@ Keep Global and Japanese builds in separate folders. Each has its own saves and 
 **Ctrl+B** opens Bunker. **Esc** goes back. **Alt+Enter** toggles fullscreen.
 
 - [Controls and free camera](docs/playing.md#controls) · [Real-time battles](docs/real-time-combat.md) · [Display and HDR](docs/playing.md#display)
+- [Build your first mod](docs/build-a-mod.md) · [Install and manage mods](docs/external-mods.md) · [One ZIP for desktop and mobile](docs/portable-mods.md) · [Make a walkable picturebook](docs/picturebooks.md)
 - <a name="saves"></a>[Back up or import a save](docs/playing.md#saves) · [Play on multiple devices](https://github.com/veritr1x/bunker/blob/main/docs/REMOTE.md)
 
 <a name="restoring-bunker-on-windows"></a>

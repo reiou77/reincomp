@@ -1,12 +1,49 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
+
+// Resolve after cache lookup so Windows' verified-stream index and both
+// conversion caches always refer to unmodified bundles. Later packs win.
+class ModBundles {
+    std::unordered_map<std::string,std::filesystem::path> files;
+public:
+    explicit ModBundles(const std::filesystem::path &index) {
+        if (index.empty()) return;
+        std::ifstream input(index);
+        std::string source, name;
+        while (input >> source >> name) {
+            if (source.size()!=64 || name.size()!=71 || name.substr(64)!=".bundle" ||
+                name.substr(0,64).find_first_not_of("0123456789abcdef")!=std::string::npos) continue;
+            files[source] = index.parent_path()/"external-files"/name;
+        }
+    }
+    std::filesystem::path replacement(const std::filesystem::path &converted) const {
+        if (files.empty() || converted.empty()) return {};
+        auto entry = files.find(converted.filename().u8string().substr(0,64));
+        std::error_code ec;
+        if (entry==files.end() || !std::filesystem::is_regular_file(entry->second,ec)) return {};
+        return entry->second;
+    }
+};
+
+inline std::filesystem::path modBundle(const std::filesystem::path &converted) {
+#ifdef _WIN32
+    static const auto index = _wgetenv(L"REINCOMP_MOD_BUNDLES");
+    static const ModBundles mods(index ? index : L"");
+#else
+    static const auto index = std::getenv("REINCOMP_MOD_BUNDLES");
+    static const ModBundles mods(index ? index : "");
+#endif
+    return mods.replacement(converted);
+}
 
 // Every byte is overwritten by a successful read. Avoid zeroing up to 256 MiB
 // first, and let the caller release the input as soon as the worker owns it.

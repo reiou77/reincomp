@@ -17,6 +17,9 @@ The setting is off by default and independent of gameplay presets. It applies to
 | Second weapon skill | 2 | Y / Triangle |
 | Character skill (ultimate) | 3 | RT / R2 |
 | Companion skills | 4 | LT / L2 |
+| External techniques, when enabled | 5–8 or click the labeled button | Aim the ring with the right stick and press A / Cross |
+
+[External battle packs](portable-campaigns.md#battle-actions) can add up to four technique buttons. On a phone, tap a button while moving. A technique sends timed inputs through the normal action system. A manual action interrupts it. A quest can also supply its own tactics or activate real-time controls just for that encounter. Disable the relevant pack or its option and apply changes to release the override.
 
 The **YOU** tag, solid diamond and outlined portrait follow your character. The open diamond marks your **TARGET**. A defeated target is replaced automatically. Switches follow the order of the portraits and skip defeated allies. Your companions fight independently.
 

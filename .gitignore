@@ -9,6 +9,11 @@ __pycache__/
 /build/native_player/notice-portraits.csv
 /build-output/
 
+# Personal projects and exported packs belong outside the player checkout.
+/mods/
+/local-mods/
+/mod-output/
+
 # Original player inputs and locally packaged installations.
 *.apk
 *.bin.e

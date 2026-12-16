@@ -118,6 +118,42 @@ def patch_runtime_library(image, bunker, work, cxx, region='global'):
 def prepare_story_challenges(app):
     # Bunker has the fixed-party rule. The launcher runs this before the server starts (story_enemies.go).
     shutil.copy2(NATIVE/'migrate_story_enemies.py', app)
+    prepare_mod_library(app)
+
+
+def prepare_mod_library(app):
+    # Keep the extra layer in the shared transformation, including calendar
+    # rebuilds, restored snapshots and pre-launch migrations.
+    shutil.copytree(NATIVE/'external_mods', app/'external_mods', dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns('__pycache__', '*.py[co]'))
+    path = app/'android_challenges.py'
+    source = path.read_text(encoding='utf-8')
+    if 'from external_mods import tables' not in source:
+        for old, new in (
+            ('import msgpack\n', 'import msgpack\nfrom external_mods import tables as external_tables\n'),
+            ('if not changes_data(settings) and not words:', 'if not changes_data(settings) and not words and not external_tables.selected():'),
+            ('if changes_data(settings) or words:', 'if changes_data(settings) or words or external_tables.selected():'),
+            ('    android_master_text.apply(toc, blob, changed, words)',
+             '    android_master_text.apply(toc, blob, changed, words)\n    external_tables.apply(toc, blob, changed)'),
+            ('imported = (changes_data(settings) or want["texts"])',
+             'imported = (changes_data(settings) or want["texts"] or external_tables.selected())'),
+        ):
+            if source.count(old) != 1:
+                raise ValueError(f'Bunker challenge integration changed at {old!r}')
+            source = source.replace(old, new)
+        path.write_text(source, encoding='utf-8')
+    if 'external_effects.effective(' not in source:
+        marker = '    return android_mods.read_settings()'
+        if source.count(marker) != 1:
+            raise ValueError('Bunker challenge settings changed')
+        source = source.replace(marker, '    from external_mods import effects as external_effects\n'
+                                '    return external_effects.effective(android_mods.read_settings())')
+        path.write_text(source, encoding='utf-8')
+    pages = [app/'android_mods.py', app/'web/templates/mods.html', app/'web/static/js/mods.js']
+    if 'external_effects.effective(' not in pages[0].read_text(encoding='utf-8'):
+        with tempfile.TemporaryDirectory() as scratch:
+            for original, patched in patched_sources(pages, NATIVE/'external-settings.patch', Path(scratch)).items():
+                shutil.copyfile(patched, original)
 
 
 def prepare_desktop_app(app):
@@ -170,6 +206,48 @@ def add_desktop_pages(app):
     run(sys.executable, NATIVE/'startup_backport.py', app)
     templates = app/'web/templates'
     shutil.copy2(NATIVE/'desktop-display.html', templates)
+    add_mod_pages(app)
+    adapt_desktop_archive(app)
+
+
+def add_mod_pages(app):
+    # Give the local program a normal tab and an entry next to Mods in
+    # both directories. The visual editor builds its toolbar after parsing.
+    for filename, marker, addition in (
+        ('templates/base.html', '{{ t("pods.menu.mods") }}</a>', """
+    {% if request.app.state.external_mods %}<a href="/external-mods" {% if active == "external-mods" %}class="active"{% endif %}>External Mods</a>{% endif %}"""),
+        ('templates/index.html', '{{ program("/mods", t("pods.home.mods"), t("pods.home.mods_about"), False) }}', """
+  {% if request.app.state.external_mods %}
+  {{ program("/external-mods", "External Mods", "Packs, options & load order", False) }}
+  {% endif %}"""),
+        ('templates/mods.html', '{% block content %}', """
+{% if request.app.state.external_mods %}
+{% if visual %}
+<style>
+  @media(max-width: 930px) {
+    .md-work .p-context-meta a[href="/external-mods"] span {display:none}
+  }
+</style>
+{% else %}<a href="/external-mods">External Mods →</a>{% endif %}
+{% endif %}"""),
+        ('static/js/programs.js', '"textures","mods",', '"external-mods",'),
+        ('static/js/programs.js', 'mods:"options",', ' "external-mods":"cube",'),
+        ('static/js/mods.js', 'const bar=context(nav);', """
+    if ($('nav.primary a[href="/external-mods"]'))
+      $(".p-context-meta",bar).prepend(link("/external-mods","v-action","External Mods","cube"));"""),
+    ):
+        path = app/'web'/filename
+        source = path.read_text(encoding='utf-8')
+        if marker + addition not in source:
+            if source.count(marker) != 1:
+                raise ValueError(f'Pod Programs menu changed in {filename}')
+            path.write_text(source.replace(marker, marker + addition), encoding='utf-8')
+    for name in ('external-mods.css', 'external-mods.js'):
+        shutil.copy2(NATIVE/name, app/'web/static'/name)
+
+
+def adapt_desktop_archive(app):
+    templates = app/'web/templates'
     # The launcher's home page and the in-game Bunker already open the Archive.
     # Releases before 0.6.1 also put an untranslated Archive link in the Pod
     # Programs menu; a kit built from one of them still carries it.
@@ -209,9 +287,39 @@ def quest_overlay(source, work):
     return replacements
 
 
+def external_gameplay_overlay(source, work):
+    """The server and both phone libraries read exactly the same local rule document."""
+    internal = (source/'internal').resolve()
+    files = [internal/'mods/mods.go', internal/'runtime/granter.go']
+    overlay = {}
+    if 'withExternal(' not in files[0].read_text(encoding='utf-8'):
+        overlay = patched_sources(files, NATIVE/'external-gameplay.patch', work/'external-gameplay')
+    overlay[internal/'mods/external.go'] = NATIVE/'external-gameplay.go'
+    services = [internal/'service'/file for file in ('data.go', 'quest_main.go', 'quest_event.go', 'quest_extra.go')]
+    if 'mods.ExternalStory(' not in services[0].read_text(encoding='utf-8'):
+        overlay.update(patched_sources(services, NATIVE/'external-progress.patch', work/'external-progress'))
+    overlay[internal/'mods/external_progress.go'] = NATIVE/'external-progress.go'
+    # Keep local policies when importing a save. All backup writers use
+    # the same optional checkpoint document produced by PrepareBackup.
+    mobile = internal.parent/'mobile'
+    overlay[mobile/'external_saves.go'] = NATIVE/'external-saves.go'
+    for file, marker, patch in [(mobile/'saves.go', 'restoreStories(stage)', 'external-saves'),
+                                (mobile/'server.go', 'prepareStories(root)', 'external-backup'),
+                                (internal.parent/'cmd/bunker-server/saves.go', 'external-checkpoints.json',
+                                 'external-export')]:
+        if marker not in file.read_text(encoding='utf-8'):
+            overlay[file] = patched_go_file(file, NATIVE/(patch+'.patch'), work/patch)
+    return overlay
+
+
 def server_overlay(source, work):
     """Shared desktop changes to the pinned Bunker server."""
     replacements = quest_overlay(source, work)
+    replacements.update(external_gameplay_overlay(source, work))
+    for package, name in [('questflow', 'external_quest_test.go'), ('runtime', 'external_grant_test.go'),
+                          ('mods', 'external_progress_test.go'), ('mods', 'external_server_test.go')]:
+        replacements[(source/'internal'/package/name).resolve()] = NATIVE/'tests'/name
+    replacements[(source/'mobile/external_saves_test.go').resolve()] = NATIVE/'tests/external_saves_test.go'
     summons = NATIVE/'summons'
     master = (source/'internal/masterdata').resolve()
     originals = [master/name for name in ('gacha.go', 'bunker_content_summons.go',
@@ -250,7 +358,7 @@ def build_windows_server(go, source, work, destination, env):
     list_bin = web.with_name('listbin.go')
     resource_index = patched_go_file(list_bin, NATIVE/'desktop-resource-index.patch', work/'web-overlay')
     mobile = (source/'mobile/server.go').resolve()
-    notice_delivery = patched_go_file(mobile, NATIVE/'notice-delivery.patch', work/'web-overlay')
+    notice_delivery = patched_go_file(shared.get(mobile, mobile), NATIVE/'notice-delivery.patch', work/'web-overlay')
     overlay = windows_archive_overlay(source, work, {
         **shared,
         web: portraits,

@@ -1,5 +1,7 @@
 #include "../../game/guest.h"
+#include "../../host/mod_story_input.h"
 namespace desktop_input {
+static bool storyCovered=false;
 using bunker::desktop_touch::Contact;
 using bunker::desktop_touch::Point;
 using bunker::desktop_touch::Touch;
@@ -42,6 +44,7 @@ static void sampleFingers(void (*read)(int,Touch *)){
 static bool padBack, lastBack;
 static bunker::battle::Controls combat;
 static bunker::desktop_touch::BattleMouse battleMouse;
+static bunker::desktop_touch::BattleRing battleRing;
 // The game side of the controller's direct buttons (GameAssembly.dll): Bunker's controller code.
 struct PadLink {
     void (*request)(int)=nullptr;
@@ -165,6 +168,7 @@ struct Shortcut {
 struct FreeCam {
     void (*toggle)()=nullptr;
     void (*follow)(int)=nullptr;
+    int (*profilePad)(float,float,float,float)=nullptr;
     int (*active)()=nullptr;
     void (*input)(const float *)=nullptr;
     bool resolved=false;
@@ -176,6 +180,7 @@ struct FreeCam {
         toggle=reinterpret_cast<void(*)()>(GetProcAddress(dll,"DesktopFreeCamToggle"));
         follow=reinterpret_cast<void(*)(int)>(GetProcAddress(dll,"DesktopFreeCamFollow"));
         active=reinterpret_cast<int(*)()>(GetProcAddress(dll,"DesktopFreeCamActive"));
+        profilePad=reinterpret_cast<decltype(profilePad)>(GetProcAddress(dll,"DesktopFollowPad"));
         input=reinterpret_cast<void(*)(const float *)>(GetProcAddress(dll,"DesktopFreeCamInput"));
     }
     // True while the camera is flown: the controller and the wheel are used up here.
@@ -198,19 +203,39 @@ struct FreeCam {
             stick.sticks=(pad.wButtons&sticks)==sticks;
             stick.fast=(pad.wButtons&XINPUT_GAMEPAD_A)!=0;
             stick.x=(pad.wButtons&XINPUT_GAMEPAD_X)!=0; stick.y=(pad.wButtons&XINPUT_GAMEPAD_Y)!=0;
+            stick.rb=(pad.wButtons&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0;
             stick.lx=move.x; stick.ly=move.y; stick.rx=aim.x; stick.ry=aim.y;
             stick.lt=pad.bLeftTrigger/255.f; stick.rt=pad.bRightTrigger/255.f;
         }
         const bool switched=controls.toggled(game,keys,stick);
         if(switched)toggle();
-        const bool flying=active()!=0;
+        const int cameraMode=active();
+        const bool flying=cameraMode==1;
         const auto choice=controls.follow(game,flying,keys,stick);
-        if(!switched && follow && choice!=free_cam_controls::Follow::None)follow(choice==free_cam_controls::Follow::Fixed);
+        if(!switched && follow && choice!=free_cam_controls::Follow::None)follow(static_cast<int>(choice));
         if(controls.consumeX())pad.wButtons&=~XINPUT_GAMEPAD_X;
         if(controls.consumeY())pad.wButtons&=~XINPUT_GAMEPAD_Y;
-        if(!flying){controls.rest();return false;}
+        if(controls.consumeRB())pad.wButtons&=~XINPUT_GAMEPAD_RIGHT_SHOULDER;
+        const bool center=controls.recenter(game && cameraMode==2 && !switched,
+            held(VK_HOME) || (connected && (pad.wButtons&XINPUT_GAMEPAD_RIGHT_THUMB)));
+        if(!flying && cameraMode!=2){controls.rest();return false;}
+        if(cameraMode==2 && profilePad){
+            const float raw=game && connected ? 1.f/32767 : 0.f;
+            if(profilePad(pad.sThumbLX*raw,pad.sThumbLY*raw,pad.sThumbRX*raw,pad.sThumbRY*raw))
+                stick.rx=stick.ry=0;
+        }
         float values[free_cam_controls::Values];
         controls.read(game,keys,stick,{mouse.x,mouse.y,look,wheel[1]},dt,values);
+        if(cameraMode==2){
+            if(center && follow)
+                follow(static_cast<int>(free_cam_controls::Follow::Recenter));
+            if(connected){
+                pad.sThumbRX=pad.sThumbRY=0;
+                if(!stick.sticks)pad.wButtons&=~XINPUT_GAMEPAD_RIGHT_THUMB;
+            }
+            if(game)input(values);
+            return false;
+        }
         if(connected){
             // Back still opens the Bunker.
             const WORD keep=pad.wButtons&XINPUT_GAMEPAD_BACK;
@@ -567,6 +592,55 @@ static void advance(){
     float dt=deltaTime(), mouse[3]{};
     mousePosition(mouse);
     Point pos{mouse[0],mouse[1]};
+    GUITHREADINFO gui{sizeof(gui)};
+    const bool gameKeys=focused && GetGUIThreadInfo(0,&gui) &&
+                        (gui.hwndFocus==window || (parent && gui.hwndFocus==parent));
+    XINPUT_GAMEPAD pad{};
+    POINT swipe{};
+    bool touchpadClick=false;
+    if(!focused)desktop_gamepad::touchpad.lastPoll=0;
+    bool padConnected=focused && controller(window,pad,swipe,touchpadClick);
+    static auto story=reinterpret_cast<bool (*)(const reincomp::stories::Input *)>(
+        GetProcAddress(GetModuleHandleW(L"GameAssembly.dll"),"ModStoryInput"));
+    if(story){
+        auto held=[](int code){
+            int vk=code;
+            if(code>='a' && code<='z')vk=code-'a'+'A';
+            else if(code==273)vk=VK_UP;
+            else if(code==274)vk=VK_DOWN;
+            else if(code==275)vk=VK_RIGHT;
+            else if(code==276)vk=VK_LEFT;
+            else if(code==303 || code==304)vk=VK_SHIFT;
+            return keyHeld(code) || (parent && (GetAsyncKeyState(vk)&0x8000));
+        };
+        auto press=[&](int code){
+            static bool previousKeys[305]{};
+            bool now=held(code),edge=now&&!previousKeys[code];
+            previousKeys[code]=now;
+            return edge || (keyDown && keyDown(code));
+        };
+        auto keys=reincomp::stories::sample(w,h,pos.x,pos.y,dt,gameKeys,mouseDown(0),press,held);
+        keys.release=gameKeys && mouseUp(0);
+        // Touchscreens need not emulate a mouse. Keep the first physical
+        // contact for an entire gesture, even if a second finger lifts first.
+        using namespace bunker::desktop_touch;
+        for(const auto &finger:fingers) {
+            if(!gameKeys || finger.id!=0) continue;
+            keys.x=finger.position.x;
+            keys.y=finger.position.y;
+            keys.click=finger.phase==Began;
+            keys.release=finger.phase==Ended || finger.phase==Canceled;
+            break;
+        }
+        if(!gameKeys)keys.release=true;
+        static reincomp::stories::Controller remote;
+        int buttons=padConnected && gameKeys?pad.wButtons:0;
+        int x=buttons&XINPUT_GAMEPAD_DPAD_LEFT?-32767:buttons&XINPUT_GAMEPAD_DPAD_RIGHT?32767:pad.sThumbLX;
+        int y=buttons&XINPUT_GAMEPAD_DPAD_UP?32767:buttons&XINPUT_GAMEPAD_DPAD_DOWN?-32767:pad.sThumbLY;
+        remote.update(keys,gameKeys?x:0,gameKeys?y:0,buttons&XINPUT_GAMEPAD_A,buttons&XINPUT_GAMEPAD_B,buttons&XINPUT_GAMEPAD_X);
+        storyCovered=story(&keys);
+        if(storyCovered){pad={};padConnected=false;swipe={};touchpadClick=false;}
+    }
     bool button=mouseHeld(0)!=0;
     float wheel[2]{};
     if(mouseScroll)mouseScroll(wheel);
@@ -595,7 +669,7 @@ static void advance(){
     static bool suppressMouse=false;
     if(realCount)suppressMouse=true;
     else if(!button && !mouseUp(0))suppressMouse=false;
-    samplePointer(mouseDown(0),button,mouseUp(0),!focused || suppressMouse,pos,w,h,dt);
+    samplePointer(mouseDown(0),button,mouseUp(0),!focused || suppressMouse || storyCovered,pos,w,h,dt);
     if(pointer.visible)pointer.touch.id=fingerId(mouseFinger);
     static const bool tracePointer=std::getenv("REINCOMP_TRACE_DESKTOP_INPUT")!=nullptr;
     if(tracePointer && pointer.visible && pointer.touch.phase!=bunker::desktop_touch::Stationary){
@@ -621,11 +695,6 @@ static void advance(){
         }
     }
 
-    XINPUT_GAMEPAD pad{};
-    POINT swipe{};
-    bool touchpadClick=false;
-    if(!focused)desktop_gamepad::touchpad.lastPoll=0;
-    const bool padConnected=focused && controller(window,pad,swipe,touchpadClick);
     const auto combatNow=GetTickCount64();
     const bool inBattle=combat.active(combatNow);
     // A held attack or dodge must not become Auto Run, a skill or Back
@@ -640,7 +709,7 @@ static void advance(){
         GUITHREADINFO owner{sizeof(owner)};
         const bool keysHere=focused && GetGUIThreadInfo(0,&owner) &&
                             (owner.hwndFocus==window || (parent && owner.hwndFocus==parent));
-        flying=freeCam.sample(keysHere,padConnected,pad,pos,mouseHeld(1)!=0,wheel,dt,tuning.dead);
+        flying=freeCam.sample(keysHere && !storyCovered,padConnected,pad,pos,mouseHeld(1)!=0,wheel,dt,tuning.dead);
         if(flying){swipe={};touchpadClick=false;}
     }
     // Which screen the game shows decides what X, Y and the D-pad do; a battle rests the ring on the selected character.
@@ -699,7 +768,7 @@ static void advance(){
     }
     static const auto hit=reinterpret_cast<bunker::web_controller::HitTest>(
         GetProcAddress(GetModuleHandleW(L"GameAssembly.dll"),"DesktopWebTargetAt"));
-    const bool dashboard=browserPad.route(window,padConnected,pad,controllerCursor.client,dt,hit,bunker::web_controller::post);
+    const bool dashboard=storyCovered || browserPad.route(window,padConnected,pad,controllerCursor.client,dt,hit,bunker::web_controller::post);
     lastBack=padConnected && padBack;
     padBack=(pad.wButtons&XINPUT_GAMEPAD_B)!=0;
     // With the ring at rest, A belongs to a dialog's button or to the field's prompt when the game has one.
@@ -733,9 +802,6 @@ static void advance(){
     }
 
     bunker::windows::keyboard_touch::Stick keys;
-    GUITHREADINFO gui{sizeof(gui)};
-    const bool gameKeys=focused && GetGUIThreadInfo(0,&gui) &&
-                        (gui.hwndFocus==window || (parent && gui.hwndFocus==parent));
     const bool fieldInput=gameKeys && !dashboard;
     static Shortcut skip, autoRun, walkToggle;
     if(tracePointer){
@@ -753,6 +819,10 @@ static void advance(){
     using Buttons = bunker::battle::Controls;
     unsigned combatKeys=0,padButtons=0;
     if (inBattle) {
+        for (int i=0;i<4;++i) if (combat.state.bar.slots[i].label[0] && heldKey('5'+i))
+            combatKeys |= bunker::battle::QuickBar::key(i);
+        for (const auto &finger:fingers) if (finger.phase==bunker::desktop_touch::Began)
+            combatKeys |= combat.state.bar.hit(finger.position.x,finger.position.y,w,h);
         if (heldKey('J')) combatKeys |= Buttons::Attack;
         if (heldKey('K')) combatKeys |= Buttons::Dodge;
         if (heldKey('Q')) combatKeys |= Buttons::Previous;
@@ -765,8 +835,9 @@ static void advance(){
         if (pad.wButtons & XINPUT_GAMEPAD_RIGHT_THUMB) padButtons |= Buttons::Target;
     }
     combatKeys |= battleMouse.sample(inBattle && fieldInput && !flying && !suppressMouse && !combat.state.cleared,
-                                    pointer,{mouse[0],mouse[1]},w,h,mouseDown(1),mouseHeld(1));
+                                    pointer,{mouse[0],mouse[1]},w,h,mouseDown(1),mouseHeld(1),&combat.state.bar);
     const bool playing=combat.sample(combatNow,fieldInput && !flying,combatKeys,padConnected,padButtons);
+    battleRing.sample(&combat,playing && padConnected,padPointer,w,h);
     static bool padHints=false;
     if (!padConnected || combatKeys) padHints=false;
     else if (!inBattle || padButtons || std::abs(int(pad.sThumbLX))>XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE ||
@@ -954,6 +1025,7 @@ static void advance(){
 }
 static void count(State &s,void *){
     advance();
+    if(storyCovered){s.gpr.x0.qword=0;return;}
     // The Global 3.7.1 raw gesture collector calls Input.touchCount here.
     // A keyboard/stick drag belongs to that collector. Passing the same
     // contact to UGUI makes the full-screen HUD claim its pointer ID before
@@ -983,8 +1055,10 @@ static void touch(State &s,void *fn){
     invoke<void,int32_t,P>(s,fn);
 }
 template<int edge> static void key(State &s,void *fn){
+    if(storyCovered){s.gpr.x0.qword=0;return;}
     if(s.gpr.x0.dword==27){
         advance();
+        if(storyCovered){s.gpr.x0.qword=0;return;}
         bool active=edge==0?padBack:edge==1?padBack&&!lastBack:!padBack&&lastBack;
         active|=edge==0?mouseBackHeld:edge==1?mouseBackDown:mouseBackUp;
         const int escape=escapeKey.report(edge,frameNumber,GetTickCount64());
@@ -994,8 +1068,8 @@ template<int edge> static void key(State &s,void *fn){
 }
 static void mouseButton(State &s,void *fn){
     // StandaloneInputModule also polls the physical buttons directly.
-    if(combat.state.wave || battleMouse.hidden || (mouseDown && mouseDown(0)))advance();
-    if(battleMouse.consumes(int(s.gpr.x0.dword))){s.gpr.x0.qword=0;return;}
+    if(combat.state.wave || battleMouse.hidden || storyCovered || (mouseDown && mouseDown(0)))advance();
+    if(storyCovered || battleMouse.consumes(int(s.gpr.x0.dword))){s.gpr.x0.qword=0;return;}
     invoke<uint8_t,int32_t>(s,fn);
 }
 static Call bind(const char *keyName,void *fn){

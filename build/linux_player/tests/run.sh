@@ -8,6 +8,8 @@ core=${1:?usage: run.sh BUNKER}/android/app/src/main/cpp
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 python3 -B "$here/test_archive_movie.py"
+g++ -std=c++17 -O2 "$here/../../native_player/tests/mod-story.cpp" -o "$out/mod-story"
+"$out/mod-story"
 gcc -std=gnu11 -Wall -Wextra -c "$core/controller_rules.c" -o "$out/rules.o"
 g++ -std=c++17 -Wall -Wextra -I"$core" "$here/test_play_controller.cpp" "$out/rules.o" -o "$out/test" -lm
 "$out/test"
@@ -80,6 +82,14 @@ g++ -std=c++17 -O2 -Wall -Wextra "$here/../../native_player/tests/real-time-batt
 # The free camera: the controls both desktop players share, and Bunker's camera code is built in and called.
 g++ -std=c++17 -Wall -Wextra "$here/../../native_player/tests/free-cam-controls.cpp" -o "$out/free_cam_controls"
 "$out/free_cam_controls"
+python3 "$here/../../native_player/mod_player.py" "$core" "$out"
+gcc -std=gnu11 -Wall -Wextra -Werror -I"$core" -fsyntax-only "$out/free_cam.c" "$out/free_cam_ui.c" "$out/free_cam_pose.c" "$out/controller_actions.c" "$out/battle_mods.c" "$out/battle_mods_ui.c"
+gcc -std=gnu11 -Wall -Wextra -Werror -I"$core" "$here/../../native_player/tests/external-follow.c" -lm -o "$out/external_follow"
+"$out/external_follow"
+gcc -std=gnu11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I"$out" -I"$core" \
+    "$here/../../native_player/tests/external-player.c" "$out/battle_mods.c" "$core/battle_mods_settings.c" \
+    "$out/free_cam.c" "$out/free_cam_pose.c" "$out/free_cam_ui.c" -Wl,--gc-sections -pthread -lm -o "$out/external_player"
+(cd "$out" && ./external_player)
 gcc -std=gnu11 -Wall -Wextra -Werror -fsyntax-only "$core/free_cam.c" "$core/free_cam_pose.c" "$core/free_cam_ui.c"
 grep -q 'free_cam_ui\.c' "$here/../CMakeLists.txt" && grep -q 'freeCamFrame();' "$here/../play_core.cpp" &&
     grep -Fq 'method==linuxFreeCamLateUpdate() ? linuxFreeCamLate : linux_header::after(method)' "$here/../game_assembly.cpp" &&

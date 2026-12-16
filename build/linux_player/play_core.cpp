@@ -15,7 +15,14 @@
 #include <ctime>
 #include "../../host/real_time_controls.h"
 #include "../../host/real_time_scene.h"
+#include "../../host/mod_story.h"
+#include "../native_player/external-scenes.h"
+static reincomp::stories::Player modStories;
+bool linuxStoryInput(const reincomp::stories::Input &input) {
+    return external_scenes::input(input) || modStories.input(input);
+}
 extern "C" {
+void *il2cpp_resolve_icall(const char *);
 #include "controller_actions.h"
 #include "free_cam.h"
 #include "voice_language.h"
@@ -147,14 +154,17 @@ void linuxFreeCamLate(void *brain) {
     battleScene.late(resolve,say,brain,combatMs(),customCamera);
 }
 void linuxFreeCamToggle() { free_cam_toggle(); }
-void linuxFreeCamFollow(int fixed) {
+void linuxFreeCamFollow(int command) {
 #ifdef FREE_CAM_HAS_FOLLOW
-    free_cam_request_follow(fixed ? FREE_CAM_FIXED : FREE_CAM_RELATIVE);
+    if (command==3) { external_follow_request(); return; }
+    if (command==2) { external_follow_recenter(); return; }
+    free_cam_request_follow(command ? FREE_CAM_FIXED : FREE_CAM_RELATIVE);
 #else
-    (void)fixed;  // Bunker 1.17.3 and earlier
+    (void)command;  // Bunker 1.17.3 and earlier
 #endif
 }
-int linuxFreeCamActive() { return free_cam_active(); }
+int linuxFollowPad(float lx,float ly,float rx,float ry) { return external_follow_pad(lx,ly,rx,ry); }
+int linuxFreeCamActive() { return external_follow_active() ? 2 : free_cam_active(); }
 // free-cam-controls.h's values, in FreeCamInput's order.
 void linuxFreeCamInput(const float *values) {
     const FreeCamInput input{{values[0],values[1],values[2]},{values[3],values[4]},values[5],values[6],values[7]!=0};
@@ -173,4 +183,7 @@ void linuxPadFrame(bool covered) {
     linuxTitleFrame(resolve,say);
     freeCamFrame();
     battleScene.render(resolve,say,combatMs());
+    static const ReincompSceneHost sceneHost{resolve,il2cpp_resolve_icall,say};
+    external_scenes::frame(sceneHost);
+    modStories.render(resolve,say);
 }

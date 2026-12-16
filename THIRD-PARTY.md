@@ -14,6 +14,7 @@ release therefore carries a `licenses/` folder with the texts named below.
 | gRPC C# native extension (Grpc.Core 2.26.0) | `grpc_csharp_ext.x64.dll` | Apache-2.0; it statically links BoringSSL, c-ares, zlib, upb and address_sorting | `licenses/grpc/`: gRPC's `LICENSE` and `NOTICE.txt` at tag v1.26.0, and the texts of those five at the commits that tag uses |
 | zlib (inflate only) | linked into the executable | zlib license | `zlib.h` |
 | Remill (headers and semantics) | linked into the executable | Apache-2.0 | Remill's `LICENSE` |
+| wasmi 2.0.6, SHA-2, Rust standard library and dependencies | linked into the local field player | Apache-2.0 and other licenses listed in the notices | [Field interpreter notices](build/native_player/external_mods/field-notices.txt), included in the packaged `external_mods` directory |
 | Lunar Tear server | `bunker-server.exe`, from Bunker's releases | see Bunker's `THIRD-PARTY.md` | Bunker |
 
 ## In this repository

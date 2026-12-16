@@ -9,7 +9,7 @@ from follow_path import build as follow_path, build_scroll
 from header_button import adapted_source, header_source
 from liveness import build as liveness
 from metadata_accessors import lower
-from startup_backport import stage_controller
+from mod_player import stage_desktop
 
 SOURCE = Path(__file__).resolve().parent
 ROOT = SOURCE.parents[1]
@@ -91,9 +91,10 @@ def compile_adapter(work, dest, cxx, flags, original, bunker, abi):
     cpp.write_text(source)
     mobile = bunker/'android/app/src/main/cpp'
     modules = []
+    stage_desktop(mobile, work)
     for name in ('title_now','badge_pace','arena_season','big_hunt_season','render_pace','flying_mom',
                  'roulette_ads','bunker_button_layout','controller_rules','controller_actions','free_cam','free_cam_pose','free_cam_ui'):
-        source = stage_controller(mobile, work) if name == 'controller_actions' else mobile/(name+'.c')
+        source = (work if name == 'controller_actions' or name.startswith('free_cam') else mobile)/(name+'.c')
         obj = work/(name+'.o')
         run(cxx,'-x','c','-std=gnu11','-O2','-I'+str(mobile),'-c',source,'-o',obj)
         modules.append(obj)
@@ -112,20 +113,8 @@ def compile_adapter(work, dest, cxx, flags, original, bunker, abi):
     adapted_module('battle_mods_settings',{
         'rename(temp, path) != 0': '!MoveFileExA(temp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)',
     },'#include <windows.h>\n')
-    # Unity already calls the translated battle HUD Update on its main thread.
-    # Use the pinned Arena rules and popup without replacing a guest MethodInfo.
-    adapted_module('battle_mods',{
-        'update_original(self, m);': '(void)m;',
-        'pthread_t thread;\n    if (pthread_create(&thread, NULL, install, NULL)) return -1;\n    pthread_detach(thread);\n    return 0;':
-            'return look_up();',
-    },suffix='\nvoid desktop_battle_update(void *self){update_hook(self,game.update);}\n')
-    adapted_module('battle_mods_ui',{
-        'free(type);':'il2cpp_free(type);',
-        'FIELD(action, f_method_ptr, void *) = (void *)fn;':
-            'FIELD(action, f_method_ptr, void *) = desktop_arena_tap_address(fn == row_tap);',
-        'static void *action_for(':'static void row_tap(void *, Method *);\nstatic void *action_for(',
-    },'extern void il2cpp_free(void *);\nextern void *desktop_arena_tap_address(unsigned);\n',
-       '\nvoid desktop_arena_tap(unsigned row, void *target){(row ? row_tap : open_popup)(target,NULL);}\n')
+    for name in ('battle_mods', 'battle_mods_ui'):
+        compile_module(name, (work/(name+'.c')).read_text(encoding='utf-8'))
     # The frame drives the voice step (desktopVoiceFrame): it never starts the phones' thread and hook.
     adapted_module('voice_language_step',{})
     adapted_module('voice_language',{
@@ -141,6 +130,11 @@ def compile_adapter(work, dest, cxx, flags, original, bunker, abi):
     run(dest.parent/'pods/python/python.exe', '-I', SOURCE/'header_emblem.py',
         dest/'WindowsPlayer_Data', bunker, work/'bunker_icon.h')
     compile_module('bunker_button', header_source(mobile))
-    run(cxx, *flags, '-DREINCOMP_BUNKER_MODULES', '-I'+str(mobile),
+    vm = work/'field-vm'
+    target = 'x86_64-pc-windows-gnu'
+    run('cargo', 'build', '--locked', '--release', '--manifest-path', ROOT/'host/field_vm/Cargo.toml',
+        '--target', target, '--target-dir', vm)
+    run(cxx, *flags, '-DREINCOMP_BUNKER_MODULES', '-I'+str(work), '-I'+str(mobile),
         '-static', '-shared', cpp, SOURCE/'hdr-output.cpp', SOURCE/'scene-shadows.cpp', *modules, ROOT/'host/bunker_view.cpp',
+        vm/target/'release/libreincomp_field.a', '-lbcrypt', '-lws2_32', '-luserenv', '-lntdll',
         '-lole32','-luuid','-lcomctl32','-lopengl32','-lgdi32','-ldxgi','-ld3d11','-ldcomp','-o',dest/'GameAssembly.dll')

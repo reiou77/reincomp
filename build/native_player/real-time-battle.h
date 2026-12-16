@@ -3,7 +3,9 @@
 #pragma once
 #include "../../game/guest.h"
 #include <fstream>
+#include "external-player.h"
 #include "../../host/real_time_battle.h"
+#include "../../host/mod_tactics.h"
 
 namespace real_time_battle {
 using namespace bunker::battle;
@@ -312,7 +314,7 @@ struct LiveRoster : Roster {
         const auto party = self ? field(GAME_PC(83e6ee90),self) : 0;
         if (!party) return 0;
         const Id active = field(GAME_PC(83b10f44),party) ? Id(field(GAME_PC(83b11064),party)) : 0;
-        const Id next = enemy(active,cycle);
+        const Id next = tactics().target(fight,*this,active,cycle);
         // Use the same selection and change notification as a tap on the
         // enemy HUD. Some scripted encounters provide no target callback.
         if (next && active!=next && field(GAME_PC(83b11184),party))
@@ -478,6 +480,11 @@ static void begin(addr_t instance, addr_t battle, unsigned number, int frame) {
     if (enabled) fight.capacity=unsigned(field(GAME_PC(83e806fc),battle));
     sceneId=unsigned(field(GAME_PC(83e81dc4),battle));
     trace(enabled?"begin":"stock",sceneId,story,type,frame,fight.capacity);
+    if (enabled && (tactics().size || tactics().techniques.enabled)) {
+        unsigned slots=0;
+        for (int i=0;i<4;++i) if (tactics().techniques.moves[i].count) slots|=1u<<i;
+        trace("external",tactics().size,tactics().scoped,slots);
+    }
 }
 
 static Memory *update(State &s,addr_t pc,Memory *memory) {
@@ -525,7 +532,7 @@ static Memory *update(State &s,addr_t pc,Memory *memory) {
         fight.outgoing = {};
         for (auto &c : fight.clocks) c.flows = 0;
     }
-    fight.advance(r,focus,elapsed);
+    tactics().advance(fight,r,focus,elapsed,wave,[&](Id id){ return r.percentage(id); });
     const auto orders = get(GAME_PC(8327fb94));
     if (!orders) return original();
     const auto immediate = interrupt ? 0 : field(GAME_PC(832852d4),orders);
@@ -533,13 +540,16 @@ static Memory *update(State &s,addr_t pc,Memory *memory) {
     const auto *caster = r.find(source);
     const auto *clock = fight.clock(source);
     const bool hostile = caster && caster->active && !caster->ally;
-    if (hostile && !clock->flows) fight.announce(source);
+    if (hostile && !clock->flows) tactics().announce(fight,*caster);
     auto display = fight.display(r,wave,running,source,lastTarget);
     display.cleared = !r.livingEnemy;
+    tactics().techniques.populate(display,fight.tick);
     waveCleared=display.cleared && r.livingAlly;
     Input input;
     exchange(&display,&input);
-
+    external_mods::battle(display,input);
+    if (!display.cleared) tactics().techniques.apply(input,fight.tick);
+    if (input.techniques) trace("technique",input.techniques>>5,tactics().techniques.index+1);
     steering = !input.cancel && (r.livingEnemy || display.transitioning) && r.livingAlly;
     if (input.change && !input.cancel && r.livingEnemy && r.livingAlly) {
         const Id next = r.neighbour(focus,input.change);
@@ -554,6 +564,7 @@ static Memory *update(State &s,addr_t pc,Memory *memory) {
     }
     selectPortrait(r.presenter(fight.control));
     const auto player = r.find(fight.control);
+    tactics().suggest(fight,r,input);
     if (player && player->active && fight.input(input)) trace("dodge",fight.control,display.warning);
     const Id target = r.lockOn(fight.control,input.cycle && !input.cancel);
     if (target!=lastTarget || input.cycle) trace("target",lastTarget,target,input.cycle);
@@ -565,6 +576,7 @@ static Memory *update(State &s,addr_t pc,Memory *memory) {
         hud.targetHealth = r.percentage(target);
         hud.pad = input.pad;
         hud.cleared = !r.livingEnemy;
+        tactics().techniques.populate(hud,fight.tick);
         if (hud.recover && !display.recover) trace("recover",fight.control,hud.contactAt);
         MotionSample motion;
         if (!steering) hud.steerable=false;
@@ -588,14 +600,14 @@ static Memory *update(State &s,addr_t pc,Memory *memory) {
         if (!request) threads->Run(GAME_PC(83e8125c),{battle,1,0});
         memory = original();
         if (clock->flows) {
-            if (hostile) fight.started(*caster,false);
+            if (hostile) tactics().started(fight,*caster,false);
             trace("special",source,running,hostile);
         }
         return memory;
     }
     // A lethal hit can precede the wave-end callback by several updates.
     if (!r.livingAlly || !r.livingEnemy) return returnValue(s,memory,0);
-    const auto choice = fight.choose(r,running,source,target);
+    const auto choice = tactics().prefer(fight,r,fight.choose(r,running,source,target));
     if (!choice || !field(GAME_PC(83285354),orders)) return returnValue(s,memory,0);
     if (immediate) trace("pending",source,choice);
     if (!request) threads->Run(GAME_PC(83e8125c),{battle,1,0});
@@ -604,22 +616,31 @@ static Memory *update(State &s,addr_t pc,Memory *memory) {
     memory = original();
     scheduled = 0;
     if (dequeued) {
-        fight.started(*r.find(choice));
+        tactics().started(fight,*r.find(choice));
         trace("attack",choice,fight.control,running,request);
     }
     return memory;
 }
 
 static bool configured() {
+    bool local=std::getenv("REINCOMP_LOCAL_STORIES")!=nullptr;
 #ifdef _WIN32
     const auto root = _wgetenv(L"REINCOMP_PLAYER_DATA");
     if (!root) return false;
-    std::ifstream config(std::filesystem::path(root)/"server"/"real_time_battles.conf");
+    const auto path=std::filesystem::path(root)/"server";
+    tactics().load(local?path:std::filesystem::path{});
+    const auto player=external_read_player(local?_wfopen((path/"external-player.conf").c_str(),L"r"):nullptr);
+    std::ifstream config(path/"real_time_battles.conf");
 #else
     const auto root = std::getenv("REINCOMP_PLAYER_DATA");
     if (!root || !*root) return false;
-    std::ifstream config(std::string(root)+"/save/real_time_battles.conf");
+    const auto path=std::string(root)+"/save/real_time_battles.conf";
+    tactics().load(local?std::filesystem::path(path).parent_path():std::filesystem::path{});
+    const auto player=external_player(local?path.c_str():nullptr);
+    std::ifstream config(path);
 #endif
+    if (tactics().scoped || tactics().techniques.enabled) return true;
+    if (player.real_time>=0) return player.real_time!=0;
     std::string setting;
     return std::getline(config,setting) && setting=="enabled=on";
 }

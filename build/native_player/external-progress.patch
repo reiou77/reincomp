@@ -1,0 +1,120 @@
+--- a/data.go
++++ b/data.go
+@@ -8,4 +8,5 @@
+ 
+ 	pb "lunar-tear/server/gen/proto"
++	"lunar-tear/server/internal/mods"
+ 	"lunar-tear/server/internal/store"
+ 	"lunar-tear/server/internal/userdata"
+@@ -77,4 +78,5 @@
+ 	// sent "[]" for any table missing from that hand-kept list (Bunker's
+ 	// IUserLimitedOpen and campaign tables among them).
++	mods.ExternalStory(user.UserId, user.RegisterDatetime, 0, 0)
+ 	result := userdata.ProjectTables(user, req.TableName)
+ 	return &pb.UserDataGetResponse{
+--- a/quest_main.go
++++ b/quest_main.go
+@@ -13,4 +13,5 @@
+ 	"lunar-tear/server/internal/questflow"
+ 	"lunar-tear/server/internal/runtime"
++	"lunar-tear/server/internal/mods"
+ 	"lunar-tear/server/internal/store"
+ 	"lunar-tear/server/internal/userdata"
+@@ -78,5 +79,5 @@
+ 	userId := CurrentUserId(ctx, s.users, s.sessions)
+ 	nowMillis := gametime.NowMillis()
+-	s.users.UpdateUser(userId, func(user *store.UserState) {
++	stored, saveErr := s.users.UpdateUser(userId, func(user *store.UserState) {
+ 		if req.IsReplayFlow {
+ 			engine.HandleQuestStartReplay(user, req.QuestId, req.IsBattleOnly, req.UserDeckNumber, nowMillis)
+@@ -87,4 +88,7 @@
+ 	})
+ 
++	if saveErr == nil {
++		mods.ExternalStory(stored.UserId, stored.RegisterDatetime, mods.StoryStart, req.QuestId)
++	}
+ 	drops := engine.BattleDropRewards(req.QuestId)
+ 	pbDrops := make([]*pb.BattleDropReward, len(drops))
+@@ -148,5 +152,5 @@
+ 	var endedDrops []store.AutoOrbitDropEntry
+ 	var loopEnded bool
+-	_, err := s.users.UpdateUser(userId, func(user *store.UserState) {
++	stored, err := s.users.UpdateUser(userId, func(user *store.UserState) {
+ 		outcome = engine.HandleQuestFinish(user, req.QuestId, req.IsRetired, req.IsAnnihilated, nowMillis)
+ 		endedDrops, loopEnded = finishAutoOrbit(user, req.IsAutoOrbit, req.IsRetired, req.IsAnnihilated, model.QuestTypeMain, 0, req.QuestId, nowMillis, outcome.DropRewards)
+@@ -155,4 +159,5 @@
+ 		return nil, status.Errorf(codes.Internal, "save quest result: %v", err)
+ 	}
++	mods.ExternalStory(stored.UserId, stored.RegisterDatetime, mods.StoryResult(req.IsRetired, req.IsAnnihilated), req.QuestId)
+ 
+ 	autoOrbitReward := emptyAutoOrbitReward()
+--- a/quest_event.go
++++ b/quest_event.go
+@@ -9,4 +9,5 @@
+ 	"lunar-tear/server/internal/model"
+ 	"lunar-tear/server/internal/questflow"
++	"lunar-tear/server/internal/mods"
+ 	"lunar-tear/server/internal/store"
+ 
+@@ -24,5 +25,5 @@
+ 	nowMillis := gametime.NowMillis()
+ 	var deckErr error
+-	s.users.UpdateUser(userId, func(user *store.UserState) {
++	stored, saveErr := s.users.UpdateUser(userId, func(user *store.UserState) {
+ 		if deckErr = engine.CheckLimitContentDeck(user, req.EventQuestChapterId, req.QuestId, req.UserDeckNumber, nowMillis); deckErr != nil {
+ 			return
+@@ -36,4 +37,7 @@
+ 	}
+ 
++	if saveErr == nil {
++		mods.ExternalStory(stored.UserId, stored.RegisterDatetime, mods.StoryStart, req.QuestId)
++	}
+ 	drops := engine.BattleDropRewards(req.QuestId)
+ 	pbDrops := make([]*pb.BattleDropReward, len(drops))
+@@ -61,5 +65,5 @@
+ 	var endedDrops []store.AutoOrbitDropEntry
+ 	var loopEnded bool
+-	_, err := s.users.UpdateUser(userId, func(user *store.UserState) {
++	stored, err := s.users.UpdateUser(userId, func(user *store.UserState) {
+ 		outcome = engine.HandleEventQuestFinish(user, req.EventQuestChapterId, req.QuestId, req.IsRetired, req.IsAnnihilated, nowMillis)
+ 		endedDrops, loopEnded = finishAutoOrbit(user, req.IsAutoOrbit, req.IsRetired, req.IsAnnihilated, model.QuestTypeEvent, req.EventQuestChapterId, req.QuestId, nowMillis, outcome.DropRewards)
+@@ -68,4 +72,5 @@
+ 		return nil, status.Errorf(codes.Internal, "save quest result: %v", err)
+ 	}
++	mods.ExternalStory(stored.UserId, stored.RegisterDatetime, mods.StoryResult(req.IsRetired, req.IsAnnihilated), req.QuestId)
+ 
+ 	autoOrbitReward := emptyAutoOrbitReward()
+--- a/quest_extra.go
++++ b/quest_extra.go
+@@ -8,4 +8,5 @@
+ 	"lunar-tear/server/internal/gametime"
+ 	"lunar-tear/server/internal/questflow"
++	"lunar-tear/server/internal/mods"
+ 	"lunar-tear/server/internal/store"
+ 
+@@ -20,8 +21,11 @@
+ 	userId := CurrentUserId(ctx, s.users, s.sessions)
+ 	nowMillis := gametime.NowMillis()
+-	s.users.UpdateUser(userId, func(user *store.UserState) {
++	stored, saveErr := s.users.UpdateUser(userId, func(user *store.UserState) {
+ 		engine.HandleExtraQuestStart(user, req.QuestId, req.UserDeckNumber, nowMillis)
+ 	})
+ 
++	if saveErr == nil {
++		mods.ExternalStory(stored.UserId, stored.RegisterDatetime, mods.StoryStart, req.QuestId)
++	}
+ 	drops := engine.BattleDropRewards(req.QuestId)
+ 	pbDrops := make([]*pb.BattleDropReward, len(drops))
+@@ -46,5 +50,5 @@
+ 	userId := CurrentUserId(ctx, s.users, s.sessions)
+ 	var outcome questflow.FinishOutcome
+-	_, err := s.users.UpdateUser(userId, func(user *store.UserState) {
++	stored, err := s.users.UpdateUser(userId, func(user *store.UserState) {
+ 		outcome = engine.HandleExtraQuestFinish(user, req.QuestId, req.IsRetired, req.IsAnnihilated, nowMillis)
+ 	})
+@@ -52,4 +56,5 @@
+ 		return nil, status.Errorf(codes.Internal, "save quest result: %v", err)
+ 	}
++	mods.ExternalStory(stored.UserId, stored.RegisterDatetime, mods.StoryResult(req.IsRetired, req.IsAnnihilated), req.QuestId)
+ 
+ 	return &pb.FinishExtraQuestResponse{

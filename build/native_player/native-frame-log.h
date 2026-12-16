@@ -87,6 +87,12 @@ static void *bunkerApi(const char *name){
 }
 static void bunkerLog(const char *message){std::fprintf(stderr,"%s\n",message);}
 #include "../../host/real_time_scene.h"
+#include "../../host/mod_story.h"
+#include "external-scenes.h"
+static reincomp::stories::Player modStories;
+extern "C" __declspec(dllexport) bool ModStoryInput(const reincomp::stories::Input *input) {
+    return external_scenes::input(*input) || modStories.input(*input);
+}
 namespace battle_hud {
 static bunker::battle::Scene scene;
 extern "C" __declspec(dllexport) void RealTimeBattleHud(const bunker::battle::Display *d,bunker::battle::MotionSample *motion) {
@@ -182,11 +188,16 @@ static void showBunkerFromHeader(){
 static std::atomic<P> brainLateUpdate{};
 extern "C" __declspec(dllexport) void DesktopFreeCamToggle(){free_cam_toggle();}
 #ifdef FREE_CAM_HAS_FOLLOW
-extern "C" __declspec(dllexport) void DesktopFreeCamFollow(int fixed){
-    free_cam_request_follow(fixed ? FREE_CAM_FIXED : FREE_CAM_RELATIVE);
+extern "C" __declspec(dllexport) void DesktopFreeCamFollow(int command){
+    if(command==3){external_follow_request();return;}
+    if(command==2){external_follow_recenter();return;}
+    free_cam_request_follow(command ? FREE_CAM_FIXED : FREE_CAM_RELATIVE);
 }
 #endif
-extern "C" __declspec(dllexport) int DesktopFreeCamActive(){return free_cam_active();}
+extern "C" __declspec(dllexport) int DesktopFollowPad(float lx,float ly,float rx,float ry){
+    return external_follow_pad(lx,ly,rx,ry);
+}
+extern "C" __declspec(dllexport) int DesktopFreeCamActive(){return external_follow_active()?2:free_cam_active();}
 // right, up, forward, look right, look down (degrees), speed steps, zoom (degrees), fast.
 extern "C" __declspec(dllexport) void DesktopFreeCamInput(const float *values){
     FreeCamInput input{{values[0],values[1],values[2]},{values[3],values[4]},values[5],values[6],values[7]!=0};
@@ -482,6 +493,13 @@ static void observePlayerFrame(){
 #ifdef REINCOMP_BUNKER_MODULES
     desktopPadFrame();
     battle_hud::render();
+    static const ReincompSceneHost sceneHost{bunkerApi, [](const char *name) -> void * {
+        if (!name) return nullptr;
+        auto it = registry.find(name);
+        return it == registry.end() ? nullptr : it->second;
+    }, bunkerLog};
+    external_scenes::frame(sceneHost);
+    modStories.render(bunkerApi,bunkerLog);
     desktopVoiceFrame();
 #endif
     if(frame_cpu::enabled)frame_cpu::begin(id);

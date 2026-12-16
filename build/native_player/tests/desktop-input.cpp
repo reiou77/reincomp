@@ -691,6 +691,19 @@ int main(){
     windowsKey='K';next();frame();assert(input.dodge && !input.held);
     next();frame();assert(!input.dodge);
     windowsKey=0;next();frame();
+    // The controller's A over an external technique must reach the same
+    // slot as key 6. No duplicate tap may reach the party controls behind it.
+    hud.bar.slots[1].label[0]='S';
+    frame();
+    assert(controllerCursor.park(controllerCursor.owner,{.5f,92.f/720}));
+    pad.wButtons=XINPUT_GAMEPAD_A;
+    assert(next()==0);frame();
+    assert(input.techniques==bunker::battle::QuickBar::key(1) && !input.attack);
+    assert(next()==0);frame();assert(!input.techniques);
+    pad.wButtons=0;assert(next()==0);frame();assert(!input.techniques);
+    windowsKey='6';next();frame();assert(input.techniques==bunker::battle::QuickBar::key(1));
+    windowsKey=0;next();frame();assert(!input.techniques);
+    hud.bar={};frame();
     // One movement sample must reverse the stick, without dragging it
     // back through the centre over several attack frames.
     keys['a']=true;next();frame();

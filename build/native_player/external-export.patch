@@ -1,0 +1,9 @@
+--- a/saves.go
++++ b/saves.go
+@@ -66,5 +66,5 @@
+ 	}
+ 	archive := zip.NewWriter(file)
+-	for _, name := range []string{"game.db", "auth.db", "auth.key"} {
++	for _, name := range []string{"game.db", "auth.db", "auth.key", "external-checkpoints.json"} {
+ 		source, e := os.Open(filepath.Join(data, name))
+ 		if os.IsNotExist(e) {

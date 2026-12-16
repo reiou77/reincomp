@@ -13,6 +13,8 @@
 #include <fstream>
 #include <string>
 #include "../../host/real_time_controls.h"
+#include "../../host/mod_tactics.h"
+#include "../native_player/external-mods.h"
 #include <unistd.h>
 #include <vector>
 

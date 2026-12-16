@@ -107,7 +107,8 @@ For the Windows build running under Steam Proton, see the
 The experimental native x86-64 player uses Unity 2019.4.29f1's
 `linux64_withgfx_nondevelopment_il2cpp` module, its matching
 `UnityPlayer_s.debug`, and a prepared install's `.bunker-player` directory.
-Build on x86-64 Linux with Python 3.11+, a C++17 compiler, CMake, GNU
+Build on x86-64 Linux with Python 3.11+, Rust 1.86+ with Cargo and the
+`x86_64-unknown-linux-gnu` target, a C++17 compiler, CMake, GNU
 binutils, the OpenSSL, OpenGL and X11 headers (`libssl-dev libgl-dev libx11-dev` on Ubuntu), and the
 recompiler dependencies listed below.
 
@@ -283,6 +284,7 @@ bytes and MD5 checksum. These checks also work in an install path with spaces.
 | Python 3.12 | the build scripts |
 | LLVM 18.1.8 for Windows (`clang+llvm-18.1.8-x86_64-pc-windows-msvc`, from LLVM's releases) | compiling the recompiled code; it must be version 18 |
 | MinGW-w64 GCC 15 (`g++` on `PATH`) | compiling and linking the game executable |
+| Rust 1.86+ with Cargo on `PATH` and `rustup target add x86_64-pc-windows-gnu` | compiling the portable [field interpreter](host/field_vm) for the Windows player |
 | Microsoft Visual C++ Redistributable 2015-2022 | the Firebase and gRPC DLLs beside the game need it; most PCs have it |
 | Go 1.25.8 or compatible newer version | the launcher, Windows Bunker server and Archive converters |
 | Unity 2019.4.29f1 with Windows IL2CPP build support | the x64 non-development Windows player |

@@ -13,8 +13,16 @@ launcher/go.mod text eol=lf
 build/native_player/*.go text eol=lf
 build/native_player/*.patch text eol=lf
 build/native_player/*.py text eol=lf
+build/mod_*.py text eol=lf
+sdk/**/*.py text eol=lf
+build/picturebook/** text eol=lf
 build/native_player/*.css text eol=lf
 build/native_player/*.html text eol=lf
+build/native_player/external-mods.js text eol=lf
+build/native_player/external_mods/**/*.py text eol=lf
+build/native_player/external_mods/**/*.html text eol=lf
+build/native_player/external_mods/**/*.json text eol=lf
+build/native_player/external_mods/**/*.ogg binary
 build/native_player/desktop_shader.py text eol=crlf
 build/native_player/resource-setup.html -text
 *.cpp text eol=lf

@@ -7,10 +7,15 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <string>
 
 void *linuxBunkerResolve(const char *name);
 extern "C" {
 #include "bunker_button.h"
+#include "battle_mods.h"
+void desktop_battle_update(void *);
+void desktop_arena_tap(unsigned,void *);
 void desktop_header_start(void *);
 void desktop_header_update(void *);
 void desktop_header_tap(void *);
@@ -42,11 +47,21 @@ template<class... Args> uintptr_t invoke(const char *name,Args... args) {
 
 BunkerViewPort *window;
 uintptr_t marker;
+uintptr_t arenaMarkers[2];
 void say(const char *message) { std::fprintf(stderr,"%s\n",message); }
 void open() { window->send("toggle"); }
 }
 
 extern "C" void *desktop_bunker_tap_address() { return reinterpret_cast<void *>(marker); }
+extern "C" void *desktop_arena_tap_address(unsigned row) {
+    return row<2 ? reinterpret_cast<void *>(arenaMarkers[row]) : nullptr;
+}
+void installArena(uintptr_t open,uintptr_t row) {
+    arenaMarkers[0]=open;
+    arenaMarkers[1]=row;
+}
+void arenaTap(unsigned row,P target) { desktop_arena_tap(row,target); }
+void battleUpdate(P presenter) { desktop_battle_update(presenter); }
 
 void install(BunkerViewPort &view,uintptr_t tapAddress) {
     window=&view;
@@ -56,9 +71,22 @@ void install(BunkerViewPort &view,uintptr_t tapAddress) {
 // The first input frame runs after IL2CPP startup, before the headers start.
 void prepare() {
     static bool tried=false;
-    if (!window || tried) return;
+    if (tried) return;
     tried=true;
     auto assembly=il2cpp_domain_assembly_open(il2cpp_domain_get(),"Assembly-CSharp");
+    const char *root=std::getenv("REINCOMP_PLAYER_DATA");
+    if (assembly && root && *root && arenaMarkers[0] && arenaMarkers[1]) {
+        auto battle=il2cpp_class_from_name(il2cpp_assembly_get_image(assembly),
+            "Dark.View.HeadUpDisplay","BattleSystemMenuPresenter");
+        auto update=battle ? il2cpp_class_get_method_from_name(battle,"Update",0) : nullptr;
+        const auto path=std::string(root)+"/save/battle_mods.conf";
+        if (update && battle_mods_init(linuxBunkerResolve,say,path.c_str())==0 &&
+            battle_mods_ui_init(linuxBunkerResolve,say)==0) {
+            battleMethod.store(update,std::memory_order_release);
+            say("Bunker Arena mods: ready");
+        } else say("Bunker Arena mods: could not resolve the original battle HUD");
+    }
+    if (!window) return;
     auto type=assembly ? il2cpp_class_from_name(il2cpp_assembly_get_image(assembly),
         "Dark.View.HeadUpDisplay.Header","HeaderButtons") : nullptr;
     if (!type || bunker_button_init(linuxBunkerResolve,say,open)!=0) {

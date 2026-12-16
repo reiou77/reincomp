@@ -1,0 +1,26 @@
+--- a/saves.go
++++ b/saves.go
+@@ -19,5 +19,5 @@
+ 
+ // Largest accepted size for each file in a save backup.
+-var saveLimits = map[string]int64{"game.db": 2 << 30, "auth.db": 256 << 20, "auth.key": 1 << 10}
++var saveLimits = map[string]int64{"game.db": 2 << 30, "auth.db": 256 << 20, "auth.key": 1 << 10, storyArchive: 48 << 20}
+ 
+ // ImportSaves replaces the saves in dataRoot with a backup from Export save
+@@ -92,4 +92,9 @@
+ 		}
+ 	}
++	if found[storyArchive] {
++		if e := restoreStories(stage); e != nil {
++			return e
++		}
++	}
+ 	if e := keepLocalSettings(dataRoot, stage); e != nil {
+ 		return fmt.Errorf("Cannot keep local settings: %w", e)
+@@ -121,4 +126,6 @@
+ 	defer local.Close()
+ 	names := []string{
++		"external-gameplay.json", "external-player.conf", "external-tactics.conf",
++		"external-techniques.conf", "external-quests.conf",
+ 		"calendar.json", "content.json", "summon-list.json", "summon-details.json",
+ 		"day-start.json", "client-days.reset", "client-days.generation", "server.id",

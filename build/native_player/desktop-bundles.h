@@ -272,6 +272,7 @@ static std::filesystem::path convertBundleStream(P stream,unsigned crc){
 template<bool Async> static void loadDesktopStream(State &s,void *original){
     auto path=convertBundleStream(reinterpret_cast<P>(s.gpr.x0.qword),s.gpr.x1.dword);
     if(path.empty()){invoke<P,P,uint32_t,uint32_t>(s,original);return;}
+    if(auto mod=modBundle(path); !mod.empty())path=std::move(mod);
     static auto load=[]{
         const char *name=Async?"UnityEngine.AssetBundle::LoadFromFileAsync_Internal":"UnityEngine.AssetBundle::LoadFromFile_Internal";
         auto m=std::lower_bound(std::begin(methods),std::end(methods),name,[](auto &m,const char *n){return std::strcmp(m.name,n)<0;});

@@ -1,0 +1,215 @@
+--- a/controller_actions.c
++++ b/controller_actions.c
+@@ -404,4 +404,5 @@
+ } startup;
+ 
++#include "external-player.h"
+ void bunker_startup_load(const char *path) {
+     drop(&startup.screen);
+@@ -410,6 +411,5 @@
+     FILE *file = path ? fopen(path, "r") : NULL;
+     char line[32];
+-    if (!file) return;
+-    while (fgets(line, sizeof line, file)) {
++    while (file && fgets(line, sizeof line, file)) {
+         line[strcspn(line, "\r\n")] = 0;
+         if (!strcmp(line, "enabled=on")) startup.splash = startup.movies = 1;
+@@ -418,5 +418,10 @@
+         else if (!strcmp(line, "hide_roulette=on")) startup.hide_roulette = 1;
+     }
+-    fclose(file);
++    if (file) fclose(file);
++    ExternalPlayer p = external_player(path);
++    startup.splash = startup.movies = external_switch(startup.splash, p.startup);
++    startup.news = external_switch(startup.news, p.news);
++    startup.hide_counts = external_switch(startup.hide_counts, p.counts);
++    startup.hide_roulette = external_switch(startup.hide_roulette, p.roulette);
+ }
+ 
+--- a/free_cam.c
++++ b/free_cam.c
+@@ -23,4 +23,5 @@
+ // If anything is missing the game runs as it was; an exception from the engine switches the free camera off.
+ #include "free_cam.h"
++#include "external-follow.h"
+ #ifdef BUNKER_REAL_TIME
+ #include "real_time.h"
+@@ -102,4 +103,7 @@
+ static char settings_path[1024];
+ static FreeCamSettings settings;
++static ExternalPlayer profile;
++static ExternalFollow profile_pose;
++static int use_profile;
+ static int ready;       // the engine's methods are found
+ static FreeCamMode mode;  // written on Unity's thread, read also by the controller
+@@ -128,4 +132,5 @@
+ 
+ static void change_mode(FreeCamMode next) {
++    profile_pose.placed = 0;
+     follow.restore = 0;
+     if (next == FREE_CAM_OFF || next == FREE_CAM_FLY) {
+@@ -231,4 +236,8 @@
+     frames = 0;
+     free_cam_load(settings_path, &settings);
++    profile = external_player(settings_path);
++    settings.enabled = external_switch(settings.enabled, profile.free_camera);
++    __atomic_store_n(&use_profile, profile.distance > 0, __ATOMIC_RELEASE);
++    if (!profile.distance && free_cam_mode() == FREE_CAM_PROFILE) change_mode(FREE_CAM_OFF);
+     if (!settings.enabled && free_cam_mode() != FREE_CAM_OFF) {
+         change_mode(FREE_CAM_OFF);
+@@ -312,4 +321,6 @@
+     free_cam_touch_step(&fingers, down, used, (float)*(int *)unboxed(width), (float)*(int *)unboxed(height), input);
+ }
++
++#include "external-follow.inc"
+ 
+ // --- Attach to a character ---------------------------------------------------
+@@ -429,5 +440,6 @@
+             frame.yaw = free_cam_turn_step(&follow.turn, now.yaw, delta ? *(float *)unboxed(delta) : 0);
+         }
+-        free_cam_follow_pose(&pose, &follow.attachment, &frame, current);
++        if (current == FREE_CAM_PROFILE) apply_profile(&now);
++        else free_cam_follow_pose(&pose, &follow.attachment, &frame, current);
+         if (want == FREE_CAM_OFF) return;  // no change requested
+         if (want == current) {
+@@ -441,4 +453,9 @@
+     follow.turn = (FreeCamTurn){now.yaw, 0};
+     change_mode(want);
++    if (want == FREE_CAM_PROFILE) {
++        apply_profile(&now);
++        say("Free camera: following with external camera settings");
++        return;
++    }
+     say(want == FREE_CAM_RELATIVE ? "Free camera: following with turns" : "Free camera: following at a fixed angle");
+ }
+@@ -491,5 +508,5 @@
+         free_cam_pose_step(&pose, &input, delta ? *(float *)unboxed(delta) : 0);
+     }
+-    if (free_cam_mode() == FREE_CAM_RELATIVE) {
++    if (free_cam_mode() == FREE_CAM_RELATIVE || free_cam_mode() == FREE_CAM_PROFILE) {
+         remember_scene_camera(transform);
+         if (refused) return;
+@@ -541,5 +558,5 @@
+ void free_cam_toggle(void) {
+     FreeCamMode current = free_cam_mode();
+-    if (current == FREE_CAM_RELATIVE || current == FREE_CAM_FIXED) {
++    if (current == FREE_CAM_RELATIVE || current == FREE_CAM_FIXED || current == FREE_CAM_PROFILE) {
+         change_mode(FREE_CAM_FLY);
+         say("Free camera: detached");
+@@ -550,5 +567,6 @@
+ 
+ void free_cam_request_follow(FreeCamMode want) {
+-    if ((want == FREE_CAM_RELATIVE || want == FREE_CAM_FIXED) && free_cam_mode() != FREE_CAM_OFF)
++    if ((want == FREE_CAM_RELATIVE || want == FREE_CAM_FIXED || (want == FREE_CAM_PROFILE && external_follow_available()))
++            && free_cam_mode() != FREE_CAM_OFF)
+         __atomic_store_n(&requested, want, __ATOMIC_RELEASE);
+ }
+@@ -637,5 +655,5 @@
+     if (!path || strlen(path) >= sizeof settings_path) return -1;
+     snprintf(settings_path, sizeof settings_path, "%s", path);
+-    free_cam_load(settings_path, &settings);
++    read_settings();
+ #define LOAD(name) if (!(*(void **)&il2cpp.name = resolve("il2cpp_" #name))) return -1;
+     LOAD(domain_get) LOAD(domain_get_assemblies) LOAD(assembly_get_image) LOAD(class_from_name) LOAD(class_get_methods)
+--- a/battle_mods.c
++++ b/battle_mods.c
+@@ -36,4 +36,5 @@
+ // stops the mods for that battle. Every finding is one log line.
+ #include "battle_mods.h"
++#include "external-player.h"
+ #ifdef BUNKER_REAL_TIME
+ #include "real_time.h"
+@@ -92,4 +93,6 @@
+ static char settings_path[1024];
+ static BattleMods mods;    // the settings
++static BattleMods personal;
++static ExternalPlayer profile;
+ static BattleMods active;  // what this frame applies: the settings where the mods apply, else all off
+ 
+@@ -427,5 +430,11 @@
+ void battle_mods_set(BattleMods next) {
+     mods = next;
+-    if (battle_mods_save(settings_path, &mods)) say("Battle mods: the settings could not be saved");
++    // Tapping a pack-controlled switch changes this session only. A tap on
++    // another switch must never copy the external preferences into the save.
++    if (profile.no_death < 0) personal.no_death = next.no_death;
++    if (profile.one_hit < 0) personal.one_hit = next.one_hit;
++    if (profile.zero_cooldown < 0) personal.zero_cooldown = next.zero_cooldown;
++    if (profile.story < 0) personal.story = next.story;
++    if (battle_mods_save(settings_path, &personal)) say("Battle mods: the settings could not be saved");
+ }
+ 
+@@ -464,5 +473,10 @@
+     if (!path || strlen(path) >= sizeof settings_path) return -1;
+     snprintf(settings_path, sizeof settings_path, "%s", path);
+-    battle_mods_load(settings_path, &mods);
++    battle_mods_load(settings_path, &personal);
++    profile = external_player(settings_path);
++    mods.no_death = external_switch(personal.no_death, profile.no_death);
++    mods.one_hit = external_switch(personal.one_hit, profile.one_hit);
++    mods.zero_cooldown = external_switch(personal.zero_cooldown, profile.zero_cooldown);
++    mods.story = external_switch(personal.story, profile.story);
+ #ifdef BUNKER_REAL_TIME
+     real_time_init(resolve, log, path);
+--- a/free_cam_pose.h
++++ b/free_cam_pose.h
+@@ -32,5 +32,5 @@
+ 
+ typedef enum {
+-    FREE_CAM_OFF, FREE_CAM_FLY, FREE_CAM_RELATIVE, FREE_CAM_FIXED
++    FREE_CAM_OFF, FREE_CAM_FLY, FREE_CAM_RELATIVE, FREE_CAM_FIXED, FREE_CAM_PROFILE
+ } FreeCamMode;
+ 
+--- a/free_cam.h
++++ b/free_cam.h
+@@ -30,6 +30,10 @@
+ #define FREE_CAM_HAS_FOLLOW 1
+ /** Attach the current shot, change how it follows, or detach by choosing the active mode again.
+- * Takes FREE_CAM_RELATIVE or FREE_CAM_FIXED, from any thread. Ignored when the camera is off. */
++ * Takes FREE_CAM_RELATIVE, FREE_CAM_FIXED or an enabled FREE_CAM_PROFILE, from any thread. */
+ void free_cam_request_follow(FreeCamMode mode);
++int external_follow_available(void);
++int external_follow_active(void);
++void external_follow_request(void);
++void external_follow_recenter(void);
+ FreeCamMode free_cam_mode(void);
+ /** 1 while the player flies the camera: the game's own movement and camera gestures are not for it then. */
+--- a/free_cam_ui.c
++++ b/free_cam_ui.c
+@@ -10,5 +10,5 @@
+ //   (Dark.Game.TurnBattle.HeadUpDisplay.CharacterViewer.CharacterViewerHudVisibleControlButton._button).
+ //   They sit next to Back and share its visibility, leaving Hide itself usable.
+-// All three buttons fade after three seconds, including the selected one.
++// All buttons fade after three seconds, including the selected one.
+ // CAM switches the free camera, as F6 and the controller's two sticks do. While
+ // it's on, TURN and FIXED beside it attach the shot to the character. A tap on
+@@ -95,4 +95,5 @@
+     {"free_cam_turn", "TURN", "[TURN]", FREE_CAM_RELATIVE},
+     {"free_cam_fixed", "FIXED", "[FIXED]", FREE_CAM_FIXED},
++    {"free_cam_profile", "TRAIL", "[TRAIL]", FREE_CAM_PROFILE},
+ };
+ #define BUTTONS (sizeof choices / sizeof choices[0])
+@@ -264,4 +265,9 @@
+     void *info = call(m_state, animator, (void *[]){&layer});
+     return info ? FIELD(info, 16, int32_t) : 0;  // AnimatorStateInfo begins with m_Name
++}
++
++static int visible_in_mode(size_t slot, FreeCamMode mode) {
++    if (!slot) return 1;
++    return mode != FREE_CAM_OFF && (choices[slot].mode != FREE_CAM_PROFILE || external_follow_available());
+ }
+ 
+@@ -306,5 +312,5 @@
+     }
+     call(m_set_is_enable, own, (void *[]){&yes});
+-    uint8_t visible = !slot || free_cam_mode() != FREE_CAM_OFF;
++    uint8_t visible = visible_in_mode(slot, free_cam_mode());
+     call(m_set_active, made, (void *[]){&visible});
+     copy->object = made;
+@@ -354,5 +360,5 @@
+     Button *copy = &buttons[slot];
+     FreeCamMode mode = free_cam_mode();
+-    int visible = opacity > 0 && (!slot || mode != FREE_CAM_OFF);
++    int visible = opacity > 0 && visible_in_mode(slot, mode);
+     if (visible != copy->shown) {
+         uint8_t value = (uint8_t)visible;

@@ -14,6 +14,10 @@ static bool near(float a,float b) { return std::fabs(a-b)<1e-4f; }
 
 int main() {
     Controls c;
+    expect(!c.recenter(true,false) && c.recenter(true,true) && !c.recenter(true,true),
+           "a held Home or R3 is a single press");
+    expect(!c.recenter(true,false) && c.recenter(true,true),"a distinct second press reaches the camera");
+    expect(!c.recenter(false,false) && !c.recenter(true,true),"ignore a held key on return");
     Keys none,f6; f6.toggle=true;
     Pad off,pad,chord; pad.connected=chord.connected=true; chord.sticks=true;
     // A press counts once; a key already held when the game gets the keyboard does not count.
@@ -41,6 +45,14 @@ int main() {
     expect(c.follow(true,false,none,x)==Follow::None && !c.consumeX(),"X belongs to the character again after release");
     expect(c.follow(true,true,none,y)==Follow::Fixed && c.consumeY(),"Y while flying");
     expect(c.follow(true,false,none,off)==Follow::None && !c.consumeY(),"disconnect clears a consumed button");
+    Keys shifted=f7; shifted.fast=true;
+    expect(c.follow(true,true,shifted,pad)==Follow::Profile && c.follow(true,false,f7,pad)==Follow::None,
+           "Shift+F7 selects the profile without switching to TURN when Shift is released");
+    Pad rb=pad; rb.rb=true;
+    expect(c.follow(true,true,none,rb)==Follow::Profile && c.consumeRB(),"RB while flying attaches a pack profile");
+    expect(c.follow(true,false,none,rb)==Follow::None && c.consumeRB(),"the same press cannot trigger gameplay");
+    c.follow(true,false,none,pad);
+    expect(c.follow(true,false,none,rb)==Follow::None && !c.consumeRB(),"RB returns to gameplay after release");
 
     float v[Values];
     Keys keys; keys.right=keys.up=keys.forward=keys.fast=true;

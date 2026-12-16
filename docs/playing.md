@@ -7,6 +7,18 @@ Press **Esc** to close a preview or go back one step. For the original
 layout, turn off **Options → Use new design**. To switch back, choose
 **⋮ → Use new design**. The launcher remembers your choice.
 
+## Playing an external story
+
+Enable a story in **Bunker → Pod Programs → External Mods** and apply your changes.
+Restart the game for native plugins, battle controls or camera changes.
+The manager shows each story’s location. Once in the Cage, open Mama’s menu.
+
+- **Quests → Subquests** lists external stories and quest chapters. If multiple stories share the same entry, open **Side Stories** and choose a title.
+- **Menu** lists packs that use the main menu. Look under **More** for additional entries.
+- In a walking scene, tap a marker or use the movement and interaction controls. Choose **Exit** to leave.
+
+See [External Mods](external-mods.md) for setup and authoring instructions.
+
 ## Startup and interface
 
 In **Bunker → Pod Programs → Mods → Startup**, turn on **Skip splash screens and startup videos** and select **Save**.
@@ -78,6 +90,7 @@ Windows can use OpenGL and Direct3D 11 sharing (`WGL_NV_DX_interop2`) or an HDR-
 
 Export a save backup from **Options** in Bunker. Sign in once on a new installation before importing.
 The receiving device keeps its own event calendar, speed and custom banners, even if you import a ZIP or a single `game.db`.
+To transfer external campaign checkpoints, use a ZIP backup from an updated player. Import the same pack and compatible story revision on the receiving device. The ZIP can carry checkpoint files for profiles in the save. Copying only `game.db` omits those files. Mod downloads and options stay on each device.
 Set the schedule under **Pod Programs → Content** on a fresh installation.
 
 For command-line backups, use the name of your EXE. In PowerShell, for example,

@@ -6,6 +6,7 @@
 #include "real_time_battle.h"
 #include "real_time_art.h"
 #include "real_time_touch.h"
+#include "mod_quick_view.h"
 #include <cmath>
 
 namespace bunker::battle {
@@ -112,6 +113,7 @@ struct View {
     struct Tag { Piece group, fill, label, pointer, track; };
     struct Hint { Piece group, button, key, caption, line, status; };
     struct Layout {
+        QuickView<Piece> quick;
         Object root{}, face{}, rect{};
         Tag self{}, lock{};
         Piece strip{}, alert{}, cue{}, countdown{};
@@ -514,6 +516,7 @@ struct View {
             }
         }
         if (d.stage!=3) v.soundedAt=-1;
+        v.quick.render(*this,d.bar,touch);
         if (!touch && d.pad!=v.pad) {
             v.pad=d.pad;
             write(v.move.key,d.pad ? "LS" : "WASD");

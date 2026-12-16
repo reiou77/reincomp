@@ -214,6 +214,7 @@ extern "C" int __wrap__ZN6bunker7windows10SignalHost11BindCurrentEy(SignalHost *
 #include "liveness-walk.h"
 #include "battle-cleanup.h"
 #include "bunker-events.h"
+#include "external-mods.h"
 #include "real-time-battle.h"
 #include "unity-object.h"
 #include "download-menu.h"
@@ -490,6 +491,9 @@ extern "C" void __wrap__ZN6recomp21PublishGuestOverridesEv(){
     recomp::AddGuestDirectEntry(GAME_PC(825b25d0),native_gc::scan);
     recomp::AddGuestDirectEntry(GAME_PC(825b25cc),native_gc::scan);
     recomp::AddGuestDirectEntry(GAME_PC(825b04a8),native_gc::section);
+    if (guestRuntime) external_mods::install(*guestRuntime,
+        [](addr_t pc,const std::vector<addr_t> &args){return threads ? threads->Run(pc,args) : 0;},
+        [](const char *name){return modules && handle ? modules->Symbol(handle,name) : 0;});
     __real__ZN6recomp21PublishGuestOverridesEv();
 }
 extern "C" void PreparePlayerTraces(recomp::Runtime *runtime,recomp::Trace *traces,size_t count) {

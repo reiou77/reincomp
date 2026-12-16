@@ -735,6 +735,12 @@ func serveAndPlay(root, data, assets, game, server, view, native, apk, fps, rend
 			}
 		}
 		cmd.Env = append(cmd.Environ(), "REINCOMP_BUNKER_PORT_OFFSET="+portOffset)
+		var plugins, bundles string
+		if desktop && host == "" {
+			plugins, bundles = playerMods(data, gameLog)
+			cmd.Env = append(cmd.Env, "REINCOMP_LOCAL_STORIES=1")
+		}
+		cmd.Env = append(cmd.Env, "REINCOMP_NATIVE_MODS="+plugins, "REINCOMP_MOD_BUNDLES="+bundles)
 		if host != "" {
 			cmd.Env = append(cmd.Env, "REINCOMP_CONTROLLER_CONF="+filepath.Join(settings, "pods", "controller.conf"))
 		}

@@ -55,4 +55,21 @@ int main() {
     const std::string soldier = "3f6acbdb0d2932cee23909f78d5f123526963323fcd7af9f1f78ee601bf760b9-12345678";
     assert(convertedBundleKey(clue) == clue + ".waypoint1");
     assert(convertedBundleKey(soldier) == soldier + ".layout1");
+    const auto folder = std::filesystem::path("external-files");
+    std::filesystem::create_directory(folder);
+    const auto first = std::string(64,'a') + ".bundle", last = std::string(64,'b') + ".bundle";
+    const auto index = std::filesystem::path("external-bundles.tsv");
+    std::ofstream(index) << clue.substr(0,64) << "\t" << first << "\n"
+                         << clue.substr(0,64) << "\t" << last << "\n";
+    std::ofstream(folder/first) << "first";
+    std::ofstream(folder/last) << "last";
+    const ModBundles mods(index);
+    assert(mods.replacement(convertedBundleKey(clue)+".winbundle") == folder/last);
+    assert(mods.replacement(clue+".linuxbundle") == folder/last);
+    assert(mods.replacement(soldier+".winbundle").empty());
+    std::filesystem::remove(folder/last);
+    assert(mods.replacement(clue+".winbundle").empty());
+    std::filesystem::remove(folder/first);
+    std::filesystem::remove(folder);
+    std::filesystem::remove(index);
 }

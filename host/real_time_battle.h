@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include "mod_quickbar.h"
 
 namespace bunker::battle {
 
@@ -47,6 +48,7 @@ struct Input {
     bool cycle = false, pad = false, moving = false;
     float horizontal = 0, vertical = 0;
     bool walking = false;
+    unsigned techniques = 0;
 };
 
 struct Vec3 { float x, y, z; };
@@ -118,6 +120,7 @@ struct Display {
     int dodgeAt = -1;
     float dodgeX = 0, dodgeY = 0;
     bool steerable = false;
+    QuickBar bar{};
 };
 
 struct Actor {

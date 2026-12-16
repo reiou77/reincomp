@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src blob: data:; media-src blob:">
+<title>Picturebook · Story editor</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+    <path d="M2 5Q9 5 15 10V28Q10 23 2 23ZM17 10Q23 5 30 5V23Q22 23 17 28Z" fill="currentColor"/>
+    <path d="M6 6V2L15 7V9ZM26 6V2L17 7V9Z" fill="currentColor"/>
+  </svg>Picturebook</div>
+  <span id="title"></span>
+  <nav aria-label="Files">
+    <button id="newBook">New</button>
+    <button id="open">Open ZIP</button>
+    <button id="export" class="accent">Export ZIP <span aria-hidden="true">↓</span></button>
+  </nav>
+</header>
+<main>
+  <section id="work" aria-label="Level workspace">
+    <div class="tools">
+      <div class="tabs" role="group" aria-label="Editing tools">
+        <button data-tab="stops"><svg viewBox="0 0 20 20"><path d="M10 18S4 11 4 8a6 6 0 1112 0c0 3-6 10-6 10Z"/><circle cx="10" cy="8" r="2"/></svg>Stops</button>
+        <button data-tab="path"><svg viewBox="0 0 20 20"><circle cx="3" cy="14" r="2"/><circle cx="17" cy="5" r="2"/><path d="M5 14C15 14 5 5 15 5"/></svg>Path</button>
+        <button data-tab="art"><svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14" rx="1"/><path d="m2 14 5-5 4 4 3-3 4 4"/><circle cx="13" cy="7" r="1"/></svg>Art</button>
+        <button data-tab="book"><svg viewBox="0 0 20 20"><path d="M4 2h12v16H4zM7 2v16M10 6h4"/></svg>Book</button>
+      </div>
+      <div class="history">
+        <button id="undo" title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
+        <button id="redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo">↷</button>
+      </div>
+      <button id="preview">▶ Preview</button>
+    </div>
+    <div id="table">
+      <div id="stage">
+        <canvas id="picture" width="1280" height="720" aria-label="Scene with editable walking path and interaction points" tabindex="0"></canvas>
+        <div id="starter" hidden>
+          <svg viewBox="0 0 192 80" aria-hidden="true">
+            <path d="M6 68 63 34l23 14 53-39 47 30M6 68h180" opacity=".25" />
+            <path d="M6 62 63 62 139 39 186 39"/>
+            <circle cx="6" cy="62" r="4"/><circle cx="63" cy="62" r="4"/>
+            <circle cx="139" cy="39" r="4"/><circle cx="186" cy="39" r="4"/>
+          </svg>
+          <h2>Start with your painting</h2>
+          <p>Drop a wide PNG or JPEG here. A height of 720 px works well.</p>
+          <button id="startMap">Choose a map</button>
+        </div>
+        <div id="answers" hidden></div>
+      </div>
+    </div>
+    <div class="map">
+      <canvas id="overview" width="1280" height="108" aria-label="Full level. Drag or use the arrow keys to pan" tabindex="0"></canvas>
+      <footer><span id="status" role="status"></span><output id="coords"></output></footer>
+    </div>
+  </section>
+  <aside aria-label="Inspector"><div id="inspector"></div></aside>
+</main>
+<dialog id="confirm">
+  <form method="dialog"><h2 id="question"></h2><p id="detail"></p>
+  <div class="buttons"><button value="cancel">Cancel</button><button class="accent" id="proceed" value="ok">Continue</button></div></form>
+</dialog>
+<input id="upload" type="file" hidden>
+<div id="notice" role="alert" hidden></div>
+<script src="archive.js"></script>
+<script src="project.js"></script>
+<script src="stage.js"></script>
+<script src="editor.js"></script>
+</body>
+</html>

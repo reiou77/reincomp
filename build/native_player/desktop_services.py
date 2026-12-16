@@ -21,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import desktop_display
+from external_mods import pages as external_mods
 
 
 def new_design(data):
@@ -135,6 +136,7 @@ def main():
     def app_with_archive(token, origin):
         desktop_display.install(os.environ.get('REINCOMP_PLAYER_CONTROL'), os.environ.get('BUNKER_CONTROL_TOKEN', ''))
         app = original(token, origin)
+        external_mods.install(app, argument('--tools'))
         app.state.new_design = lambda: new_design(data)
         # This player has the controller's direct buttons and their keys: Pod Programs shows its Controller page.
         app.state.desktop_controller = 'windows'

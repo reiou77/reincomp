@@ -1,5 +1,6 @@
 #pragma once
 #include "../../game/guest.h"
+#include "../../host/mod_story_input.h"
 #include "../native_player/desktop-touch.h"
 #include "../native_player/battle-mouse.h"
 #include "../native_player/free-cam-controls.h"
@@ -44,8 +45,10 @@ class LinuxDesktopInput {
     // The mouse, the controller's A at its ring, and the movement stick (keys, left stick, D-pad).
     Contact pointer,padPointer,movement;
     bunker::desktop_touch::BattleMouse battleMouse;
+    bunker::desktop_touch::BattleRing battleRing;
     BunkerViewPort *view=nullptr;
-    bool chordHeld=false,covered=false;
+    bool chordHeld=false,covered=false,storyCovered=false;
+    reincomp::stories::Controller storyController;
     int padButton=-1,padChecked=0,screenSent=0;
     bool padBack=false,lastBack=false,walkTurn=false;
     int ring[3]{-1,-1,0};
@@ -135,20 +138,36 @@ class LinuxDesktopInput {
             stick.sticks=pad.held[linux_pad::L3] && pad.held[linux_pad::R3];
             stick.fast=pad.held[linux_pad::A];
             stick.x=pad.held[linux_pad::X]; stick.y=pad.held[linux_pad::Y];
+            stick.rb=pad.held[linux_pad::RB];
             stick.lx=move.x; stick.ly=move.y; stick.rx=aim.x; stick.ry=aim.y;
             stick.lt=pad.lt; stick.rt=pad.rt;
         }
         const bool switched=camera.toggled(game,keys,stick);
         if (switched) freeCam.toggle();
-        const bool flying=freeCam.active()!=0;
+        const int cameraMode=freeCam.active();
+        const bool flying=cameraMode==1;
         const auto choice=camera.follow(game,flying,keys,stick);
         if (!switched && freeCam.follow && choice!=free_cam_controls::Follow::None)
-            freeCam.follow(choice==free_cam_controls::Follow::Fixed);
+            freeCam.follow(static_cast<int>(choice));
         if (camera.consumeX()) pad.held[linux_pad::X]=false;
         if (camera.consumeY()) pad.held[linux_pad::Y]=false;
-        if (!flying) { camera.rest(); return false; }
+        if (camera.consumeRB()) pad.held[linux_pad::RB]=false;
+        const bool center=camera.recenter(game && cameraMode==2 && !switched,pressed(278) || pad.held[linux_pad::R3]);
+        if (!flying && cameraMode!=2) { camera.rest(); return false; }
+        if (cameraMode==2 && freeCam.profilePad) {
+            const float raw=game && pad.connected ? 1.f/32767 : 0.f;
+            if (freeCam.profilePad(pad.lx*raw,-pad.ly*raw,pad.rx*raw,-pad.ry*raw)) stick.rx=stick.ry=0;
+        }
         float values[free_cam_controls::Values];
         camera.read(game,keys,stick,{mouse.x,mouse.y,look,wheel[1]},dt,values);
+        if (cameraMode==2) {
+            if (center && freeCam.follow)
+                freeCam.follow(static_cast<int>(free_cam_controls::Follow::Recenter));  // Home or R3
+            pad.rx=pad.ry=0;
+            if (!stick.sticks) pad.held[linux_pad::R3]=false;
+            if (game) freeCam.input(values);
+            return false;
+        }
         // The Bunker's button was read before this.
         pad={};
         pad.connected=stick.connected;
@@ -179,21 +198,30 @@ class LinuxDesktopInput {
         bunker(w,h,pad.connected && focused && pad.held[linux_pad::Bunker]);
         if (onFrame) onFrame();
         // A pane over the game takes the pointer and the keys the game would read.
-        bool inactive=!focused || covered;
+        if (onStory) {
+            auto edge=[this](int code){ return keyDown && keyDown(code); };
+            auto keys=reincomp::stories::sample(w,h,at.x,at.y,dt,focused && !covered,pressed,edge,key);
+            keys.release=focused && !covered && released;
+            bool use=pad.connected && focused && !covered;
+            storyController.update(keys,use?pad.lx:0,use?-int(pad.ly):0,use && pad.held[linux_pad::A],
+                                   use && pad.held[linux_pad::B],use && pad.held[linux_pad::X]);
+            storyCovered=onStory(keys);
+        }
+        bool inactive=!focused || covered || storyCovered;
         const bool flying=fly(!inactive,pad,at,held(1)!=0,wheel,dt);
 
         play_controller::Frame f;
         f.flying=flying;
         f.now=now; f.frame=current; f.dt=dt; f.w=w; f.h=h; f.focused=focused;
         // A page of the game's own (a notice) also lies over it: the controller is not for the game under it.
-        f.covered=covered || (pageCovers && pageCovers(w,h));
+        f.covered=covered || storyCovered || (pageCovers && pageCovers(w,h));
         f.mouse=at; f.wheel=wheel[1];
         f.mouseUsed=pressed || button || released || down(1) || held(1) || up(1) || wheel[0] || wheel[1];
         const int mouseId=fingerFor(pointer,{&padPointer,&movement});
         pointer.sample(mouseId,pressed,button,released,inactive || mirroredMouse,at,at,dt);
         const bool battle=play.combat && play.combat->active(uint64_t(now*1000)) && !play.combat->state.cleared;
         f.battleButtons=battleMouse.sample(battle && focused && !f.covered && !flying && !mirroredMouse,
-                                           pointer,at,w,h,down(1),held(1));
+                                           pointer,at,w,h,down(1),held(1),battle?&play.combat->state.bar:nullptr);
         f.key=[this,flying](int code){ return !flying && (key(code) || (keyDown && keyDown(code))); };
         f.pageEscape=view && view->takeEscape();
         const auto out=play.frame(f,pad);
@@ -202,6 +230,8 @@ class LinuxDesktopInput {
 
         const int padId=fingerFor(padPointer,{&pointer,&movement});
         padPointer.sample(padId,false,out.tap,false,out.cancelTap || physical,out.at,out.at,dt);
+        battleRing.sample(play.combat,battle && focused && !f.covered && !flying && pad.connected && !physical,
+                          padPointer,w,h);
         if (padPointer.visible && padPointer.touch.phase!=bunker::desktop_touch::Stationary)
             log("controller phase=%d position=%.1f,%.1f surface=%d,%d",int(padPointer.touch.phase),out.at.x,out.at.y,w,h);
 
@@ -243,7 +273,7 @@ class LinuxDesktopInput {
         return [this,&read](State &s){
             sample();
             const int button=static_cast<int32_t>(s.gpr.x0.dword);
-            s.gpr.x0.qword=covered || battleMouse.consumes(button) ? 0 : read(button);
+            s.gpr.x0.qword=covered || storyCovered || battleMouse.consumes(button) ? 0 : read(button);
         };
     }
     // B is the game's Back, as Escape is: held, pressed this frame or let go this frame.
@@ -251,6 +281,7 @@ class LinuxDesktopInput {
         return [this,&read,edge](State &s){
             sample();
             const int code=static_cast<int32_t>(s.gpr.x0.dword);
+            if (storyCovered) { s.gpr.x0.qword=0; return; }
             if (code==27) {
                 const bool pad=edge==0 ? padBack : edge==1 ? padBack && !lastBack : !padBack && lastBack;
                 // The Escape key is held from the game until the game side says whether it closed an item's pop-up.
@@ -269,12 +300,14 @@ public:
     std::function<void()> onFrame;  // After the window has been polled, once a frame.
     // Once a frame after the input: the core's frame (controller_actions.c), told whether play is covered.
     std::function<void(bool)> onPadFrame;
+    std::function<bool(const reincomp::stories::Input &)> onStory;
     // The free camera's switch, whether it is flown, and this frame's input for it (play_core.cpp).
     struct FreeCam {
         void (*toggle)()=nullptr;
         int (*active)()=nullptr;
         void (*input)(const float *)=nullptr;
         void (*follow)(int)=nullptr;
+        int (*profilePad)(float,float,float,float)=nullptr;
     } freeCam;
     // Whether one of the game's own pages lies over the middle of a W x H screen.
     std::function<bool(int,int)> pageCovers;
@@ -309,6 +342,7 @@ public:
             return [this](State &s){
                 sample();
                 // Only the original field gesture collector should see the stick.
+                if (storyCovered) { s.gpr.x0.qword=0; return; }
                 bool field=s.gpr.x30.qword==GAME_PC(827da4f0);
                 s.gpr.x0.qword=physical+(!physical && pointer.visible)+(!physical && padPointer.visible)+(field && !physical && movement.visible);
             };

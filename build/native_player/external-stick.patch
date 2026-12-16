@@ -1,0 +1,40 @@
+--- a/free_cam.c
++++ b/free_cam.c
+@@ -105,5 +105,7 @@
+ static ExternalPlayer profile;
+ static ExternalFollow profile_pose;
+-static int use_profile;
++static int use_profile;  // 0 off, 1 direct, 2 inertial
++static ExternalSticks profile_sticks;
++static float profile_hold;
+ static int ready;       // the engine's methods are found
+ static FreeCamMode mode;  // written on Unity's thread, read also by the controller
+@@ -143,4 +145,5 @@
+     lock_pending();
+     memset(&pending, 0, sizeof pending);
++    profile_hold = 0;
+     unlock_pending();
+     __atomic_store_n(&requested, FREE_CAM_OFF, __ATOMIC_RELEASE);
+@@ -238,5 +241,7 @@
+     profile = external_player(settings_path);
+     settings.enabled = external_switch(settings.enabled, profile.free_camera);
+-    __atomic_store_n(&use_profile, profile.distance > 0, __ATOMIC_RELEASE);
++    int driver = profile.distance > 0 ? 1 + profile.inertia : 0;
++    if (__atomic_exchange_n(&use_profile, driver, __ATOMIC_ACQ_REL) != driver)
++        profile_pose.placed = 0;
+     if (!profile.distance && free_cam_mode() == FREE_CAM_PROFILE) change_mode(FREE_CAM_OFF);
+     if (!settings.enabled && free_cam_mode() != FREE_CAM_OFF) {
+@@ -576,4 +581,5 @@
+ void free_cam_pad(const float left[2], const float right[2], float lt, float rt, int fast, float seconds) {
+     FreeCamInput input;
++    if (external_follow_pad(left[0], left[1], right[0], right[1])) return;
+     free_cam_pad_input(&input, left, right, lt, rt, fast, seconds);
+     free_cam_input(&input);
+--- a/free_cam.h
++++ b/free_cam.h
+@@ -34,4 +34,5 @@
+ int external_follow_available(void);
+ int external_follow_active(void);
++int external_follow_pad(float lx, float ly, float rx, float ry);
+ void external_follow_request(void);
+ void external_follow_recenter(void);

@@ -29,17 +29,37 @@ jobs:
         run: python release/test_desktop.py
       - name: Check JP and Global desktop profiles
         run: python release/test_jp.py
-      - name: Test which upscalers and renderers the Display page offers
+      - name: Test External Mods, Display and version resources
         run: |
-          python -m pip install -q fastapi jinja2 httpx python-multipart
-          python build/native_player/tests/test_display_dlss.py
-          python build/native_player/tests/test_display_renderer.py
-          python build/native_player/tests/test_version_resource.py
+          python -m pip install -q fastapi jinja2 httpx python-multipart msgpack "pydantic>=1.10.17,<3"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $suites = @(
+            "external_mods", "gameplay_packs", "workshop", "mod_mesh", "mod_server",
+            "shared_packs", "fields", "picturebook", "display_dlss", "display_renderer", "version_resource"
+          )
+          foreach ($suite in $suites) {
+            python "build/native_player/tests/test_$suite.py"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          python build/mod_kit.py "$env:RUNNER_TEMP/creator-kit"
       - uses: msys2/setup-msys2@v2
         id: msys2
         with:
           msystem: UCRT64
           install: mingw-w64-ucrt-x86_64-gcc
+      - name: Check the Windows field interpreter and adapter
+        shell: pwsh
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          $env:PATH = (Join-Path $env:MSYS2_ROOT 'ucrt64/bin') + ";$env:PATH"
+          rustup target add x86_64-pc-windows-gnu
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --manifest-path host/field_vm/Cargo.toml --locked --release --target x86_64-pc-windows-gnu --target-dir "$env:RUNNER_TEMP/field-vm"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          g++ -std=c++17 -O2 -static "-Wa,-mbig-obj" build/native_player/tests/portable-field.cpp "$env:RUNNER_TEMP/field-vm/x86_64-pc-windows-gnu/release/libreincomp_field.a" -lbcrypt -lws2_32 -luserenv -lntdll -o portable-field.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./portable-field.exe
       # No pack and no link: this compiles every host source against game/ and third_party/.
       - name: Compile
         shell: pwsh
@@ -51,6 +71,10 @@ jobs:
           $compiler = Join-Path $bin 'g++.exe'
           & $compiler --version
           python recompiler/tests/runtime.py $compiler
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python build/native_player/tests/test_workshop.py --compiler $compiler
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python build/native_player/tests/test_picturebook.py --compiler $compiler
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $compiler -std=c++17 -static recompiler/tests/windows-octo-write.cpp -o octo-write.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -132,9 +156,52 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -m compileall -q build recompiler
+      - name: Keep external projects out of the player repository
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, subprocess, zipfile
+
+          files = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0")
+          projects = []
+          for entry in filter(None, files):
+              path = Path(os.fsdecode(entry))
+              if path.parts[0].lower() == "mods" or path.name.lower() == "mod.json":
+                  projects.append(path)
+              elif path.suffix.lower() == ".zip" and zipfile.is_zipfile(path):
+                  with zipfile.ZipFile(path) as pack:
+                      if any(Path(name).name.lower() == "mod.json" for name in pack.namelist()):
+                          projects.append(path)
+          if projects:
+              print("Move these mod projects or packs outside the checkout.", *projects, sep="\n")
+              raise SystemExit(1)
+          PY
+      - run: python3 -m compileall -q build recompiler sdk
       - run: python3 recompiler/tests/runtime.py
       - run: python3 recompiler/tests/linux-web-launch.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test portable campaign and battle rules
+        run: |
+          python3 -m pip install -q "pydantic>=1.10.17,<3" msgpack
+          python3 build/native_player/tests/test_workshop.py
+          python3 build/native_player/tests/test_mod_mesh.py
+          python3 build/native_player/tests/test_mod_server.py
+          python3 build/native_player/tests/test_fields.py
+          python3 build/native_player/tests/test_picturebook.py
+          python3 build/mod_kit.py "$RUNNER_TEMP/creator-kit"
+          python3 build/native_player/tests/test_workshop.py --compiler g++
+          python3 build/native_player/tests/test_picturebook.py --compiler g++
+      - name: Test portable fields, touch controls and the mobile renderer
+        run: |
+          cargo test --locked --release --manifest-path host/field_vm/Cargo.toml
+          rustup target add aarch64-linux-android aarch64-apple-ios aarch64-apple-ios-sim
+          for target in aarch64-linux-android aarch64-apple-ios aarch64-apple-ios-sim; do
+            cargo build --manifest-path host/field_vm/Cargo.toml --locked --release --target "$target"
+          done
+          g++ -std=c++17 -O2 build/native_player/tests/field-handheld.cpp -o "$RUNNER_TEMP/field-handheld"
+          "$RUNNER_TEMP/field-handheld"
       - name: Test Linux scene lighting, HDR conversion and SDR fallback
         run: |
           sudo apt-get update

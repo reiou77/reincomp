@@ -155,6 +155,7 @@ std::string LinuxAssetBundles::convert(DesktopBundle bytes, uint32_t crc) {
     unsigned size = 0;
     if (EVP_Digest(bytes.data.get(), bytes.size, digest, &size, EVP_sha256(), nullptr) && size == sizeof(digest)) {
         auto file = cache / (convertedBundleKey(desktopBundleKey(digest, crc)) + ".linuxbundle");
+        if (auto mod = modBundle(file); !mod.empty()) return mod.string();
         std::error_code error;
         if (std::filesystem::is_regular_file(file, error)) return file.string();
     }

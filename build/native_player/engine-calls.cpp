@@ -310,6 +310,7 @@ static void loadBundle(State &s,void *fn){
     auto path=storagePath(pathText(reinterpret_cast<P>(s.gpr.x0.qword)));
     if(!path.empty()&&!s.gpr.x2.qword&&GetEnvironmentVariableW(L"REINCOMP_DESKTOP_BUNDLES",nullptr,0)){
         auto converted=convertBundleFile(path,s.gpr.x1.dword);
+        if(auto mod=modBundle(converted); !mod.empty())converted=std::move(mod);
         if(!converted.empty()){path=std::move(converted);s.gpr.x1.qword=0;}
     }
     if(!path.empty())s.gpr.x0.qword=reinterpret_cast<uintptr_t>(managedPath(path.native()));

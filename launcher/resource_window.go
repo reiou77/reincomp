@@ -1023,7 +1023,7 @@ func archiveSize(root string) int64 {
 
 func programPath(path string) bool {
 	switch path {
-	case "/", "/bunker/archive", "/patcher", "/users", "/backups", "/display", "/controller", "/language", "/textures", "/gacha", "/mods", "/gift", "/decks", "/items", "/costumes", "/weapons", "/upgrades", "/memoirs", "/story", "/missions":
+	case "/", "/bunker/archive", "/patcher", "/users", "/backups", "/display", "/controller", "/language", "/textures", "/gacha", "/mods", "/external-mods", "/gift", "/decks", "/items", "/costumes", "/weapons", "/upgrades", "/memoirs", "/story", "/missions":
 		return true
 	}
 	return false

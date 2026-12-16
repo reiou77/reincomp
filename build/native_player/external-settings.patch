@@ -1,0 +1,85 @@
+--- a/android_mods.py
++++ b/android_mods.py
+@@ -22,4 +22,5 @@
+ 
+ from web import config
++from external_mods import effects as external_effects
+ 
+ router = APIRouter()
+@@ -90,11 +91,11 @@
+     """Whether a Quests, Items & shops or Summons mod is on (as mods.Settings.Comfort)."""
+     world = {key for group, mods in GROUPS if group in ("world", "challenges") for key, *_ in mods}
+-    return any(settings[k] > 1 if KIND[k] == "multiplier" else bool(settings[k]) for k in KEYS if k not in world)
++    return bool(settings.get("externalGrants")) or any(settings[k] > 1 if KIND[k] == "multiplier" else bool(settings[k]) for k in KEYS if k not in world)
+ 
+ 
+ def bonus_view(settings, paused=False):
+     """The Challenges panel's bonus line: the bonus, and why it is what it is."""
+-    on = HARD_ENEMIES.get(settings.get("hardEnemies"), 1) > 1 or settings.get("weaknessOnly") or settings.get("slowSkills")
+-    full = challenge_bonus(settings) if not comfort_on(settings) else challenge_bonus({**OFF, **{k: settings[k] for k in CHALLENGE_KEYS}})
++    on = settings.get("externalBonus", 1) > 1 or HARD_ENEMIES.get(settings.get("hardEnemies"), 1) > 1 or settings.get("weaknessOnly") or settings.get("slowSkills")
++    full = challenge_bonus(settings) if not comfort_on(settings) else challenge_bonus({**OFF, **{k: settings[k] for k in CHALLENGE_KEYS}, "externalBonus": settings.get("externalBonus", 1)})
+     if not on:
+         reason = bunker_text.t("pods.mods.bonus_off")
+@@ -116,5 +117,5 @@
+     bonus *= 2 if settings.get("weaknessOnly") else 1
+     bonus *= 2 if settings.get("slowSkills") else 1
+-    return min(bonus, MAX_MULTIPLIER)
++    return min(bonus * settings.get("externalBonus", 1), MAX_MULTIPLIER)
+ 
+ 
+@@ -276,5 +277,7 @@
+     settings = read_settings()
+     import android_story_characters as story
+-    return templates.TemplateResponse(request, "mods.html", {**bonus_view(settings, android_patcher.new_day_today()),
++    policy, player = external_effects.current()
++    return templates.TemplateResponse(request, "mods.html", {**bonus_view(external_effects.effective(settings, policy), android_patcher.new_day_today()),
++        "external_policy": policy, "external_controls": external_effects.summary(policy, player),
+         **story_view(settings),
+         "active": "mods", "settings": settings, "groups": GROUPS,
+@@ -297,5 +300,5 @@
+     # Against what the game data has, not the last mods.json: a save that
+     # failed part-way is applied again rather than taken as done.
+-    want, applied = challenges.wanted(read_settings()), challenges.applied_challenges()
++    want, applied = challenges.wanted(external_effects.effective(read_settings())), challenges.applied_challenges()
+     if all(want[k] == applied[k] for k in challenges.DATA_MODS):  # the language's texts are Language's business
+         return False
+--- a/mods.html
++++ b/mods.html
+@@ -74,4 +74,7 @@
+ <details class="mods-group" data-group="Preset" open data-side>
+ <summary class="bracket-header">{{ t("pods.mods.preset") }}<span class="fold" aria-hidden="true"></span></summary>
++{% if external_controls %}
++<p id="external-controls" class="md-note"><a href="/external-mods">External Mods</a> take priority while enabled. Your choices here are saved for later.<br>{{ external_controls|join(" · ") }}</p>
++{% endif %}
+ <form action="/mods/preset" method="post" class="panel">
+   {% for key, (title, what, _) in presets.items() %}
+@@ -318,11 +321,16 @@
+   function update() {
+     const f = new FormData(form);
+-    let x = HARD[f.get("hardEnemies")] || 1;
++    const policy = {{ external_policy|default({})|tojson }};
++    for (const [key, value] of Object.entries(policy.settings || {})) {
++      if (value === false) f.delete(key);
++      else if (typeof value !== "object") f.set(key, String(value));
++    }
++    let x = (HARD[f.get("hardEnemies")] || 1) * (policy.challenge || 1);
+     if (f.get("weaknessOnly")) x *= 2;
+     if (f.get("slowSkills")) x *= 2;
+     x = Math.min(x, 10);
+-    let comfort = false;
++    let comfort = !!policy.grants?.length;
+     form.querySelectorAll("[data-comfort] input[type=checkbox], [data-comfort] select").forEach(el => {
+-      if (el.type === "checkbox" ? el.checked : Number(el.value) > 1) comfort = true;
++      if (el.type === "checkbox" ? f.has(el.name) : Number(f.get(el.name)) > 1) comfort = true;
+     });
+     document.getElementById("bonus-x").textContent = "×" + x;
+--- a/mods.js
++++ b/mods.js
+@@ -43,4 +43,6 @@
+     const device=note(w.scope);
+     const side=box("md-aside",sideTitle,enabled,preset,device);
++    const external=$("#external-controls");
++    if (external) side.prepend(external);
+     const panels=box("p-columns md-panels",form,side);
+     const work=box("md-work",bar,panels);

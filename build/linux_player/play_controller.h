@@ -245,6 +245,8 @@ public:
         if (combat) {
             const auto now=uint64_t(f.now*1000);
             unsigned keys=f.battleButtons,buttons=0;
+            for (int i=0;i<4;++i) if (combat->state.bar.slots[i].label[0] && read('5'+i))
+                keys|=bunker::battle::QuickBar::key(i);
             const struct { int key,button; unsigned bit; } bindings[]={
                 {'j',X,Actions::Attack},{'k',B,Actions::Dodge},{'q',LB,Actions::Previous},
                 {'e',RB,Actions::Next},{'t',R3,Actions::Target}};
