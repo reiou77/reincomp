@@ -60,10 +60,23 @@ def verify(args, work):
     from patcher.patch_masterdata import parse_id_list
     from web import config
 
-    def tests(master, pattern, **settings):
-        subprocess.run([args.go, "test", "-overlay=" + str(overlay), "-count=1", "-run", pattern,
-                        "./internal/masterdata", "./internal/gacha", "./internal/service"],
-                       cwd=source, check=True, env=dict(env, BUNKER_TEST_MASTER=str(master), **settings))
+    def tests(master, action, *other, **settings):
+        # Bunker 2.1 moved these tests from the desktop overlay to the shared server.
+        # Go exits successfully even if a pattern matched no tests or a fixture was skipped.
+        required = [f"Test{suite}Summon{action}" for suite in ("Regional", "Desktop")]
+        pattern = "^(" + "|".join([*required, *other]) + ")$"
+        result = subprocess.run([args.go, "test", "-json", "-overlay=" + str(overlay), "-count=1", "-run", pattern,
+                                 "./internal/masterdata", "./internal/gacha", "./internal/service"],
+                                cwd=source, stdout=subprocess.PIPE, env=dict(env, BUNKER_TEST_MASTER=str(master), **settings))
+        passed = set()
+        for line in result.stdout.splitlines():
+            event = json.loads(line)
+            if event["Action"] == "pass":
+                passed.add(event.get("Test"))
+            if result.returncode and "Output" in event:
+                sys.stderr.write(event["Output"])
+        result.check_returncode()
+        require(passed.intersection(required), f"No summon {action} test passed")
 
     rules = read(app / "desktop_japanese.json")
     expected = {r.get("home") or content.SUMMON_KEY + r["id"]: r["id"] for r in rules}
@@ -77,7 +90,7 @@ def verify(args, work):
     def picker(region, master):
         base = work / region
         base.mkdir()
-        tests(master, "^Test(DesktopSummonIsolation|Japanese.*|ContentRerunWindows|ClosedRerunsStillOffered)$",
+        tests(master, "Isolation", "TestJapanese.*", "TestContentRerunWindows", "TestClosedRerunsStillOffered",
               REINCOMP_TEST_PICKER=str(base / "state"), REINCOMP_TEST_REGION=region)
         config.DATA_DIR, config.GAME_DB_PATH = base, base / "state/game.db"
         config.MASTERDATA_DIR, config.NAMES_DIR, config.REVISIONS_DIR = base / "masterdata", base / "names", base / "revisions"
@@ -156,7 +169,7 @@ def verify(args, work):
         require(records.keys() <= chapters, "Record chapter closed with its shop")
         sidecar = work / "content.json"
         sidecar.write_text(json.dumps(content.server_choice(chosen, cfg)), encoding="utf-8")
-        tests(target, "^TestDesktopSummonService$", REINCOMP_TEST_SUMMONS=str(sidecar),
+        tests(target, "Service", REINCOMP_TEST_SUMMONS=str(sidecar),
               REINCOMP_TEST_EXCHANGES_OFF="" if shops else "1")
     if args.jp:
         picker("jp", args.jp)
