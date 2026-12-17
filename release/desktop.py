@@ -17,10 +17,9 @@ build  The Windows player is built from source with build/portable.py's steps
        rebuilt from this checkout and the pinned Bunker release, linked into the
        EXE the web builder would make. The kit and the launcher are checked
        (check_player.py) and report.json names every file that differs from the
-       previous release, with the EXE's SHA-256 and size. With --native TOOLS
-       the EXE is compiled by the native tools recompiler/native/build_tools.py
-       made, without Edge. It is meant to be the browser's EXE to the byte;
-       releases keep the browser build until a native one has matched it.
+       previous release, with the EXE's SHA-256 and size. The native compiler
+       is the default. Use --native TOOLS to override its location or --browser
+       to build the EXE in a browser.
 
 tested Record that the in-game tests passed: windows for the built EXE, linux
        for <work>/<version>/linux-release.json and the tar it names under linux/.
@@ -37,8 +36,8 @@ publish Anywhere with git and a GitHub CLI signed in as the repositories' owner,
        deploy, and a check of the live site. Each step sees what is already
        done and skips it, so a failed publish can be run again.
 
-Machine paths (APK, master, Unity, LLVM, Go, Node, Edge, MinGW; Edge is not
-needed with --native) come from release/machine.json (kept on the release
+Machine paths (APK, master, Unity, LLVM, Go, Node, native tools, MinGW and
+optionally Edge) come from release/machine.json (kept on the release
 machine; see machine.example.json), or from the file given with --machine.
 Work goes to <work>/<version>, which must not exist yet: every release starts
 clean.
@@ -59,6 +58,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT/'build'), str(ROOT/'build/native_player'), str(ROOT/'recompiler/web')]
+from portable_compiler import add_compiler_options, compiler
 
 TOOLS = ('apk', 'master', 'unity_player', 'llvm', 'cxx', 'go', 'node', 'edge')
 # The web builder's Pages workflow reads the prepared Windows runtime from this private repository.
@@ -111,6 +111,8 @@ def machine(path, tools_needed=TOOLS):
             raise SystemExit(f'{name} not found: {value}')
         tools[name] = value.resolve()
     tools['work'] = Path(config.get('work', 'build-output/releases')).resolve()
+    if config.get('native'):
+        tools['native'] = Path(config['native']).resolve()
     if config.get('software_renderer'):
         tools['software_renderer'] = Path(config['software_renderer']).resolve()
     # Compiled shards of the native EXE build, shared by every release built here.
@@ -632,20 +634,12 @@ def main():
     parser.add_argument('platforms', nargs='*', choices=('windows', 'linux'), help='tested: what passed')
     parser.add_argument('--machine', type=Path, default=ROOT/'release/machine.json')
     parser.add_argument('--files', type=Path, help='publish: the publish folder pack made')
-    parser.add_argument('--native', type=Path, metavar='TOOLS',
-                        help='build: compile the EXE with the native tools in TOOLS (recompiler/native/build_tools.py) '
-                             'instead of the browser; the browser build stays the release default')
-    parser.add_argument('--check', type=int, default=0, metavar='N',
-                        help='build --native: compare N shards, the player methods and the link with the browser tools')
+    add_compiler_options(parser)
     parser.add_argument('--resume', action='store_true',
-                        help='build --native: set a stopped build\'s folder aside and start again; compiled shards come from the shared cache')
+                        help='restart a stopped native build with the shared cache')
     a = parser.parse_args()
-    if a.native and a.stage != 'build':
-        parser.error('--native applies to build')
-    if a.check and not a.native:
-        parser.error('--check compares the native tools; add --native')
-    if a.resume and not a.native:
-        parser.error('--resume restarts a native build; add --native (a browser build always starts clean)')
+    if a.stage != 'build' and (a.native or a.browser or a.check or a.resume):
+        parser.error('--native, --browser, --check and --resume apply only to build')
     if a.stage == 'notes':
         notes = release_notes((ROOT/'CHANGELOG.md').read_text(encoding='utf-8'), a.version)
         if not notes:
@@ -671,12 +665,8 @@ def main():
     if a.stage == 'pack':
         pack(a.version, machine(a.machine, ())['work']/a.version)
         return
-    if a.native:
-        if not (a.native/'tools.json').is_file():
-            raise SystemExit(f'{a.native} has no tools.json: build it with recompiler/native/build_tools.py')
-        build(a.version, machine(a.machine, tuple(t for t in TOOLS if t != 'edge')), a.native.resolve(), a.check, a.resume)
-    else:
-        build(a.version, machine(a.machine))
+    tools = machine(a.machine, TOOLS if a.browser else tuple(t for t in TOOLS if t != 'edge'))
+    build(a.version, tools, compiler(parser, a, tools.get('native')), a.check, a.resume)
 
 
 if __name__ == '__main__':

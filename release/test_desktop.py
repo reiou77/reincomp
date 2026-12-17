@@ -1,15 +1,76 @@
 """Tests for release/desktop.py's pin and publish logic (no network, no GitHub)."""
+import argparse
+import contextlib
 import hashlib
+import io
 import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import desktop  # noqa: E402
 
 SHA = 'a' * 64
+
+
+class CompilerSelection(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.native = self.root / 'native'
+        self.native.mkdir()
+        (self.native / 'tools.json').write_text('{}')
+        self.file = self.root / 'machine.json'
+        self.config = {k: str(self.root) for k in desktop.TOOLS if k != 'edge'}
+        self.config['native'] = str(self.native)
+
+    def invoke(self, *options):
+        self.file.write_text(json.dumps(self.config))
+        args = ['desktop.py', 'build', '1.2.3', '--machine', str(self.file), *options]
+        with patch.object(sys, 'argv', args), patch.object(desktop, 'build') as build:
+            desktop.main()
+        return build.call_args.args
+
+    @unittest.skipUnless(sys.platform == 'win32' and sys.version_info >= (3, 12), 'Windows release command')
+    def test_native_build_uses_machine_tools_without_edge(self):
+        _, tools, native, checks, resume = self.invoke('--resume', '--check', '4')
+        self.assertNotIn('edge', tools)
+        self.assertEqual((native, checks, resume), (self.native, 4, True))
+
+    @unittest.skipUnless(sys.platform == 'win32' and sys.version_info >= (3, 12), 'Windows release command')
+    def test_browser_requires_explicit_selection(self):
+        self.config['edge'] = str(self.root)
+        self.assertEqual(self.invoke()[2], self.native)
+        self.assertIsNone(self.invoke('--browser')[2])
+
+    def test_native_selection_and_overrides(self):
+        parser = argparse.ArgumentParser()
+        desktop.add_compiler_options(parser)
+        args = parser.parse_args([])
+        with patch.dict('os.environ', REINCOMP_NATIVE_TOOLS=str(self.native)):
+            self.assertEqual(desktop.compiler(parser, args), self.native)
+        with contextlib.chdir(self.root), patch.dict('os.environ', REINCOMP_NATIVE_TOOLS=''):
+            default = self.root / 'build-output/native-tools'
+            default.mkdir(parents=True)
+            (default / 'tools.json').write_text('{}')
+            self.assertEqual(desktop.compiler(parser, args), default)
+            self.assertEqual(desktop.compiler(parser, args, self.native), self.native)
+            args = parser.parse_args(['--native', str(default)])
+            self.assertEqual(desktop.compiler(parser, args, self.native), default)
+
+    def test_missing_native_tools_and_incompatible_options_fail(self):
+        parser = argparse.ArgumentParser()
+        desktop.add_compiler_options(parser)
+        parser.add_argument('--resume', action='store_true')
+        parser.add_argument('--shards')
+        for options in ([], ['--browser', '--native', str(self.native)], ['--browser', '--check', '2'],
+                        ['--browser', '--resume'], ['--browser', '--shards', 'cache'], ['--check', '-1']):
+            with self.subTest(options=options), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                desktop.compiler(parser, parser.parse_args(options), self.root / 'missing')
 
 
 class Pins(unittest.TestCase):

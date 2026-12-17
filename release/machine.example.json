@@ -6,6 +6,7 @@
   "cxx": "C:/mingw64/bin/g++.exe",
   "go": "C:/path/to/tools/go1.25.8/go/bin/go.exe",
   "node": "C:/path/to/node.exe",
+  "native": "C:/path/to/native-tools",
   "edge": "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
   "work": "C:/path/to/releases",
   "shards": "C:/path/to/releases/native-shards",

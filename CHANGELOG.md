@@ -5,6 +5,12 @@ above the dated sections it holds.
 
 ## 1.1.1 (2026-12-17)
 
+### Building from source
+
+- Local desktop releases and portable EXE builds use the native compiler
+  by default for Global and JP. Pass `--browser` to opt in to browser
+  compilation. The online builder works as before.
+
 ### Bunker 2.1.1
 
 - **Monthly Mama Medals.** Spend medals from July 2021 through December 2022

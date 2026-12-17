@@ -6,12 +6,16 @@ section covers the experimental native player and the tested Proton path.
 
 ## Build the portable EXE
 
-On Windows x64, install Python 3.12+, Go 1.25.8, Node.js, Microsoft Edge, Git,
+On Windows x64, install Python 3.12+, Go 1.25.8, Node.js, Git,
 MinGW-w64 GCC 15.2 and the complete LLVM 18.1.8 Windows distribution. Use
 Unity 2019.4.29f1's x64 non-development IL2CPP player and its matching public
 symbols. The build verifies the Unity files, the 3.7.1 ARM64 APK and its
 matching original master data before compiling. The example uses Global.
 For Japanese builds, see [the JP build and test steps](docs/japanese-desktop.md#building-from-source).
+
+Both regions use the [native compiler](#without-a-browser) by default. Place
+its tools in `build-output/native-tools`, set `REINCOMP_NATIVE_TOOLS`, or
+pass `--native TOOLS`. To compile in Microsoft Edge, pass `--browser`.
 
 ```powershell
 python build/portable.py --apk "game.apk" --master "20240404193219.bin.e" --unity-player "D:\Unity\win64_nondevelopment_il2cpp" --unity-symbols "D:\Unity\UnityPlayer_Win64_il2cpp_x64.pdb" --llvm "D:\LLVM-18.1.8\bin" --out "D:\reincomp-build"
@@ -19,11 +23,11 @@ python build/portable.py --apk "game.apk" --master "20240404193219.bin.e" --unit
 
 The output is `D:\reincomp-build\Nier Reincarnation.exe`. Choose a drive with
 space for both the build and the resources you intend to install. Use
-`--cxx`, `--go`, `--node` or `--edge` for tools outside their usual locations.
+`--cxx`, `--go`, `--node` or (with `--browser`) `--edge` for custom paths.
 An internet connection is needed for the pinned public Bunker sources,
 compiler SDK, vendor dependencies and notices. The build derives the adapter
 tables and spring-animation group locally, compiles the native host and
-translates the APK in an isolated browser profile. Compiling the ARM64 game
+translates the APK. Compiling the ARM64 game
 from scratch can take hours. The faster public web builder uses its released
 precompiled game runtime.
 
@@ -53,9 +57,8 @@ SHA-256 in `build/webview2.py` together. Test the ZIP on a local drive.
 
 ### Without a browser
 
-`--native TOOLS` compiles the same EXE with native programs instead of
-Edge: lift, poll, coff and GNU ld built from the sources the browser tools are
-built from. The kit's own modules still read the APK, patch the libraries,
+The native compiler uses lift, poll, coff and GNU ld built from the same
+sources as the browser tools. The kit's own modules read the APK, patch the libraries,
 edit the player methods and package the EXE, in Node, and the master data patch
 runs in the kit's Pyodide, so every step makes the browser's bytes. The lifter
 keeps its traces in the browser lifter's order (`recompiler/native/trace-map.h`)
@@ -95,9 +98,8 @@ python build/portable.py --apk "game.apk" --master "20240404193219.bin.e" --unit
 `--check N` recompiles N shards spread over the game, the player methods and
 the link with the kit's WebAssembly tools in Node and stops at the first
 difference; use it with a new toolchain. The build checks the EXE against the
-release's SHA-256 as the browser build does. `release/desktop.py build VERSION
---native TOOLS` builds a release's EXE the same way; releases keep the browser
-build until a native build has matched it.
+release's SHA-256 as the browser build does. `release/desktop.py build VERSION`
+also uses the native compiler and shares its object cache between releases.
 
 ## Linux
 

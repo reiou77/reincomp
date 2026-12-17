@@ -12,6 +12,7 @@ from native_release import prepare_windows_pod_files
 import game_regions
 from portable_host import build_go, build_native, dependencies, prepare_site, public_bunker, run
 from portable_inputs import PORTABLE, prepare
+from portable_compiler import add_compiler_options, compiler
 
 
 def executable(name, fallback=None):
@@ -35,20 +36,14 @@ def main():
     parser.add_argument('--jobs',type=int,default=min(8,os.cpu_count() or 2))
     parser.add_argument('--development', action='store_true',
                         help='report a new output digest for local source changes instead of reproducing a published EXE')
-    parser.add_argument('--native',type=Path,metavar='TOOLS',
-                        help='compile with the native tools recompiler/native/build_tools.py made in TOOLS, without a browser')
-    parser.add_argument('--check',type=int,default=0,metavar='N',
-                        help='with --native: compare N shards, the player methods and the link with the browser tools')
-    parser.add_argument('--shards', type=Path, help='with --native: persistent object cache keyed by the kit, APK and tools')
+    add_compiler_options(parser)
+    parser.add_argument('--shards', type=Path, help='persistent native object cache keyed by the kit, APK and tools')
     a = parser.parse_args()
     if os.name != 'nt' or sys.maxsize <= 2**32 or sys.version_info < (3,12):
         parser.error('Use 64-bit Windows Python 3.12 or newer')
     if not 1 <= a.jobs <= 64:
         parser.error('--jobs must be between 1 and 64')
-    if a.check and not a.native:
-        parser.error('--check compares the native tools; add --native')
-    if a.shards and not a.native:
-        parser.error('--shards requires --native')
+    a.native = compiler(parser, a)
     if a.native:
         a.edge = None
     for name in ('apk','master','unity_player','llvm','cxx','go','node','edge','unity_symbols','native'):

@@ -43,13 +43,16 @@ tag's commit.
 The kit must pass `recompiler/web/check_player.py` (blank emblem placeholder,
 windowed launcher) before the EXE is linked.
 
-`build VERSION --native TOOLS` compiles the EXE with the native tools in
-TOOLS (`recompiler/native/build_tools.py`, see BUILDING.md) instead of Edge,
-which machine.json then need not name; `report.json` records
-`"exeBuilder": "native"`. If a native build stops, `build VERSION --native TOOLS --resume`
-moves its folder aside (`<version>.stopped-<time>`) and starts again from an empty
-one; a browser build cannot resume. The browser build stays the default for releases
-until a native build has made the same EXE as the browser.
+`build VERSION` uses the [native compiler](../BUILDING.md#without-a-browser)
+by default. Set `native` in `machine.json` to the folder containing `tools.json`.
+`--native TOOLS` overrides this setting. Without either setting the command
+uses `REINCOMP_NATIVE_TOOLS`, then `build-output/native-tools`. A missing
+toolchain stops the build. Use `--browser` to opt in to browser compilation.
+Only that mode needs the `edge` path in `machine.json`.
+
+`report.json` records the compiler in `exeBuilder`. If a native build stops,
+`build VERSION --resume` moves its folder aside (`<version>.stopped-<time>`)
+and starts again from an empty one. A browser build cannot resume.
 
 A native build keeps its compiled shards (the lifted game code, about 1.6 GB) in
 one folder that every release built on the machine shares: `<work>/native-shards`,
@@ -69,7 +72,7 @@ machine (it is in `.gitignore`); copy `release/machine.example.json` and fill in
 the paths. It names the 3.7.1 APK, the
 original master, Unity 2019.4.29f1's `win64_nondevelopment_il2cpp` player (with
 its PDB), LLVM's `llvm-pdbutil` and `llvm-undname`, MinGW g++, Go 1.25.8, Node
-and Edge. Check each against its published or pinned hash when you set it up.
+and the native compiler tools. Check each against its published or pinned hash when you set it up.
 Run it with Python 3.12 or newer.
 
 ## Test, pack and publish
