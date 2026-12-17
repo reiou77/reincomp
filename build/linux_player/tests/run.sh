@@ -58,7 +58,7 @@ if [ -n "${REINCOMP_TEST_IL2CPP:-}" ]; then
     REINCOMP_TEST_BUNKER=$1 python3 "$here/test_bunker_library_patches.py"
 fi
 # The desktop scheduler, arena, scene, camera and HUD have changes on top
-# of Bunker 2.0.6. Flag upstream drift in those files too, so a new pin
+# of Bunker 2.1.2. Flag upstream drift in those files too, so a new pin
 # cannot silently drop a mobile fix when desktop headers are refreshed.
 if [ -f "$core/real_time_battle.h" ]; then
     for header in "$here"/../../../host/real_time_*.h; do
@@ -66,11 +66,11 @@ if [ -f "$core/real_time_battle.h" ]; then
         if cmp -s "$header" "$upstream"; then continue; fi
         case "${header##*/}" in
             real_time_arena.h)  base=8be3e1feb40f012ffa574a83e292789afcaa1bb879fe75284ed53e7b4f26b6c7 ;;
-            real_time_battle.h) base=7b346ddfac9a38330ede4385b8d47f8e890a24a2fde0ec89acc5a0e64a301e1b ;;
+            real_time_battle.h) base=4f3b756994440af5ceaf3979f9d7739a6233a5211819de4c1b8f8d14af33ee12 ;;
             real_time_camera.h) base=35b2d431c45b33418482b1a5f3660d7c709b56921ed7a50e2f76bc090671d12b ;;
-            real_time_controls.h) base=1e87af2130626d4d97018b7f91ca166d1b313ea50671ad18ddf223d1b9cc6b33 ;;
+            real_time_controls.h) base=efe11252395e3d55ab1cda477ad8df19c1393752d11083febdecf987fec8c0bb ;;
             real_time_scene.h)  base=4466af7287d846fa8c818eeae47155d66fdc4d5d7d09c95abbca836b682a0edf ;;
-            real_time_view.h)   base=bdae2160fd8a81f1451e00327aefc6625d48b35b1470ddfcf535c6cde023d3f0 ;;
+            real_time_view.h)   base=9cb6a8f6543ec7889deff44abadfb66b10cc875bcc801a4bfc8b92b238b52eb4 ;;
             *) cmp "$header" "$upstream"; continue ;;
         esac
         printf '%s  %s\n' "$base" "$upstream" | sha256sum -c -
@@ -86,9 +86,12 @@ python3 "$here/../../native_player/mod_player.py" "$core" "$out"
 gcc -std=gnu11 -Wall -Wextra -Werror -I"$core" -fsyntax-only "$out/free_cam.c" "$out/free_cam_ui.c" "$out/free_cam_pose.c" "$out/controller_actions.c" "$out/battle_mods.c" "$out/battle_mods_ui.c"
 gcc -std=gnu11 -Wall -Wextra -Werror -I"$core" "$here/../../native_player/tests/external-follow.c" -lm -o "$out/external_follow"
 "$out/external_follow"
+# The camera now calls the same WebAssembly interpreter as the field hooks.
+cargo build --locked --release --manifest-path "$here/../../../host/field_vm/Cargo.toml" --target-dir "$out/field-vm"
 gcc -std=gnu11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -I"$out" -I"$core" \
     "$here/../../native_player/tests/external-player.c" "$out/battle_mods.c" "$core/battle_mods_settings.c" \
-    "$out/free_cam.c" "$out/free_cam_pose.c" "$out/free_cam_ui.c" -Wl,--gc-sections -pthread -lm -o "$out/external_player"
+    "$out/free_cam.c" "$out/free_cam_pose.c" "$out/free_cam_ui.c" \
+    "$out/field-vm/release/libreincomp_field.a" -Wl,--gc-sections -pthread -ldl -lm -o "$out/external_player"
 (cd "$out" && ./external_player)
 gcc -std=gnu11 -Wall -Wextra -Werror -fsyntax-only "$core/free_cam.c" "$core/free_cam_pose.c" "$core/free_cam_ui.c"
 grep -q 'free_cam_ui\.c' "$here/../CMakeLists.txt" && grep -q 'freeCamFrame();' "$here/../play_core.cpp" &&
