@@ -5,7 +5,7 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from native_release import NATIVE, ROOT, add_mod_pages, external_gameplay_overlay, prepare_mod_library
+from native_release import NATIVE, ROOT, add_mod_pages, external_gameplay_overlay, prepare_input_bindings, prepare_mod_library
 from native_player.mod_player import add_player_support
 
 
@@ -67,6 +67,7 @@ def prepare(bunker):
 
     # iOS packages the same Python tree, then overlays ios/python. Install
     # only from the local start functions, never from a served create_app.
+    prepare_input_bindings(app, mobile=bunker)
     prepare_mod_library(app)
     with tempfile.TemporaryDirectory() as scratch:
         overlay = external_gameplay_overlay(bunker / "server", Path(scratch))
@@ -174,13 +175,13 @@ def prepare(bunker):
     private boolean tracking() {
         try { return profileActive(); } catch (UnsatisfiedLinkError unavailable) { return false; }
     }"""),
-            ("        if (flying() && key != KeyEvent.KEYCODE_BUTTON_B) {",
-             """        if (game && key == KeyEvent.KEYCODE_BUTTON_THUMBR && tracking()) {
-            if (first) profileCenter();
-            return true;
+            ("        if (camera) {",
+             """        if (play && bit(pressed, BTN_R3) && tracking()) {
+            profileCenter();
+            pressed &= ~(1 << BTN_R3);
         }
-        if (flying() && key != KeyEvent.KEYCODE_BUTTON_B) {
-            if (first && key == KeyEvent.KEYCODE_BUTTON_R1) {
+        if (camera) {
+            if (bit(pressed, BTN_RB)) {
                 try { profileRequest(); } catch (UnsatisfiedLinkError unavailable) { /* Older game library. */ }
             }"""),
             (("""        if (game && tracking() && !overGamePage()) {
@@ -190,10 +191,12 @@ def prepare(bunker):
             freeCamPad(lx, -ly, rx, -ry, 0, 0, false, dt);
         } else if (rx != 0 || ry != 0) {"""))
     replace(bunker / "ios/launcher/LunarPad.m",
-            ('    if (free_cam_active() && !(pressed & 2)) {',
-             '    if ((pressed & 256) && external_follow_active()) { external_follow_recenter(); pressed &= ~256u; }\n'
-             '    if (free_cam_active() && !(pressed & 2)) {\n'
-             '        if (pressed & 64) external_follow_request();  // RB'),
+            ('    if (game && free_cam_active() && !(pressed & MB_BIT(PAD_BTN_B))) {',
+             '    if (game && (pressed & MB_BIT(PAD_BTN_R3)) && external_follow_active()) {\n'
+             '        external_follow_recenter(); pressed &= ~MB_BIT(PAD_BTN_R3);\n'
+             '    }\n'
+             '    if (game && free_cam_active() && !(pressed & MB_BIT(PAD_BTN_B))) {\n'
+             '        if (pressed & MB_BIT(PAD_BTN_RB)) external_follow_request();'),
             (('''    if (game && external_follow_active()) {
         const float left[2] = {0,0}, right[2] = {(float)aim.x, (float)-aim.y};
         free_cam_pad(left, right, 0, 0, 0, (float)dt);
@@ -213,8 +216,10 @@ def prepare(bunker):
     pad_test = bunker / "ios/devtools/ControlHost/PadInputTest.m"
     if pad_test.is_file():
         stub = "void free_cam_request_toggle(void) { freeCamToggles++; }"
-        replace(pad_test, (stub, stub + """
-void free_cam_request_follow(FreeCamMode mode) { (void)mode; }
+        follow = "void free_cam_request_follow(FreeCamMode mode) { (void)mode; }"
+        if follow not in pad_test.read_text(encoding="utf-8"):
+            replace(pad_test, (stub, stub + "\n" + follow))
+        replace(pad_test, (follow, follow + """
 int external_follow_active(void) { return 0; }
 void external_follow_request(void) {}
 void external_follow_recenter(void) {}"""),

@@ -3,6 +3,7 @@
 #include "../../../host/real_time_camera.h"
 #include "../../../host/real_time_arena.h"
 #include "../../../host/real_time_scene.h"
+#include "../control_hints.h"
 
 #include <cassert>
 #include <cstdio>
@@ -838,7 +839,18 @@ static void simulation() {
                 starts,overlaps,full/1200.f);
 }
 
+static void prompts() {
+    View view{};
+    control_hints::refresh(view,"bind.3.3=13\nbind.3.13=3\nbind.3.138=139\nbind.3.139=138\n");
+    assert(view.promptsChanged && !std::strcmp(view.keyboard.attack,"K/LMB"));
+    assert(!std::strcmp(view.keyboard.dodge,"J/RMB"));
+    assert(!std::strcmp(view.padPrompts.cue,"A   DODGE"));
+    control_hints::refresh(view,"");
+    assert(!std::strcmp(view.padPrompts.dodge,"B") && !std::strcmp(view.keyboard.attack,"J/LMB"));
+}
+
 int main() {
+    prompts();
     selection();
     opponents();
     commands();

@@ -7,6 +7,7 @@
 // (controller_actions.c), which decides what each means on the screen shown.
 // Nothing here touches Unity, a device or a window, so tests drive it whole.
 #include "../native_player/desktop-pad.h"
+#include "../native_player/control_latch.h"
 #include "../native_player/desktop-touch.h"
 #include "linux_pad.h"
 #include "../../host/real_time_controls.h"
@@ -176,6 +177,19 @@ struct Cursor {
     }
 };
 
+inline void remap(linux_pad::State &pad,const ControlBindings &bindings,int scope,ControlLatch *latch=nullptr) {
+    using namespace linux_pad;
+    if (!bindings.active || scope<0 || scope>=CB_COUNT) return;
+    constexpr int slots[Count]={13,3,1,2,4,5,0,10,8,9};
+    float v[CB_PAD_END]{};
+    for(int i=0;i<Count;++i) if(slots[i]) v[slots[i]]=pad.held[i];
+    v[6]=pad.lt; v[7]=pad.rt; v[11]=pad.up; v[12]=pad.right; v[14]=pad.left; v[15]=pad.down;
+    if (latch) latch->filter(v,.25f);
+    cb_buttons(&bindings,scope,v);
+    for(int i=0;i<Count;++i) if(slots[i]) pad.held[i]=v[slots[i]]>=.5f;
+    pad.lt=v[6]; pad.rt=v[7]; pad.up=v[11]>=.5f; pad.right=v[12]>=.5f;
+    pad.left=v[14]>=.5f; pad.down=v[15]>=.5f;
+}
 class Controller {
     Cursor cursor;
     bunker::desktop_touch::ListWheel listWheel;
@@ -215,12 +229,17 @@ class Controller {
             std::fclose(file);
         }
         float values[6]{1,1,1,1,1,1};
+        cb_parse(&bindings,text.c_str());
         core.settings(text.c_str(),values);
         tuning={values[0],values[1],values[2]!=0,values[3]!=0,values[4]!=0,values[5]!=0};
     }
     off_t settingsSize=0;
 public:
     Core core;
+    ControlBindings bindings{};
+    ControlLatch latch;
+    int scope=CB_FIELD;
+    int keyCode(int code) const { return cb_key(&bindings,scope,code); }
     bunker::battle::Controls *combat=nullptr;
     std::string settingsPath;  // <player data>/pods/controller.conf, which Pod Programs' Controller page writes
 
@@ -228,15 +247,28 @@ public:
     // What the game is told of Escape for edge (0 held, 1 pressed, 2 released): 0 or 1, or -1 for Unity's own answer.
     int escape(int edge,int frame,double now) { return escapeKey.report(core,edge,frame,now); }
 
-    Output frame(const Frame &f,const linux_pad::State &pad) {
+    Output frame(const Frame &f,linux_pad::State pad) {
         using namespace linux_pad;
         Output out;
-        auto read=[&](int code){ return f.key && f.key(code); };
         // The controller is the game's while its window has the keyboard; play is the game's when nothing covers it.
         const bool connected=pad.connected && f.focused;
         const bool game=f.focused && !f.covered;
         out.coreCovered=!game;
         loadSettings(f.now);
+        CoreState state;
+        if ((connected || bindings.active || (f.key && (f.key('r') || f.key(9) || f.key(32)))) && game && core.state) core.state(&state);
+        const int screen=state.screen;
+        scope=combat && combat->active(uint64_t(f.now*1000)) ? CB_REALTIME : screen;
+        latch.begin(bindings,!game ? CB_COUNT : f.flying ? CB_CAMERA : scope,
+                    [&](int code){ return f.key && (f.key(code) || (code==304 && f.key(303))); });
+        if (game && !f.flying) remap(pad,bindings,scope,&latch);
+        auto read=[&](int code){
+            const int physical=keyCode(code);
+            if (!f.key || physical<0) return false;
+            if (physical==Return && (f.key(LeftAlt) || f.key(RightAlt))) return false;
+            if (physical=='b' && (f.key(305) || f.key(306))) return false;
+            return latch.key(physical,f.key(physical) || (physical==304 && f.key(303)));
+        };
         bool held[Count];
         for (int i=0; i<Count; ++i) held[i]=connected && pad.held[i];
         bool up=connected && game && pad.up, down=connected && game && pad.down, left=connected && game && pad.left, right=connected && game && pad.right;
@@ -275,9 +307,6 @@ public:
         out.bunker=held[Bunker];
 
         // Which screen the game shows decides what the D-pad and the sticks do; a battle rests the ring on the selected character.
-        CoreState state;
-        if (connected && game && core.state) core.state(&state);
-        const int screen=state.screen;
         // The pop-up over an item has no Back of its own: B closes it, and is not also the game's Back.
         if (held[B] && !popoverBack && state.popover && game) request(desktop_pad::B|desktop_pad::HostBack);
         if (held[B] && (state.popover || popoverBack)) { popoverBack=true; held[B]=false; }
@@ -319,9 +348,9 @@ public:
         tapping=out.tap;
 
         // X, Y and L3 are the core's in the field too: auto-run, skip and walking.
-        if (skip.sample(game,connected,false,held[Y])) request(desktop_pad::Y);
-        if (autoRun.sample(game,connected,false,held[X])) request(desktop_pad::X);
-        if (walkToggle.sample(game,connected,false,tuning.walk && held[L3])) request(desktop_pad::L3);
+        if (skip.sample(game,connected,screen!=desktop_pad::Battle && read(32),held[Y])) request(desktop_pad::Y);
+        if (autoRun.sample(game,connected,screen==desktop_pad::Field && read('r'),held[X])) request(desktop_pad::X);
+        if (walkToggle.sample(game,connected,screen==desktop_pad::Field && read(9),tuning.walk && held[L3])) request(desktop_pad::L3);
         // The buttons that act straight on a battle or a menu, each with its key.
         for (auto &d:direct) {
             const bool keyPressed=d.keyPress.sample(game,false,key(d.key),false);
@@ -377,7 +406,7 @@ public:
         if (screen==desktop_pad::Battle) up=down=left=right=false;
         out.stick=left_stick;
         out.up=up; out.down=down; out.left=left; out.right=right;
-        out.walking=game && state.walking;
+        out.walking=game && (state.walking || (scope==CB_FIELD && read(304)));
         return out;
     }
     static short up_positive(short y) { return y==-32768 ? 32767 : short(-y); }

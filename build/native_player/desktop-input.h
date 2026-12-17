@@ -1,6 +1,70 @@
 #include "../../game/guest.h"
 #include "../../host/mod_story_input.h"
+#include "control_latch.h"
 namespace desktop_input {
+static ControlBindings bindings{};
+static ControlLatch latch;
+// A complete tap can fall between two Win32 polls. Keep only initial down
+// messages from the game window, and consume them once on the same clock as
+// held shortcuts. Unity's key-down event can arrive a frame later.
+static std::atomic<uint64_t> pendingKeys[4]{};
+static uint64_t frameKeys[4]{};
+static void keyPress(unsigned vk){
+    if(vk<256)pendingKeys[vk/64].fetch_or(uint64_t(1)<<(vk%64),std::memory_order_relaxed);
+}
+static void beginKeys(bool focused){
+    for(unsigned i=0;i<4;++i){
+        auto bits=pendingKeys[i].exchange(0,std::memory_order_relaxed);
+        frameKeys[i]=focused ? bits : 0;
+    }
+}
+static bool physicalKey(int vk){
+    return GetAsyncKeyState(vk)<0 ||
+           (unsigned(vk)<256 && (frameKeys[vk/64] & (uint64_t(1)<<(vk%64))));
+}
+static int nativeKey(int code){
+    if(code>='a' && code<='z')return code-'a'+'A';
+    if(code>=282 && code<=293)return VK_F1+code-282;
+    if(code==304)return VK_SHIFT;
+    if(code==280)return VK_PRIOR;
+    if(code==281)return VK_NEXT;
+    return code;
+}
+static int unityKey(int vk){
+    if(vk>='A' && vk<='Z')return vk-'A'+'a';
+    if(vk>=VK_F1 && vk<=VK_F12)return 282+vk-VK_F1;
+    if(vk==VK_SHIFT || vk==VK_LSHIFT)return 304;
+    if(vk==VK_PRIOR)return 280;
+    if(vk==VK_NEXT)return 281;
+    return vk;
+}
+static bool allowedKey(int code){
+    return code>=0 && !(code==13 && GetAsyncKeyState(VK_MENU)<0) &&
+           !(code=='b' && GetAsyncKeyState(VK_CONTROL)<0);
+}
+static bool boundKey(int scope,int vk){
+    if(!bindings.active)return physicalKey(vk);
+    const int code=cb_key(&bindings,scope,unityKey(vk));
+    const bool held=allowedKey(code) && physicalKey(nativeKey(code));
+    return scope==CB_CAMERA ? held : latch.key(code,held);
+}
+static void mapPad(XINPUT_GAMEPAD &pad,int scope){
+    if(!bindings.active || scope<0 || scope>=CB_COUNT)return;
+    static constexpr WORD masks[]={0,XINPUT_GAMEPAD_X,XINPUT_GAMEPAD_Y,XINPUT_GAMEPAD_B,
+        XINPUT_GAMEPAD_LEFT_SHOULDER,XINPUT_GAMEPAD_RIGHT_SHOULDER,0,0,XINPUT_GAMEPAD_LEFT_THUMB,
+        XINPUT_GAMEPAD_RIGHT_THUMB,XINPUT_GAMEPAD_START,XINPUT_GAMEPAD_DPAD_UP,XINPUT_GAMEPAD_DPAD_RIGHT,
+        XINPUT_GAMEPAD_A,XINPUT_GAMEPAD_DPAD_LEFT,XINPUT_GAMEPAD_DPAD_DOWN};
+    float values[CB_PAD_END]{};
+    for(int i=1;i<CB_PAD_END;++i)values[i]=(pad.wButtons&masks[i])?255.f:0.f;
+    values[6]=pad.bLeftTrigger;values[7]=pad.bRightTrigger;
+    if(scope!=CB_CAMERA)latch.filter(values,64.f);
+    cb_buttons(&bindings,scope,values);
+    for(int i=1;i<CB_PAD_END;++i){
+        if(values[i]>=128)pad.wButtons|=masks[i];
+        else pad.wButtons&=~masks[i];
+    }
+    pad.bLeftTrigger=BYTE(values[6]);pad.bRightTrigger=BYTE(values[7]);
+}
 static bool storyCovered=false;
 using bunker::desktop_touch::Contact;
 using bunker::desktop_touch::Point;
@@ -148,6 +212,7 @@ static void loadTuning(){
         std::fclose(file);
     }
     float values[6]{1,1,1,1,1,1};
+    cb_parse(&bindings,text.c_str());
     padLink.settings(text.c_str(),values);
     tuning={values[0],values[1],values[2]!=0,values[3]!=0,values[4]!=0,values[5]!=0};
 }
@@ -187,7 +252,9 @@ struct FreeCam {
     bool sample(bool game,bool connected,XINPUT_GAMEPAD &pad,Point mouse,bool look,float *wheel,float dt,float dead){
         resolve();
         if(!toggle || !active || !input)return false;
-        const auto held=[&](int vk){return game && GetAsyncKeyState(vk)<0;};
+        const auto held=[&](int vk){return game && boundKey(CB_CAMERA,vk);};
+        auto cameraPad=pad;
+        mapPad(cameraPad,CB_CAMERA);
         free_cam_controls::Keys keys;
         keys.toggle=held(VK_F6);
         keys.relative=held(VK_F7); keys.fixed=held(VK_F8);
@@ -201,11 +268,11 @@ struct FreeCam {
             const auto aim=thumb(pad.sThumbRX,pad.sThumbRY,int(XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE*dead));
             stick.connected=true;
             stick.sticks=(pad.wButtons&sticks)==sticks;
-            stick.fast=(pad.wButtons&XINPUT_GAMEPAD_A)!=0;
-            stick.x=(pad.wButtons&XINPUT_GAMEPAD_X)!=0; stick.y=(pad.wButtons&XINPUT_GAMEPAD_Y)!=0;
+            stick.fast=(cameraPad.wButtons&XINPUT_GAMEPAD_A)!=0;
+            stick.x=(cameraPad.wButtons&XINPUT_GAMEPAD_X)!=0; stick.y=(cameraPad.wButtons&XINPUT_GAMEPAD_Y)!=0;
             stick.rb=(pad.wButtons&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0;
             stick.lx=move.x; stick.ly=move.y; stick.rx=aim.x; stick.ry=aim.y;
-            stick.lt=pad.bLeftTrigger/255.f; stick.rt=pad.bRightTrigger/255.f;
+            stick.lt=cameraPad.bLeftTrigger/255.f; stick.rt=cameraPad.bRightTrigger/255.f;
         }
         const bool switched=controls.toggled(game,keys,stick);
         if(switched)toggle();
@@ -630,6 +697,7 @@ static void advance(){
     GUITHREADINFO gui{sizeof(gui)};
     const bool gameKeys=focused && GetGUIThreadInfo(0,&gui) &&
                         (gui.hwndFocus==window || (parent && gui.hwndFocus==parent));
+    beginKeys(gameKeys);
     XINPUT_GAMEPAD pad{};
     POINT swipe{};
     bool touchpadClick=false;
@@ -736,7 +804,7 @@ static void advance(){
     // when a menu opens or the wave ends. Wait for a physical release.
     static WORD battleButtons=0;
     battleButtons &= pad.wButtons;
-    if (!inBattle) pad.wButtons &= ~battleButtons;
+    if (!inBattle && !bindings.active) pad.wButtons &= ~battleButtons;
     padLink.resolve();
     loadTuning();
     if(!tuning.touchpad){swipe={};touchpadClick=false;}
@@ -750,7 +818,7 @@ static void advance(){
     // Which screen the game shows decides what X, Y and the D-pad do; a battle rests the ring on the selected character.
     int screen=desktop_pad::Field;
     bool canConfirm=false,popover=false;
-    if(padConnected && padLink.screen){
+    if((padConnected || bindings.active) && padLink.screen){
         static Point parked{-1,-1};
         float at[2]{};
         const int state=padLink.screen(at);
@@ -804,6 +872,11 @@ static void advance(){
         controller_cursor::display(window,{},0);
         controllerCursor.showing=false;
     }
+    // Dashboard navigation and launcher shortcuts always use physical controls.
+    const int scope=inBattle ? CB_REALTIME : screen;
+    latch.begin(bindings,dashboard ? CB_COUNT : flying ? CB_CAMERA : scope,
+                [](int code){return GetAsyncKeyState(nativeKey(code))<0;});
+    if(!dashboard && !flying)mapPad(pad,scope);
     // Bunker gets first refusal on Back, even when an item pop-up is
     // visible in the game underneath it. A held B closes only one layer.
     static bool popoverBack=false;
@@ -858,7 +931,7 @@ static void advance(){
     static bool walking=false;
     // Poll shortcuts on one clock. Unity can report a delayed key-down after
     // the Win32 release of the same press.
-    const auto heldKey=[&](int vk){return fieldInput && !flying && GetAsyncKeyState(vk)<0;};
+    const auto heldKey=[&](int vk){return fieldInput && !flying && boundKey(scope,vk);};
     using Buttons = bunker::battle::Controls;
     unsigned combatKeys=0,padButtons=0;
     if (inBattle) {
@@ -995,7 +1068,10 @@ static void advance(){
         // Unity can miss keyboard state when its window is embedded in the launcher.
         // The host can retain focus after Deploy. A focused WebView owns its own keys.
         auto active=[&](int key,int vk){
-            return fieldInput && !flying && (keyHeld(key) || (keyDown && keyDown(key)) || (parent && heldKey(vk)));
+            const int code=cb_key(&bindings,scope,key);
+            const bool held=fieldInput && !flying && allowedKey(code) &&
+                (keyHeld(code) || (keyDown && keyDown(code)) || (parent && heldKey(vk)));
+            return latch.key(code,held);
         };
         keys.Set('W',active('w','W') || (pad.wButtons&XINPUT_GAMEPAD_DPAD_UP));
         keys.Set('A',active('a','A') || (pad.wButtons&XINPUT_GAMEPAD_DPAD_LEFT));

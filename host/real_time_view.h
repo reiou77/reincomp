@@ -17,6 +17,13 @@ constexpr Colour brass{.83f,.75f,.56f,1.f}, soot{.13f,.12f,.10f,1.f};
 constexpr Colour grey{.73f,.70f,.64f,1.f}, neutral{1,1,1,1};
 
 struct View {
+    // The native players refresh these labels when controller.conf changes.
+    struct Prompts {
+        char move[20], attack[16], dodge[16], target[8], change[20], cue[24];
+    };
+    Prompts keyboard{"WASD","J/LMB","K/RMB","T","Q / E","DODGE"};
+    Prompts padPrompts{"LS","X","B","R3","LB / RB","B   DODGE"};
+    bool promptsChanged=false;
     Unity u{};
     TouchLayout touchUI{};
     unsigned touched=0;
@@ -251,12 +258,13 @@ struct View {
             float at=float(x-extent/2);
             piece(root,at,0,1,24,Colour{.67f,.60f,.47f,.47f});
         }
-        v.move=hint(74-extent/2,pad?"LS":"WASD","MOVE",56,48);
-        v.attack=hint(196-extent/2,pad?"X":"J/LMB","ATTACK",54,58,true);
-        v.dodge=hint(313-extent/2,pad?"B":"K/RMB","DODGE",54,58,true);
-        v.target=hint(432-extent/2,pad?"R3":"T","TARGET",36,63);
+        const auto &labels=pad ? padPrompts : keyboard;
+        v.move=hint(74-extent/2,labels.move,"MOVE",56,48);
+        v.attack=hint(196-extent/2,labels.attack,"ATTACK",54,58,true);
+        v.dodge=hint(313-extent/2,labels.dodge,"DODGE",54,58,true);
+        v.target=hint(432-extent/2,labels.target,"TARGET",36,63);
         if (party) {
-            v.change=hint(575-extent/2,pad?"LB / RB":"Q / E","SWITCH",66,68);
+            v.change=hint(575-extent/2,labels.change,"SWITCH",66,68);
             move(v.change.caption,36,6);
             for (int i=0;i<3;++i) {
                 v.member[i]=piece(v.change.group.rect,20.f+16*i,-10,5,5,grey);
@@ -517,13 +525,20 @@ struct View {
         }
         if (d.stage!=3) v.soundedAt=-1;
         v.quick.render(*this,d.bar,touch);
-        if (!touch && d.pad!=v.pad) {
+        if (!touch && (d.pad!=v.pad || promptsChanged)) {
             v.pad=d.pad;
-            write(v.move.key,d.pad ? "LS" : "WASD");
-            write(v.attack.key,d.pad ? "X" : "J/LMB");
-            write(v.dodge.key,d.pad ? "B" : "K/RMB");
-            write(v.target.key,d.pad ? "R3" : "T");
-            if (v.party) write(v.change.key,d.pad ? "LB / RB" : "Q / E");
+            const auto &labels=d.pad ? padPrompts : keyboard;
+            // write() caches the address. A live rebind edits the same buffers.
+            if (promptsChanged) {
+                v.move.key.caption=v.attack.key.caption=v.dodge.key.caption=nullptr;
+                v.change.key.caption=v.target.key.caption=v.cue.caption=nullptr;
+                promptsChanged=false;
+            }
+            write(v.move.key,labels.move);
+            write(v.attack.key,labels.attack);
+            write(v.dodge.key,labels.dodge);
+            write(v.target.key,labels.target);
+            if (v.party) write(v.change.key,labels.change);
         }
         highlight(d);
         auto camera = u.call(main), map = u.call(actorMap);
@@ -541,7 +556,7 @@ struct View {
             const bool success=d.evadeLeft || d.guarded || d.dashLeft;
             paint(v.alert,success ? ivory : cue ? neutral : brass);
             write(v.cue,d.perfect ? "PERFECT" : d.evadeLeft ? "EVADED" : success ? "DODGING" : !cue ? "INCOMING" :
-                  !touch && d.pad ? "B   DODGE" : "DODGE");
+                  !touch && d.pad ? padPrompts.cue : "DODGE");
             // Only prompt a dodge once it can actually cover the strike.
             show(v.countdown,!success && d.warning>0);
             if (v.countdown.on) {

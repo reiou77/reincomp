@@ -34,6 +34,8 @@ class DesktopAssets(unittest.TestCase):
             shutil.copytree(Path(CHECKOUT) / "android/app/src/main/python", app)
             for _ in range(2):
                 native_release.prepare_desktop_app(app)
+            self.assertTrue((app / "input_bindings.py").is_file())
+            self.assertIn("binding-picker", (app / "web/static/js/controls.js").read_text(encoding="utf-8"))
             for _ in range(2):
                 native_release.add_mod_pages(app)
             self.assertTrue((app / "pod_static.py").is_file())

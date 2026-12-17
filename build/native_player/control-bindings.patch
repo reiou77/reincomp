@@ -1,0 +1,756 @@
+diff --git a/android_controller.py b/android_controller.py
+--- a/android_controller.py
++++ b/android_controller.py
+@@ -7,6 +7,7 @@
+ from __future__ import annotations
+ 
+ import json
++import input_bindings
+ import os
+ from pathlib import Path
+ from urllib.parse import urlencode
+@@ -142,16 +143,23 @@
+     return settings
+ 
+ 
+-def write_settings(path=None, **choices):
++def write_settings(path=None, *, bindings=None, device="android", **choices):
+     settings = dict(DEFAULTS)
+     for key, value in choices.items():
+         if key not in OPTIONS or value not in dict(OPTIONS[key]):
+             raise ValueError(bunker_text.t("pods.controller.unknown_setting"))
+         settings[key] = value
+     path = path or conf_path()
+-    pending = path.with_name(path.name + ".tmp")
+-    pending.write_text("".join(f"{key}={settings[key]}\n" for key in OPTIONS))
+-    os.replace(pending, path)
++    from tempfile import NamedTemporaryFile
++    text = "".join(f"{key}={settings[key]}\n" for key in OPTIONS) + input_bindings.serialize(path, bindings, device)
++    with NamedTemporaryFile(dir=path.parent, delete=False) as pending:
++        try:
++            pending.write(text.encode("ascii"))
++            pending.close()
++            os.replace(pending.name, path)
++        finally:
++            pending.close()
++            Path(pending.name).unlink(missing_ok=True)
+ 
+ 
+ def marked(key, names):
+@@ -206,20 +214,26 @@
+     return {"controls": controls, "keys": keys, "columns": columns, "guide": guide(pad, name, keys), "logos": LOGOS, "active": "controller", "pad": pad, "pads": list(PADS.items()), "rows": rows, "settings": settings, "options": options}
+ 
+ 
++def device(request):
++    where = platform(request.app.state)
++    return ("ios" if TOUCHPAD else "android") if where == "phone" else where
++
++
+ @router.get("/controller")
+ def view(request: Request, pad: str = "xbox", message: str = "", error: str = ""):
+     from android_mods import read_switch, real_time_controls, real_time_path
+     real_time = bool(real_time_controls(request)) and read_switch(real_time_path())
+     return templates.TemplateResponse(request, "controller.html", {
+-        **page(pad, read_settings(), *desktop(request)), "message": message, "error": error, "real_time": real_time})
++        **page(pad, read_settings(), *desktop(request)),
++        "bindings": input_bindings.editor(conf_path(), device(request)), "message": message, "error": error, "real_time": real_time})
+ 
+ 
+ @router.post("/controller")
+ def save(request: Request, pad: str = Form("xbox"), cursor_speed: str = Form("normal"), dead_zone: str = Form("normal"), direct_buttons: str = Form("on"),
+-         walk_toggle: str = Form("on"), touchpad: str = Form("on"), ring_fade: str = Form("on")):
++         walk_toggle: str = Form("on"), touchpad: str = Form("on"), ring_fade: str = Form("on"), bindings: str | None = Form(None)):
+     desktop(request)
+     try:
+-        write_settings(cursor_speed=cursor_speed, dead_zone=dead_zone, direct_buttons=direct_buttons, walk_toggle=walk_toggle,
++        write_settings(bindings=bindings, device=device(request), cursor_speed=cursor_speed, dead_zone=dead_zone, direct_buttons=direct_buttons, walk_toggle=walk_toggle,
+                        touchpad=touchpad, ring_fade=ring_fade)
+     except Exception as exc:
+         return redirect(pad, error=str(exc))
+diff --git a/input_bindings.py b/input_bindings.py
+new file mode 100644
+--- /dev/null
++++ b/input_bindings.py
+@@ -0,0 +1,111 @@
++"""Controller and keyboard layout for the local player and each remote platform.
++
++A slot is the default input handled by the player, independent of display names.
++1..15 are controller_rules.h buttons (15 is D-pad down). Keys are Unity KeyCode
++plus 32. Only differences are stored, so existing controller.conf files work.
++"""
++import json
++
++PADS = ("", "x", "y", "b", "lb", "rb", "lt", "rt", "l3", "r3", "menu", "dpad_up",
++        "dpad_right", "a", "dpad_left", "dpad_down")
++KEYS = {**{chr(c).upper(): c for c in range(97, 123)}, **{str(n): 48+n for n in range(10)},
++        "Enter": 13, "Tab": 9, "Space": 32, "Shift": 304, "PgUp": 280, "PgDn": 281,
++        **{f"F{n}": 281+n for n in (1, 2, 3, 4, 5, 7, 8, 10, 12)}}
++# This order is shared with control_bindings.h.
++SCREENS = ("field", "battle", "menus", "realtime", "camera")
++MOVE = (("forward", 0, "W"), ("moveLeft", 0, "A"), ("backward", 0, "S"), ("moveRight", 0, "D"))
++SKILLS = (("weapon1", 1, "1"), ("weapon2", 2, "2"), ("skill3", 7, "3"), ("companion", 6, "4"))
++PARTY = (("previousAlly", 4, "Q"), ("nextAlly", 5, "E"), ("target", 9, "T"))
++BATTLE = (("auto", 11, "F"), ("speed", 12, "G"), ("battleMenu", 10, "M"))
++FIELD = (("use", 13, "Enter"), ("autoRun", 1, "R"), ("toggleWalk", 8, "Tab"),
++         ("holdWalk", 0, "Shift"), ("menu", 10, "M"), ("skip", 2, "Space"), *MOVE)
++ACTIONS = {
++    "field": FIELD,
++    "battle": (*PARTY, *SKILLS, *BATTLE, ("confirm", 13, "Enter")),
++    "menus": (("prevTab", 4, "Q"), ("nextTab", 5, "E"), ("menu", 10, "M"),
++              ("confirm", 13, "Enter"), ("skip", 2, "Space"),
++              ("scrollUp", 11, "PgUp"), ("scrollDown", 15, "PgDn")),
++    "realtime": (("attack", 1, "J"), ("dodge", 3, "K"), *PARTY, ("weapon1", 14, "1"),
++                 *SKILLS[1:], *BATTLE, ("confirm", 13, "Enter"), *MOVE),
++    "camera": (("turn", 1, "F7"), ("fixed", 2, "F8"), ("ascend", 7, "E"), ("descend", 6, "Q"),
++               ("faster", 13, "Shift"), *MOVE),
++}
++
++
++def layout(platform):
++    rows, allowed = {}, {}
++    for scope in SCREENS:
++        items = []
++        for action, pad, key in ACTIONS[scope]:
++            items.append([action, pad, KEYS[key]+32])
++        rows[scope] = items
++        # The launcher, Back, movement D-pad, free-camera chord and system
++        # hotkeys are escape routes or gestures rather than action buttons.
++        buttons = set(range(1, 16))
++        if scope != "realtime":
++            buttons.discard(3)
++        if scope == "field":
++            buttons.difference_update((11, 12, 14, 15))
++        if scope == "menus":
++            buttons.difference_update((12, 14))
++        if scope == "camera":
++            buttons.difference_update((5, 8, 9))
++        keys = set(KEYS)
++        if scope == "realtime":
++            keys.difference_update("5678")  # external techniques
++        if scope == "camera":
++            keys.discard("Space")  # also raises the camera on desktop
++        allowed[scope] = [sorted(buttons), sorted(KEYS[k]+32 for k in keys)]
++    return {"rows": rows, "allowed": allowed, "screens": SCREENS, "pads": PADS,
++            "keys": {v+32: k for k, v in KEYS.items()}, "platform": platform}
++
++
++def validate(changes, platform):
++    if not isinstance(changes, dict):
++        raise ValueError("Invalid bindings")
++    data = layout(platform)
++    remaining = changes.copy()
++    result = {}
++    for index, scope in enumerate(SCREENS):
++        for col, allowed in enumerate(data["allowed"][scope], 1):
++            seen = set()
++            for row in data["rows"][scope]:
++                slot = row[col]
++                if not slot:
++                    continue
++                name = f"bind.{index}.{slot}"
++                value = remaining.pop(name, slot)
++                if type(value) is not int or value not in allowed or value in seen:
++                    raise ValueError("Invalid or duplicate binding")
++                seen.add(value)
++                if value != slot:
++                    result[name] = value
++    if remaining:
++        raise ValueError("Unknown binding")
++    return result
++
++
++def read(path, platform):
++    try:
++        changes = {}
++        for line in path.read_text(encoding="utf-8").splitlines():
++            name, sep, value = line.partition("=")
++            if sep and name.startswith("bind."):
++                changes[name] = int(value)
++        return validate(changes, platform)
++    except (OSError, ValueError):
++        return {}
++
++
++def editor(path, platform):
++    return {**layout(platform), "changes": read(path, platform)}
++
++
++def serialize(path, submitted, platform):
++    if submitted is None:
++        bindings = read(path, platform)  # old settings form
++    elif not isinstance(submitted, str) or len(submitted) > 4096:
++        raise ValueError("Invalid bindings")
++    else:
++        bindings = validate(json.loads(submitted), platform)
++    return "".join(f"{name}={value}\n" for name, value in bindings.items())
+diff --git a/android_platforms.py b/android_platforms.py
+--- a/android_platforms.py
++++ b/android_platforms.py
+@@ -201,19 +201,20 @@
+     # and Linux have a key for each button too.
+     page = android_controller.page(pad, settings, touchpad=platform in ("ios", "windows"), keys=platform in DESKTOP)
+     return android_controller.templates.TemplateResponse(request, "controller.html", {
+-        **page, "platform": platform, "platforms": names().items(), "message": message, "error": error})
++        **page, "platform": platform, "platforms": names().items(), "message": message, "error": error,
++        "bindings": android_controller.input_bindings.editor(folder(platform) / "controller.conf", platform)})
+ 
+ 
+ @router.post("/controller")
+ def controller_save(platform: str = Form(...), pad: str = Form("xbox"), cursor_speed: str = Form("normal"),
+                     dead_zone: str = Form("normal"), direct_buttons: str = Form("on"), walk_toggle: str = Form("on"),
+-                    touchpad: str = Form("on"), ring_fade: str = Form("on")):
++                    touchpad: str = Form("on"), ring_fade: str = Form("on"), bindings: str | None = Form(None)):
+     pad = pad if pad in android_controller.PADS else "xbox"
+     if platform not in PLATFORMS:
+         return _redirect("/controller", "android", pad=pad, error=bunker_text.t("pods.platform.unknown"))
+     try:
+         folder(platform).mkdir(parents=True, exist_ok=True)
+-        android_controller.write_settings(folder(platform) / "controller.conf", cursor_speed=cursor_speed, dead_zone=dead_zone,
++        android_controller.write_settings(folder(platform) / "controller.conf", bindings=bindings, device=platform, cursor_speed=cursor_speed, dead_zone=dead_zone,
+                                           direct_buttons=direct_buttons, walk_toggle=walk_toggle, touchpad=touchpad, ring_fade=ring_fade)
+     except Exception as exc:
+         return _redirect("/controller", platform, pad=pad, error=str(exc))
+diff --git a/web/templates/controller.html b/web/templates/controller.html
+--- a/web/templates/controller.html
++++ b/web/templates/controller.html
+@@ -104,7 +104,7 @@
+ {%- endmacro %}
+ {% if visual and controls %}
+ <script id="control-data" type="application/json">{{ {
+-  "names": controls, "pad": pad, "desktop": keys,
++  "bindings": bindings or none, "names": controls, "pad": pad, "desktop": keys,
+   "platform": platform or request.app.state.desktop_controller or "",
+   "realTime": real_time or false,
+   "labels": [t(pads[0][1]), t(pads[1][1])]
+diff --git a/web/templates/_panel_words.html b/web/templates/_panel_words.html
+--- a/web/templates/_panel_words.html
++++ b/web/templates/_panel_words.html
+@@ -105,6 +105,39 @@
+   }|tojson }}</script>
+ {% if active == "controller" %}
+ <script type="application/json" class="panel-words">{{ {
++    "forward": t("pods.visual.bindings.forward"),
++    "moveLeft": t("pods.visual.bindings.move_left"),
++    "backward": t("pods.visual.bindings.backward"),
++    "moveRight": t("pods.visual.bindings.move_right"),
++    "previousAlly": t("pods.visual.bindings.previous_ally"),
++    "nextAlly": t("pods.visual.bindings.next_ally"),
++    "weapon1": t("pods.visual.bindings.weapon1"),
++    "weapon2": t("pods.visual.bindings.weapon2"),
++    "prevTab": t("pods.visual.bindings.prev_tab"),
++    "nextTab": t("pods.visual.bindings.next_tab"),
++    "scrollUp": t("pods.visual.bindings.scroll_up"),
++    "scrollDown": t("pods.visual.bindings.scroll_down"),
++    "ascend": t("pods.visual.bindings.ascend"),
++    "descend": t("pods.visual.bindings.descend"),
++    "changeBinding": t("pods.visual.bindings.change_binding"),
++    "listenPad": t("pods.visual.bindings.listen_pad"),
++    "listenKey": t("pods.visual.bindings.listen_key"),
++    "swapBindings": t("pods.visual.bindings.swap_bindings"),
++    "resetTab": t("pods.visual.bindings.reset_tab"),
++    "restore": t("pods.visual.bindings.restore"),
++    "resetInfo": t("pods.visual.bindings.reset_info"),
++    "useDefault": t("pods.visual.bindings.use_default"),
++    "testInput": t("pods.visual.bindings.test_input"),
++    "testHelp": t("pods.visual.bindings.test_help"),
++    "waiting": t("pods.visual.bindings.waiting"),
++    "unused": t("pods.visual.bindings.unused"),
++    "reserved": t("pods.visual.bindings.reserved"),
++    "unsaved": t("pods.visual.bindings.unsaved"),
++    "discardBindings": t("pods.visual.bindings.discard_bindings"),
++    "saveBindings": t("pods.visual.bindings.save_bindings"),
++    "guideDefaults": t("pods.visual.bindings.guide_defaults"),
++    "noDirect": t("pods.visual.bindings.no_direct"),
++    "editHint": t("pods.visual.bindings.edit_hint"),
+     "keyboard": t("pods.visual.controller.keyboard"),
+     "keysMouse": t("pods.visual.controller.keys_mouse"),
+     "action": t("pods.visual.controller.action"),
+diff --git a/web/static/css/controls.css b/web/static/css/controls.css
+--- a/web/static/css/controls.css
++++ b/web/static/css/controls.css
+@@ -91,3 +91,51 @@
+ .control-mouse {margin-top:4px}
+ .control-mouse kbd {height:7cqw;min-height:19px}
+ .control-model .p-segments .p-tab[aria-pressed=true]:focus-visible {outline:2px solid var(--paper)}
++
++/* Action bindings share the live diagram and settings form. Keep the save
++   controls reachable while scrolling long lists in the in-game overlay. */
++.control-book:has(+.binding-foot){min-height:0}
++:root[data-design] .binding-row{
++ display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr) minmax(0,1.16fr);
++ gap:var(--p-pad);padding:4px var(--p-pad);align-items:center;border-bottom:1px solid var(--soft);
++ min-height:46px;transition:color .14s,background-color .14s
++}
++:root[data-design] .binding-row[aria-pressed=true]{background:var(--ink);color:var(--paper)}
++:root[data-design] .binding-row button{
++ min-width:0;min-height:36px;margin:0;padding:2px 0;display:flex;align-items:center;
++ color:inherit;background:none;border:0;box-shadow:none;letter-spacing:0;line-height:1.28;
++ font:600 var(--fs-ui)/1.32 var(--mono);justify-content:start;text-align:left;text-transform:none
++}
++.binding-row button>span,.binding-fixed{overflow-wrap:anywhere;min-width:0}
++.binding-fixed{font-size:var(--fs-small)}
++:root[data-design] .binding-row button.binding-value>span{
++ display:inline-grid;place-items:center;border:1px solid currentColor;min-width:29px;min-height:27px;
++ font-size:var(--fs-small);border-radius:3px;padding:2px 7px;transition:transform .15s
++}
++.binding-value[data-col="2"] span{box-shadow:0 1px currentColor}
++:root[data-design] .binding-row button.binding-round>span{border-radius:100%;padding-inline:1px;min-width:27px}
++.binding-value:hover span{transform:translateY(-1px)}
++.binding-row[aria-pressed=true] .binding-value:after{content:"✎";margin-left:7px;font-size:15px;opacity:.78}
++.binding-changed{position:relative}
++.binding-changed:before{content:"";height:6px;width:6px;background:currentColor;transform:rotate(45deg);position:absolute;right:5px;top:4px}
++:root[data-design] .binding-row button:focus-visible{outline:2px solid currentColor;outline-offset:1px}
++.binding-foot{position:sticky;bottom:0;z-index:3;background:var(--paper);border-top:1px solid var(--line);padding:12px 0 calc(12px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:10px;flex-wrap:wrap}
++.binding-status{flex:1;text-align:right;font-size:var(--fs-small);color:var(--muted)}
++.binding-picker{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
++.binding-picker.keys{grid-template-columns:repeat(auto-fit,minmax(56px,1fr))}
++:root[data-design] .binding-picker .p-outline{padding:5px 2px;font-size:var(--fs-small);min-height:36px;overflow-wrap:anywhere;min-width:0}
++:root[data-design] .binding-picker button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
++.binding-prompt{padding:14px 10px;border:1px dashed var(--line);background:var(--tint);display:block;text-align:center}
++.binding-swap{display:grid;grid-template-columns:1fr auto auto auto;align-items:center;gap:12px;border-bottom:1px solid var(--soft);padding:8px 0}
++@media(max-width:860px),(max-height:600px){
++ :root[data-design] .binding-row{padding:2px 7px;gap:6px;min-height:39px}
++ :root[data-design] .binding-row button{font-size:13px;min-height:33px}
++ .binding-row[aria-pressed=true] .binding-value:after{display:none}
++ .binding-foot{gap:5px;padding-block:7px}
++ :root[data-design] .binding-foot button{padding:6px 9px;min-height:36px;font-size:12px}
++}
++@media(max-width:650px){
++ .binding-foot{display:grid;grid-template-columns:1fr 1fr}
++ .binding-status{grid-row:1;grid-column:1/-1;text-align:center}
++ .binding-status:empty{display:none}
++}
+diff --git a/web/static/js/controls.js b/web/static/js/controls.js
+--- a/web/static/js/controls.js
++++ b/web/static/js/controls.js
+@@ -4,24 +4,26 @@
+   "use strict";
+   const V=window.BunkerView;
+   if (!V?.programs) return;
+-  const {main,$,$$,box,button,make,w,words:t,tabs,title,animate,selected,keyRows,dialog,clean,optionList,search}=V;
++  const {main,$,$$,box,button,make,w,words:t,tabs,title,animate,selected,dialog,clean,search}=V;
+   V.programs.controller=({fallback})=>{
+     const json=$("#control-data"),form=$("form[action='/controller']"),folds=$$("details.fold");
+     if(!json||!form||!folds.length)return fallback();
+     const config=JSON.parse(json.textContent);
++    if(!config.bindings)return fallback();
+     const padNames=["xbox","playstation","keyboard"];
+-    let pad=config.pad,platform=config.platform==="linux"?"linux":"windows";
+-    let group="basics",active="",filter="",context="field";
++    let pad=config.pad;
++    const platform=config.bindings.platform;
++    let group="field",active="",filter="",context="field";
+     const settingsName=clean($("h2",form)),hero=box("control-model guide");
+     const chosen=make("p","control-chosen"),model=box("control-visual"),help=box("control-help");
+     const first=$(".guide",main),oldGuide=folds[0].parentNode,oldHeading=oldGuide.previousElementSibling;
+-    const brand=box("control-brand"),deck=box("control-deck"),refs=box("control-ref");
++    const brand=box("control-brand"),deck=box("control-deck");
+     const page=box("control-book",hero,deck);
+     // Keep the native help and its per-topic screen sketches. The old GUIDE
+     // text refers to the selected pad, so load that pad's original help on demand.
+     const links=$$(".guide-pads a",first);
+     const guideLinks=Object.fromEntries(links.map((a,i)=>[padNames[i],a.getAttribute("href")]));
+-    const more=button("p-outline control-more",w.diagram,()=>{
++    const more=button("p-outline control-more",w.guideDefaults,()=>{
+       const target=pad==="keyboard"?config.pad:pad;
+       const body=box("guide control-manual"),wrapper=box("p-stack",body);
+       const draw=(source)=>{
+@@ -53,135 +55,235 @@
+     const padTabs=tabs(["Xbox","PlayStation",w.keyboard],i=>{
+       pad=padNames[i];
+       if(pad!=="keyboard")form.elements.namedItem("pad").value=pad;
+-      model.replaceChildren();build();
++      build();
+     },padNames.indexOf(pad),w.pad,"p-segments");
+     brand.append(padTabs);
+-    const where=optionList(w.reference,[["windows",w.win],["linux",w.linux]],value=>{platform=value;build()});
+-    where.value=platform;
+-    refs.append(make("span","",w.reference),where);
+-    const refNote=make("small","",w.keyboardNote);
+-    hero.append(brand,model,chosen,refs,refNote,help,more);
++    hero.append(brand,model,chosen,help,more);
+     const grid=box("control-list"),hint=box("control-note"),tools=box("control-tools");
+     const allSearch=search(w.filter),input=$("input",allSearch);
+     input.addEventListener("input",()=>{filter=input.value.trim().toLowerCase();renderRows()});
+-    const contexts=["field","menus","battle"];
++    const contexts=["field","menus","battle","realtime","camera"];
+     const segment=tabs(contexts.map(c=>w[c]),i=>{context=contexts[i];renderRows()},0,w.context,"p-segments");
+     const table=box("control-table",tools,grid,hint);
+-    const sections=["basics","field","menus","battle","camera","realtime","all","settings"];
++    const sections=["basics","field","menus","battle","realtime","camera","all","settings"];
+     const labels={...w,all:w.allButtons,settings:settingsName};
+     const tabList=tabs(sections.map(name=>labels[name]),i=>{
+       group=sections[i];active="";input.value=filter="";build();
+     },0,t.sections);
+     deck.append(tabList,table,form);
+     $("h2",form).hidden=true;
+-    const keys = [
+-      ["Esc","F6","F7","F8","F11","PgUp","PgDn"],
+-      ["1","2","3","4","5","6","7","8","9","0"],
+-      ["Tab","Q","W","E","R","T","Y","U","I","O","P"],
+-      ["A","S","D","F","G","H","J","K","L","Enter"],
+-      ["Shift","Z","X","C","V","B","N","M","↑"],
+-      ["Ctrl","Alt","Space","←","↓","→"],
+-      ["Mouse","Click","Wheel","Right-drag"]
++    // Device tabs choose a diagram. Both columns always edit the same profile.
++    const data=config.bindings;
++    const draft={...data.changes};
++    const hidden=make("input");hidden.type="hidden";hidden.name="bindings";form.append(hidden);
++    function scope(){return group==="all"?context:group}
++    function slot(section,code){return "bind."+data.screens.indexOf(section)+"."+code}
++    function assigned(section,code){return draft[slot(section,code)]??code}
++    function update(section,code,value){
++      const name=slot(section,code);
++      if(value===code)delete draft[name];else draft[name]=value;
++    }
++    function brandName(){return pad==="keyboard"?form.elements.namedItem("pad").value:pad}
++    function keyName(code){
++      if(!code)return "—";
++      if(data.keys[code])return data.keys[code];
++      const name=data.pads[code],brand=brandName(),names=config.names[brand];
++      if(name.startsWith("dpad_"))return names.dpad+" "+({dpad_left:"←",dpad_up:"↑",dpad_right:"→",dpad_down:"↓"})[name];
++      if(brand==="xbox" && (code===8||code===9))return code===8?"LS":"RS";
++      return names[name]||name;
++    }
++    function keyboardCode(e){
++      const k=e.key.length===1?e.key.toUpperCase():e.key;
++      const name=({" ":"Space",PageUp:"PgUp",PageDown:"PgDn"})[k]||k;
++      return Number(Object.keys(data.keys).find(id=>data.keys[id]===name));
++    }
++    const keyRowsView=[
++      ["Esc",...Array.from({length:12},(_,i)=>"F"+(i+1))],
++      [..."1234567890","PgUp","PgDn"],["Tab",..."QWERTYUIOP"],
++      [..."ASDFGHJKL","Enter"],["Shift",..."ZXCVBNM","↑"],["Ctrl","Alt","Space","←","↓","→"]
+     ];
+     function keyboard(){
+       const kb=box("control-keys");
+-      kb.setAttribute("aria-hidden","true");
+-      for(const row of keys){
+-        const line=box("control-line" + (row[0]==="Mouse"?" control-mouse":""));
+-        for(const key of row){
++      for(const keys of keyRowsView){
++        const line=box("control-line");
++        for(const key of keys){
+           const cap=make("kbd","",key);cap.dataset.key=key;
+-          if(key==="Space")cap.style.flexGrow="4";
+-          else if(key.length>1)cap.style.flexGrow="1.6";
+-          line.append(cap);
++          cap.style.flexGrow=key==="Space"?"4":key.length>2?"1.6":"1";line.append(cap);
+         }
+         kb.append(line);
+       }
+       return kb;
+     }
+-    function actions(){
+-      const win=platform==="windows";
+-      return {
+-        basics:[["move","stick dpad","W A S D / ← ↑ ↓ →"],["pointer","aim","Mouse"],["confirm","a","Enter / Click"],["closeDialog","b","Esc"],["skip","y",win?"Space":""],["openBunker","launcher","Ctrl + B"],["fullscreen","",win?"F11 / Alt + Enter":""]],
+-        field:[["menu","menu","M"],["autoRun","x",win?"R":""],["toggleWalk","l3",win?"Tab":""],["holdWalk","",win?"Shift":""],["use","a","Enter"],["move","stick dpad","W A S D / ← ↑ ↓ →"]],
+-        menus:[["prevNext","lb rb","Q / E"],["browse","stick dpad","PgUp / PgDn / Wheel"],["menu","menu","M"],["confirm","a","Enter / Click"],["back","b","Esc"],["skip","y",win?"Space":""]],
+-        battle:[["select","lb rb","Q / E"],["skills","x y","1 / 2"],["skill3","rt","3"],["companion","lt","4"],["target","r3","T"],["auto","dpad_up","F"],["speed","dpad_right","G"],["battleMenu","menu","M"]],
+-        camera:[["freeCamera","l3 r3","F6"],["turn","x","F7"],["fixed","y","F8"],["fly","stick","W A S D"],["rise","rt lt","E / Q"],["faster","a","Shift"],["look","aim","Right-drag"],["camSpeed","","Wheel"],["zoom","","Alt + Wheel"]],
+-        realtime:[["move","stick","W A S D"],["attack","x","J"],["dodge","b","K"],["target","r3","T"],["ally","lb rb","Q / E"],["skills","dpad_left y","1 / 2"]]
+-      };
+-    }
+-    function names(code){
+-      const names=config.names[pad==="keyboard"?form.elements.namedItem("pad").value:pad];
+-      return code.split(" ").map(c=>c==="dpad_left"?names.dpad+" ←":names[c]).filter(Boolean).join(code==="l3 r3"?" + ":" / ");
++    const changed=make("span","binding-status");changed.setAttribute("role","status");
++    const saveButton=button("p-main",w.saveBindings,()=>form.requestSubmit());
++    const discard=button("p-outline",w.discardBindings,()=>{
++      for(const k of Object.keys(draft))delete draft[k];
++      Object.assign(draft,data.changes);renderRows();
++    });
++    const reset=button("p-outline",w.resetTab,()=>{
++      const section=scope();
++      dialog(w.restore,make("p","",w[section]+" · "+w.resetInfo),{accept:w.resetTab,onAccept:()=>{
++        for(const [,p,k] of data.rows[section]){if(p)update(section,p,p);update(section,k,k)}
++        renderRows();
++      }});
++    });
++    const test=button("p-outline",w.testInput,()=>listen(null,0),"pad");
++    const foot=box("binding-foot",reset,test,changed,discard,saveButton);
++    page.after(foot);
++    function dirty(){
++      hidden.value=JSON.stringify(draft);
++      const keys=new Set([...Object.keys(data.changes),...Object.keys(draft)]);
++      const diff=[...keys].filter(k=>draft[k]!==data.changes[k]);
++      changed.textContent=diff.length?w.unsaved+" · "+diff.length:"";
++      discard.disabled=saveButton.disabled=!diff.length;
++      sections.forEach((s,i)=>tabList.options[i].classList.toggle("binding-changed",diff.some(k=>k.startsWith("bind."+data.screens.indexOf(s)+"."))));
++    }
++    function restoreFocus(id,col){
++      renderRows();
++      const target=$$(".control-row",grid).find(el=>el.dataset.code===id);
++      if(target)$('[data-col="'+col+'"]',target)?.focus({preventScroll:true});
++    }
++    function change(section,entry,col,code){
++      const original=entry[col],prior=assigned(section,original);
++      if(prior===code)return;
++      const other=data.rows[section].find(row=>row[col]&&assigned(section,row[col])===code);
++      function apply(){
++        if(other)update(section,other[col],prior);
++        update(section,original,code);restoreFocus(entry[0],col);
++      }
++      if(!other){apply();return}
++      const swap=(row,from,to)=>box("binding-swap",make("span","",w[row[0]]),make("kbd","",keyName(from)),make("span","","→"),make("b","",keyName(to)));
++      dialog(w.swapBindings,box("p-stack",make("p","",w[section]),swap(entry,prior,code),swap(other,code,prior)),
++        {accept:w.swapBindings.replace(/[?？]$/,""),onAccept:apply});
++    }
++    // Poll only while listening. Ignore buttons held when the picker opened.
++    function gamepads(){
++      const held=new Set();
++      try{
++        for(const p of navigator.getGamepads?.()||[]){
++          if(!p||p.mapping!=="standard")continue;
++          const sony=/Sony|DualShock|DualSense|PlayStation|054c/i.test(p.id);
++          const order=[13,3,1,2,4,5,6,7,sony?10:0,sony?0:10,8,9,11,15,14,12];
++          order.forEach((id,i)=>{if(id && p.buttons[i]?.pressed)held.add(id)});
++        }
++      }catch{} // Embedded views without the Gamepad API use the same on-screen picker.
++      return held;
++    }
++    function listen(entry,col){
++      const section=scope(),testing=!entry;
++      const message=make("strong","binding-prompt",testing?w.waiting:keyName(assigned(section,entry[col])));
++      message.setAttribute("aria-live","polite");
++      const body=box("p-stack",make("p","",w[section]+" · "+(testing?w.testHelp:col===1?w.listenPad:w.listenKey)),message);
++      let prior=gamepads(),frame;
++      const modal=dialog(testing?w.testInput:w[entry[0]],body,{close:()=>{
++        cancelAnimationFrame(frame);window.removeEventListener("keydown",press,true);
++      }});
++      function receive(kind,code){
++        if(!modal.open)return;
++        if(testing){
++          if(!code){message.textContent=w.reserved;return}
++          const hit=data.rows[section].find(row=>row[kind]&&assigned(section,row[kind])===code);
++          message.textContent=keyName(code)+" · "+(hit?w[hit[0]]:w.unused);return;
++        }
++        if(!data.allowed[section][kind-1].includes(code)){message.textContent=w.reserved;return}
++        modal.close();change(section,entry,col,code);
++      }
++      function press(e){
++        if(!modal.open||col===1||e.metaKey||e.ctrlKey||e.altKey||e.key==="Escape")return;
++        e.preventDefault();e.stopImmediatePropagation();
++        if(!e.repeat)receive(2,keyboardCode(e));
++      }
++      function poll(){
++        if(!modal.open)return;
++        const now=gamepads();
++        for(const code of now)if(!prior.has(code)){receive(1,code);break}
++        prior=now;if(modal.open)frame=requestAnimationFrame(poll);
++      }
++      window.addEventListener("keydown",press,true);
++      if(col!==2)frame=requestAnimationFrame(poll);
++      for(const kind of testing?[1,2]:[col]){
++        const choices=box("binding-picker"+(kind===2?" keys":""));
++        for(const code of data.allowed[section][kind-1]){
++          const choice=button("p-outline",keyName(code),()=>receive(kind,code));
++          if(entry)selected(choice,assigned(section,entry[col])===code);
++          choices.append(choice);
++        }
++        body.append(choices);
++      }
++      if(entry&&entry[col]!==assigned(section,entry[col]))body.append(button("p-outline",w.useDefault,()=>receive(col,entry[col])));
++      body.append(button("p-outline",w.cancel,()=>modal.close()));
+     }
+     function inspect(row){
+       if(!row)return;
+       active=row.dataset.code;
+       for(const item of $$(".control-row",grid))selected(item,item===row);
+       chosen.textContent=row.firstElementChild.textContent;
+-      if(pad==="keyboard"){
+-        const keys=row.dataset.keys.split(" ");
+-        $$("kbd",model).forEach(n=>n.classList.toggle("lit",keys.includes(n.dataset.key)));
+-      }else{
+-        const names=row.dataset.buttons.split(" ").map(x=>({l3:"stick",r3:"aim",dpad_left:"dpad"}[x]||x));
+-        $$("svg [class]",model).forEach(n=>n.classList.toggle("control-lit",names.some(k=>k&&n.classList.contains("key-"+k))));
+-      }
+-      const detail=pad==="keyboard"?row.dataset.keys:names(row.dataset.buttons);
+-      help.textContent=detail||"—";
+-      animate(chosen);
++      const lit=row.dataset.buttons.split(" ").map(x=>({l3:"stick",r3:"aim",dpad_left:"dpad",dpad_down:"dpad"}[x]||x));
++      $$("svg [class]",model).forEach(n=>n.classList.toggle("control-lit",lit.some(k=>k&&n.classList.contains("key-"+k))));
++      const keys=row.dataset.keys.split(" ");
++      $$("kbd",model).forEach(n=>n.classList.toggle("lit",keys.includes(n.dataset.key)));
++      help.textContent=[row.children[1].textContent,row.dataset.keys].filter(x=>x&&x!=="—").join(" / ");
+     }
+     function renderRows(){
+-      const section=group==="all"?context:group;
+-      const map=actions();
+-      const all=group==="all";
+-      const showKeys=pad==="keyboard"||config.desktop;
+-      grid.classList.toggle("no-key",!showKeys);
+-      const first=make("span","",w.action),head=box("control-labels",first,make("span","",w.pad),showKeys?make("span","",w.keysMouse):null);
++      const section=scope(),basic=section==="basics",mobile=!config.desktop;
++      const head=box("control-labels",make("span","",w.action),make("span","",w.pad),make("span","",w.keyboard));
+       grid.replaceChildren(head);
+-      const rows=all?[...map.basics,...map[context]]:map[section]||[];
+-      let seen=new Set();
+-      for(const [id,code,keys] of rows){
+-        const controller=names(code),label=w[id];
+-        if(seen.has(id) || (!keys && !code) || (pad==="keyboard"&&!keys) || (!showKeys&&!code))continue;
+-        if(filter && !(label+" "+controller+" "+keys).toLowerCase().replace(/\s/g,"").includes(filter.replace(/\s/g,"")))continue;
+-        seen.add(id);
+-        const row=button("p-row control-row",label,()=>inspect(row));
+-        row.dataset.code=id;row.dataset.buttons=code;row.dataset.keys=keys;
+-        row.append(make("span","",controller||"—"));
+-        if(showKeys){
+-          const keyNames=box("control-keynames");
+-          for(const key of (keys||"—").split(" "))keyNames.append(["/","+","—"].includes(key)?make("small","",key):make("kbd","",key));
+-          row.append(keyNames)
+-        }
+-        row.title=[label,controller,showKeys?keys:""].filter(Boolean).join(" · ");
+-        row.setAttribute("aria-label",row.title);
+-        row.addEventListener("focus",()=>inspect(row));
+-        row.addEventListener("pointerenter",e=>{if(e.pointerType==="mouse"&&active!==id)inspect(row)});
++      const labels=config.names[brandName()];
++      const rows=basic?[
++        ["move","stick dpad","← ↑ ↓ →",w.move],["pointer","aim",mobile?"—":"Mouse",labels.aim],
++        ["closeDialog","b","Esc",labels.b],["openBunker","launcher",platform==="ios"?"⌘ B":"Ctrl + B",labels.launcher],
++        ["freeCamera","l3 r3","F6",keyName(8)+" + "+keyName(9)],
++        ...(platform==="windows"?[["fullscreen","","F11 / Alt + Enter","—"]]:[])
++      ]:data.rows[section];
++      for(const entry of rows){
++        const [id,p,k]=entry;
++        const buttonId=basic?0:assigned(section,p),keyId=basic?0:assigned(section,k);
++        const btn=basic?entry[3]:keyName(buttonId),key=basic?k:keyName(keyId);
++        if(filter&&![w[id],btn,key].join(" ").toLowerCase().replace(/\s/g,"").includes(filter.replace(/\s/g,"")))continue;
++        const row=box("control-row binding-row");
++        row.dataset.code=id;row.dataset.buttons=basic?p:data.pads[buttonId];row.dataset.keys=key;
++        const action=button("binding-action",w[id],()=>inspect(row));
++        row.append(action);
++        for(const [col,text] of [[1,btn],[2,key]]){
++          if(basic||!entry[col]){row.append(make("span","binding-fixed",text));continue}
++          const cell=button("binding-value",text,()=>{inspect(row);listen(entry,col)});
++          cell.dataset.col=String(col);
++          cell.setAttribute("aria-label",[w[id],col===1?w.pad:w.keyboard,text].join(" · "));
++          cell.classList.toggle("binding-round",col===1&&text.length===1&&["a","b","x","y"].includes(row.dataset.buttons));
++          cell.classList.toggle("binding-changed",assigned(section,entry[col])!==(data.changes[slot(section,entry[col])]??entry[col]));
++          row.append(cell);
++        }
++        row.onfocusin=()=>inspect(row);
++        row.onpointermove=e=>{if(e.pointerType==="mouse"&&(e.movementX||e.movementY)&&active!==id&&!$("dialog[open]"))inspect(row)};
+         grid.append(row);
+       }
+-      if(!seen.size){grid.append(make("p","",w.noMatches));chosen.textContent=w.noMatches;help.textContent="";$$(".control-lit",model).forEach(e=>e.classList.remove("control-lit"));$$(".lit",model).forEach(e=>e.classList.remove("lit"));return}
+-      inspect($$(".control-row",grid).find(e=>e.dataset.code===active)||$(".control-row",grid));
+-      hint.textContent=group==="camera"?w.activateCamera:group==="realtime"?w.rtHint:showKeys?w.walkHint:w.keyHint;
+-      animate(grid);
+-    }
+-    keyRows(grid,"button.control-row");
++      if(grid.children.length===1){grid.append(make("p","",w.noMatches));chosen.textContent=w.noMatches;help.textContent="";
++        $$(".control-lit,.lit",model).forEach(el=>el.classList.remove("control-lit","lit"))}
++      else inspect($$(".control-row",grid).find(e=>e.dataset.code===active)||$(".control-row",grid));
++      hint.textContent=basic?w.keyHint:form.elements.direct_buttons?.value==="off"?w.noDirect:w.editHint;
++      reset.hidden=test.hidden=basic;dirty();
++    }
++    grid.addEventListener("keydown",e=>{
++      if(!["ArrowDown","ArrowUp","ArrowLeft","ArrowRight"].includes(e.key))return;
++      const row=e.target.closest(".control-row");if(!row)return;
++      e.preventDefault();
++      if(e.key==="ArrowLeft"||e.key==="ArrowRight"){
++        const buttons=$$("button",row);
++        buttons[buttons.indexOf(e.target)+(e.key==="ArrowRight"?1:-1)]?.focus();return
++      }
++      const next=e.key==="ArrowDown"?row.nextElementSibling:row.previousElementSibling;
++      if(next?.matches(".control-row"))(next.children[[...row.children].indexOf(e.target)]?.closest("button")||next.firstElementChild).focus();
++    });
+     function build(){
+-      const keyboardMode=pad==="keyboard";
+-      const advanced=keyboardMode||config.desktop;
+-      for(const name of ["camera","realtime"]){
+-        const tab=tabList.options[sections.indexOf(name)];
+-        tab.disabled=tab.hidden=!advanced;
+-        if(!advanced&&group===name)group="basics";
+-      }
+-      tabList.classList.toggle("control-expanded",!!advanced);
++      tabList.classList.add("control-expanded");
+       tabList.choose(sections.indexOf(group),false);
+-      refs.hidden=!keyboardMode||config.desktop;refNote.hidden=config.desktop||!keyboardMode;
+-      if(!model.childElementCount || model.dataset.pad!==pad){
++      if(model.dataset.pad!==pad){
+         model.dataset.pad=pad;
+-        model.replaceChildren(keyboardMode?keyboard():$("#control-"+pad).content.cloneNode(true));
++        model.replaceChildren(pad==="keyboard"?keyboard():$("#control-"+pad).content.cloneNode(true));
+         animate(model);
+       }
+       const settings=group==="settings";
+-      form.hidden=!settings;table.hidden=settings;
++      form.hidden=!settings;table.hidden=settings;foot.hidden=settings;
+       if(settings){
+         chosen.textContent=w.saveHint;help.textContent="";
+         $$(".control-lit,.lit",model).forEach(el=>el.classList.remove("control-lit","lit"));
+@@ -190,11 +292,27 @@
+       tools.hidden=group!=="all";if(!tools.hidden)tools.replaceChildren(segment,allSearch);
+       renderRows();
+     }
++    dirty();
+     const hash=location.hash.slice(1);
+     if(hash==="keyboard"){pad="keyboard";padTabs.choose(2,false)}
+     if(sections.includes(hash))group=hash;
+-    if(!config.desktop&&(hash==="camera"||hash==="realtime")){pad="keyboard";padTabs.choose(2,false)}
+-    if(new URLSearchParams(location.search).has("message")||new URLSearchParams(location.search).has("error"))group="settings";
++    const stateKey="controls-view-"+platform;
++    form.addEventListener("submit",()=>{
++      try{sessionStorage.setItem(stateKey,JSON.stringify({group,context,pad,active}))}catch{}
++    });
++    const query=new URLSearchParams(location.search);
++    if(query.has("message")||query.has("error")){
++      group="settings";
++      try{
++        const view=JSON.parse(sessionStorage.getItem(stateKey));
++        sessionStorage.removeItem(stateKey);
++        if(view&&sections.includes(view.group)&&contexts.includes(view.context)){
++          group=view.group;context=view.context;active=view.active;
++          segment.choose(contexts.indexOf(context),false);
++          if(view.pad==="keyboard"){pad="keyboard";padTabs.choose(2,false)}
++        }
++      }catch{}
++    }
+     build();
+   }
+ })();
+diff --git a/bunker_en.json b/bunker_en.json
+--- a/bunker_en.json
++++ b/bunker_en.json
+@@ -2793,6 +2793,39 @@
+   "pods.visual.common.water": "Water",
+   "pods.visual.common.weapon_types": "Weapon types",
+   "pods.visual.common.wind": "Wind",
++  "pods.visual.bindings.ascend": "Rise",
++  "pods.visual.bindings.backward": "Move back",
++  "pods.visual.bindings.change_binding": "Select a key or button to change it.",
++  "pods.visual.bindings.descend": "Descend",
++  "pods.visual.bindings.discard_bindings": "Discard",
++  "pods.visual.bindings.edit_hint": "Select a key or button to change it. Esc cancels.",
++  "pods.visual.bindings.forward": "Move forward",
++  "pods.visual.bindings.guide_defaults": "Illustrated guide · defaults",
++  "pods.visual.bindings.listen_key": "Press a key or choose one below.",
++  "pods.visual.bindings.listen_pad": "Press a controller button or choose one below.",
++  "pods.visual.bindings.move_left": "Move left",
++  "pods.visual.bindings.move_right": "Move right",
++  "pods.visual.bindings.next_ally": "Next character",
++  "pods.visual.bindings.next_tab": "Next tab",
++  "pods.visual.bindings.no_direct": "Direct buttons are off. Enable them in Settings to use controller shortcuts.",
++  "pods.visual.bindings.prev_tab": "Previous tab",
++  "pods.visual.bindings.previous_ally": "Previous character",
++  "pods.visual.bindings.reserved": "That input is reserved. Choose another.",
++  "pods.visual.bindings.reset_info": "Only the bindings on this tab will change.",
++  "pods.visual.bindings.reset_tab": "Reset this tab",
++  "pods.visual.bindings.restore": "Restore defaults?",
++  "pods.visual.bindings.save_bindings": "Save changes",
++  "pods.visual.bindings.scroll_down": "Scroll down",
++  "pods.visual.bindings.scroll_up": "Scroll up",
++  "pods.visual.bindings.swap_bindings": "Swap bindings?",
++  "pods.visual.bindings.test_help": "Press a key or button to check the current bindings.",
++  "pods.visual.bindings.test_input": "Test inputs",
++  "pods.visual.bindings.unsaved": "Unsaved changes",
++  "pods.visual.bindings.unused": "Unassigned",
++  "pods.visual.bindings.use_default": "Use default",
++  "pods.visual.bindings.waiting": "Waiting for input",
++  "pods.visual.bindings.weapon1": "Weapon skill 1",
++  "pods.visual.bindings.weapon2": "Weapon skill 2",
+   "pods.visual.controller.action": "Action",
+   "pods.visual.controller.actions": "Actions",
+   "pods.visual.controller.activate_camera": "Enable Free camera in Mods to use camera controls.",

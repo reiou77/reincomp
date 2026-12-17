@@ -15,6 +15,7 @@
 #include <ctime>
 #include "../../host/real_time_controls.h"
 #include "../../host/real_time_scene.h"
+#include "../native_player/control_hints.h"
 #include "../../host/mod_story.h"
 #include "../native_player/external-scenes.h"
 static reincomp::stories::Player modStories;
@@ -73,7 +74,9 @@ void state(play_controller::CoreState *out) {
     bunker_pad_state(&s);
     std::memcpy(out,&s,sizeof s);
 }
+bunker::battle::Scene battleScene;
 void settings(const char *text,float *out) {
+    control_hints::refresh(battleScene.view,text);
     PadSettings s;
     pad_settings_parse(text,&s);
     bunker_pad_settings(&s);
@@ -128,7 +131,6 @@ void freeCamFrame() {
 }
 }
 namespace {
-bunker::battle::Scene battleScene;
 bunker::battle::Controls battleControls;
 uint64_t combatMs() {
     timespec now{};

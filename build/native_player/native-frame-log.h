@@ -87,6 +87,7 @@ static void *bunkerApi(const char *name){
 }
 static void bunkerLog(const char *message){std::fprintf(stderr,"%s\n",message);}
 #include "../../host/real_time_scene.h"
+#include "control_hints.h"
 #include "../../host/mod_story.h"
 #include "external-scenes.h"
 static reincomp::stories::Player modStories;
@@ -136,6 +137,7 @@ extern "C" __declspec(dllexport) unsigned DesktopPadHostBacks(){return bunker_pa
 extern "C" __declspec(dllexport) void DesktopPadSettings(const char *text,float *out){
     PadSettings settings;
     pad_settings_parse(text,&settings);
+    control_hints::refresh(battle_hud::scene.view,text);
     bunker_pad_settings(&settings);
     const float values[]={settings.cursor_speed,settings.dead_zone,float(settings.direct_buttons),float(settings.walk_toggle),
                           float(settings.touchpad),float(settings.ring_fade)};

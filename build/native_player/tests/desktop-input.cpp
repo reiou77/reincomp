@@ -560,6 +560,23 @@ int main(){
     pad.bLeftTrigger=127;next();assert(requests.size()==fired+2);
     pad.bLeftTrigger=128;next();assert(requests.size()==fired+3 && requests.back()==desktop_pad::LT);
     pad={};next();next();
+    // Initial down and up may arrive together between frames. A held key
+    // reported by both the window and the poll still fires only once.
+    shown=desktop_pad::Field;
+    cb_parse(&desktop_input::bindings,"bind.0.141=144\nbind.0.10=5\n");
+    next();next();fired=requests.size();
+    keyPress('M');next();assert(requests.size()==fired);
+    keyPress('P');next();assert(requests.size()==fired+1 && requests.back()==(desktop_pad::Menu|desktop_pad::Key));
+    next();next();assert(requests.size()==fired+1);
+    windowsKey='P';keyPress('P');next();next();assert(requests.size()==fired+2);
+    windowsKey=0;next();keyboardFocus=HWND(3);keyPress('P');next();keyboardFocus=HWND(1);next();next();
+    assert(requests.size()==fired+2);
+    pad.wButtons=XINPUT_GAMEPAD_START;next();assert(requests.size()==fired+2);
+    pad.wButtons=0;next();pad.wButtons=XINPUT_GAMEPAD_RIGHT_SHOULDER;next();
+    assert(requests.size()==fired+3 && requests.back()==desktop_pad::Menu);
+    pad.wButtons=0;shown=desktop_pad::Menus;next();pad.wButtons=XINPUT_GAMEPAD_RIGHT_SHOULDER;next();
+    assert(requests.size()==fired+4 && requests.back()==desktop_pad::RB);
+    pad.wButtons=0;cb_parse(&desktop_input::bindings,"");next();next();
     // A with the ring at rest and something to confirm is the game side's; with the ring just aimed it is a tap.
     shown=desktop_pad::Field|desktop_pad::CanConfirm;clockMs+=1100;next();
     fired=requests.size();
@@ -725,6 +742,15 @@ int main(){
     windowsKey='K';next();frame();assert(input.dodge && !input.held);
     next();frame();assert(!input.dodge);
     windowsKey=0;next();frame();
+    // A and X exchange places in real time. A former attack remains
+    // available as a tap, and K now attacks instead of dodging.
+    cb_parse(&desktop_input::bindings,"bind.3.13=1\nbind.3.1=13\nbind.3.138=139\nbind.3.139=138\n");
+    next();frame();
+    windowsKey='K';next();frame();assert(input.attack && !input.dodge);
+    windowsKey=0;next();frame();
+    pad.wButtons=XINPUT_GAMEPAD_A;next();frame();assert(input.attack && !input.dodge);
+    pad.wButtons=0;next();frame();
+    cb_parse(&desktop_input::bindings,"");next();frame();
     // The controller's A over an external technique must reach the same
     // slot as key 6. No duplicate tap may reach the party controls behind it.
     hud.bar.slots[1].label[0]='S';

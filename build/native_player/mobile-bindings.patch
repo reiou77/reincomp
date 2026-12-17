@@ -1,0 +1,1024 @@
+diff --git a/android/app/src/main/cpp/controller_actions.c b/android/app/src/main/cpp/controller_actions.c
+--- a/android/app/src/main/cpp/controller_actions.c
++++ b/android/app/src/main/cpp/controller_actions.c
+@@ -10,6 +10,19 @@
+ #include <time.h>
+ #ifdef __ANDROID__
+ #include <jni.h>
++#include "mobile_bindings.h"
++// PadInput invokes these callbacks on Android's UI thread.
++static MobileBindings mobile;
++JNIEXPORT jint JNICALL Java_org_veritr1x_bunker_PadInput_mappedInputs(
++        JNIEnv *env, jclass cls, jint screen, jint buttons, jlong keys, jfloat lt, jfloat rt, jfloatArray levels) {
++    (void)cls;
++    unsigned result=mb_sample(&mobile,screen,buttons,keys,lt,rt);
++    if (screen==CB_CAMERA) {
++        jfloat values[]={mobile.lt,mobile.rt};
++        (*env)->SetFloatArrayRegion(env,levels,0,2,values);
++    }
++    return (jint)result;
++}
+ #endif
+ 
+ typedef struct { void *pointer; } Method;
+@@ -91,7 +104,7 @@
+ #ifdef __ANDROID__
+ JNIEXPORT void JNICALL Java_org_veritr1x_bunker_PadInput_gameButton(JNIEnv *env, jclass cls, jint button) {
+     (void)env; (void)cls;
+-    bunker_pad_request(button);
++    bunker_pad_request(mb_request(&mobile,button));
+ }
+ JNIEXPORT void JNICALL Java_org_veritr1x_bunker_PadInput_gameWalk(JNIEnv *env, jclass cls, jboolean held) {
+     (void)env; (void)cls;
+@@ -103,6 +116,7 @@
+     PadSettings s;
+     const char *text = path ? (*env)->GetStringUTFChars(env, path, NULL) : NULL;
+     pad_settings_load(text, &s);
++    mb_load(&mobile,text);
+     if (text) (*env)->ReleaseStringUTFChars(env, path, text);
+     bunker_pad_settings(&s);
+     jfloat values[] = {s.cursor_speed, s.dead_zone, (jfloat)s.direct_buttons, (jfloat)s.walk_toggle, (jfloat)s.touchpad, (jfloat)s.ring_fade};
+@@ -1059,7 +1073,7 @@
+         direct_on.direct_buttons = 1;
+         int button = (int)(entry & 0x3F);
+ #ifdef BUNKER_REAL_TIME
+-        if (direct && now.screen == PAD_SCREEN_BATTLE) {
++        if ((direct || key) && now.screen == PAD_SCREEN_BATTLE) {
+             button = real_time_pad(button);
+             if (button == PAD_BTN_NONE) continue;
+         }
+diff --git a/android/app/src/main/cpp/mobile_bindings.h b/android/app/src/main/cpp/mobile_bindings.h
+new file mode 100644
+--- /dev/null
++++ b/android/app/src/main/cpp/mobile_bindings.h
+@@ -0,0 +1,123 @@
++#pragma once
++#include "control_bindings.h"
++#include "controller_actions.h"
++
++// GameController GCKeyCode and Android KeyEvent are translated to these
++// compact positions. The first 36 follow the USB keyboard page (A..Z, 1..0).
++enum { MB_ENTER=36, MB_TAB, MB_SPACE, MB_SHIFT, MB_PAGEUP, MB_PAGEDOWN,
++       MB_F1, MB_F6=MB_F1+5, MB_UP=MB_F1+12, MB_LEFT, MB_DOWN, MB_RIGHT, MB_KEYS };
++enum { MB_FORWARD=16, MB_WEST, MB_BACKWARD, MB_EAST, MB_WALK, MB_TOGGLE };
++#define MB_BIT(n) (1u<<(n))
++typedef struct {
++    ControlBindings bindings;
++    uint64_t keys, block_keys;
++    unsigned held, block_pad, key_buttons;
++    int scope, started;
++    float lt, rt;
++} MobileBindings;
++
++static inline void mb_load(MobileBindings *m,const char *path) {
++    char text[4096];
++    FILE *file=path?fopen(path,"rb"):NULL;
++    size_t n=file?fread(text,1,sizeof text-1,file):0;
++    if (file) fclose(file);
++    text[n]=0;
++    cb_parse(&m->bindings,text);
++    m->block_pad=m->held;
++    m->block_keys=m->keys;
++}
++static inline int mb_index(int code) {
++    if (code>='a' && code<='z') return code-'a';
++    if (code>='1' && code<='9') return 26+code-'1';
++    if (code=='0') return 35;
++    if (code>=282 && code<=293) return MB_F1+code-282;
++    switch(code) {
++    case 13:return MB_ENTER;
++    case 9:return MB_TAB;
++    case 32:return MB_SPACE;
++    case 304:return MB_SHIFT;
++    case 280:return MB_PAGEUP;
++    case 281:return MB_PAGEDOWN;
++    default:return -1;
++    }
++}
++static inline int mb_key(const MobileBindings *m,int key) {
++    int i=mb_index(cb_key(&m->bindings,m->scope,key));
++    return i>=0 && ((m->keys & ~m->block_keys)>>i&1);
++}
++// Each bit is a logical controller_rules button. Both mobile clients feed
++// their existing press/release, pointer, scrolling and analog camera paths.
++static inline unsigned mb_sample(MobileBindings *m,int scope,unsigned held,uint64_t keys,float lt,float rt) {
++    if (scope<0 || scope>=CB_COUNT) scope=CB_FIELD;
++    if (m->started && m->scope!=scope) {
++        m->block_pad=m->held;
++        m->block_keys=m->keys;
++    }
++    m->started=1; m->scope=scope; m->held=held; m->keys=keys;
++    m->block_pad&=held; m->block_keys&=keys;
++    held&=~m->block_pad;
++    unsigned out=0;
++    for(int i=1;i<CB_PAD_END;++i)
++        if (held & MB_BIT(cb_pad(&m->bindings,scope,i))) out|=MB_BIT(i);
++    unsigned pad=out;
++    m->key_buttons=0;
++    if (scope==CB_FIELD || scope==CB_CAMERA || scope==CB_REALTIME) {
++        const int directions[]={'w','a','s','d'};
++        for(int i=0;i<4;++i)
++            if (mb_key(m,directions[i]) || ((keys&~m->block_keys)>>(MB_UP+i)&1)) out|=MB_BIT(MB_FORWARD+i);
++    }
++    if (mb_key(m,287)) out|=MB_BIT(MB_TOGGLE);
++    if (scope==CB_CAMERA) {
++        float values[CB_PAD_END]={0};
++        for (int i=1;i<CB_PAD_END;++i) if (held&MB_BIT(i)) values[i]=1;
++        if (lt>0 && !(m->block_pad&MB_BIT(PAD_BTN_LT))) values[PAD_BTN_LT]=lt;
++        if (rt>0 && !(m->block_pad&MB_BIT(PAD_BTN_RT))) values[PAD_BTN_RT]=rt;
++        cb_buttons(&m->bindings,scope,values);
++        m->lt=mb_key(m,'q')?1:values[PAD_BTN_LT];
++        m->rt=mb_key(m,'e')?1:values[PAD_BTN_RT];
++        if (mb_key(m,288)) out|=MB_BIT(PAD_BTN_X);
++        if (mb_key(m,289)) out|=MB_BIT(PAD_BTN_Y);
++        if (mb_key(m,304)) out|=MB_BIT(PAD_BTN_A);
++        return out;
++    }
++    if (mb_key(m,13)) out|=MB_BIT(PAD_BTN_A);
++    if (mb_key(m,'m')) out|=MB_BIT(PAD_BTN_MENU);
++    if (scope!=CB_FIELD) {
++        if (mb_key(m,'q')) out|=MB_BIT(PAD_BTN_LB);
++        if (mb_key(m,'e')) out|=MB_BIT(PAD_BTN_RB);
++    }
++    if (scope==CB_FIELD || scope==CB_MENUS) {
++        if (mb_key(m,32)) out|=MB_BIT(PAD_BTN_Y);
++        if (scope==CB_FIELD) {
++            if (mb_key(m,'r')) out|=MB_BIT(PAD_BTN_X);
++            if (mb_key(m,9)) out|=MB_BIT(PAD_BTN_L3);
++            if (mb_key(m,304)) out|=MB_BIT(MB_WALK);
++        } else {
++            if (mb_key(m,280)) out|=MB_BIT(PAD_BTN_DPAD_UP);
++            if (mb_key(m,281)) out|=MB_BIT(15);
++        }
++    } else {
++        if (mb_key(m,'1')) out|=MB_BIT(scope==CB_REALTIME?PAD_BTN_DPAD_LEFT:PAD_BTN_X);
++        if (mb_key(m,'2')) out|=MB_BIT(PAD_BTN_Y);
++        if (mb_key(m,'3')) out|=MB_BIT(PAD_BTN_RT);
++        if (mb_key(m,'4')) out|=MB_BIT(PAD_BTN_LT);
++        if (mb_key(m,'t')) out|=MB_BIT(PAD_BTN_R3);
++        if (mb_key(m,'f')) out|=MB_BIT(PAD_BTN_DPAD_UP);
++        if (mb_key(m,'g')) out|=MB_BIT(PAD_BTN_DPAD_RIGHT);
++        if (scope==CB_REALTIME) {
++            if (mb_key(m,'j')) out|=MB_BIT(PAD_BTN_X);
++            if (mb_key(m,'k')) out|=MB_BIT(PAD_BTN_B);
++        }
++    }
++    m->key_buttons=out & ~pad;
++    return out;
++}
++
++// The game checks keyboard focus and applies the direct-action keyboard
++// rules in menus and battles. Field walk, run and skip use the pad actions.
++static inline int mb_request(const MobileBindings *m,int button) {
++    if (button<=0 || button>=CB_PAD_END || !(m->key_buttons&MB_BIT(button))) return button;
++    if (button==PAD_BTN_Y && m->scope==CB_MENUS) return button;
++    if (m->scope==CB_FIELD && button!=PAD_BTN_A && button!=PAD_BTN_MENU) return button;
++    return button | BUNKER_PAD_KEY;
++}
+diff --git a/android/app/src/main/java/org/veritr1x/bunker/PadInput.java b/android/app/src/main/java/org/veritr1x/bunker/PadInput.java
+--- a/android/app/src/main/java/org/veritr1x/bunker/PadInput.java
++++ b/android/app/src/main/java/org/veritr1x/bunker/PadInput.java
+@@ -27,7 +27,7 @@
+     private final MotionEvent.PointerProperties[] ids = new MotionEvent.PointerProperties[2];
+     private final MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[2];
+     private long downAt, anchoredAt, lastFrame;
+-    private int device = -1, arrows, width, height;
++    private int device = -1, width, height;
+     private float lx, ly, rx, ry, hx, hy, px, py;
+     private boolean focused, scheduled, visible, finger;
+     private final Rect visibleArea = new Rect();
+@@ -44,7 +44,7 @@
+     private final int[] triggers = {1, 1};
+     private long aimedAt, watchUntil;
+     private float markX = Float.NaN, markY = Float.NaN;
+-    private boolean battle, menus, canConfirm, popover, confirming, walking, walkHeld, padUp, padRight, padLeft, parked;
++    private boolean battle, menus, canConfirm, popover, confirming, walking, walkHeld, parked;
+     private final java.io.File settingsFile;
+     private static native void gameButton(int button);
+     private static native void gameWalk(boolean held);
+@@ -62,7 +62,7 @@
+     private static native void freeCamFollow(boolean fixed);
+     private static native boolean freeCamActive();
+     private static native void freeCamPad(float lx, float ly, float rx, float ry, float lt, float rt, boolean fast, float seconds);
+-    private boolean thumbLeft, thumbRight, flyFast;
++    private boolean bothSticks, flyFast;
+     private float leftTrigger, rightTrigger;
+     private boolean flying() {
+         if (!game) return false;
+@@ -89,6 +89,7 @@
+         if (active) {
+             devices.registerInputDeviceListener(this, null);
+             loadSettings();
++            watchKeyboard();
+         }
+         else {
+             devices.unregisterInputDeviceListener(this);
+@@ -96,19 +97,34 @@
+             finger = false;
+         }
+     }
+-    public void onInputDeviceAdded(int id) {}
++    private boolean hasKeyboard;
++    private long nextSettings, settingsStamp;
++    private void watchKeyboard() {
++        if (!game || !focused) return;
++        hasKeyboard = false;
++        for (int id : devices.getInputDeviceIds()) {
++            InputDevice input = devices.getInputDevice(id);
++            if (input != null && !input.isVirtual() && input.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC) {
++                hasKeyboard = true;
++                schedule();
++                break;
++            }
++        }
++        if (!hasKeyboard) { keys = 0; schedule(); }
++    }
++    public void onInputDeviceAdded(int id) { watchKeyboard(); }
+     // With a controller in hand and nothing pressed, look at the game twice a second: a battle
+     // that starts marks its selected character without waiting for a button.
+     private final Runnable glance = new Runnable() {
+         @Override public void run() {
+-            if (!focused || !game || device < 0) { glancing = false; return; }
++            if (!focused || !game || (device < 0 && !hasKeyboard)) { glancing = false; return; }
+             schedule();
+             root.postDelayed(this, 500);
+         }
+     };
+     private boolean glancing;
+-    public void onInputDeviceChanged(int id) { if (id == device) reset(); }
+-    public void onInputDeviceRemoved(int id) { if (id == device) reset(); }
++    public void onInputDeviceChanged(int id) { if (id == device) reset(); watchKeyboard(); }
++    public void onInputDeviceRemoved(int id) { if (id == device) reset(); watchKeyboard(); }
+ 
+     private boolean controller(InputEvent e) {
+         InputDevice d = e.getDevice();
+@@ -134,6 +150,7 @@
+     private void loadSettings() {
+         if (!game) return;
+         try {
++            settingsStamp = settingsFile.lastModified();
+             float[] values = gameSettings(settingsFile.getPath());
+             if (values == null || values.length < 6) return;
+             cursorSpeed = values[0]; deadZone = values[1]; ringFade = values[5] != 0;
+@@ -156,90 +173,168 @@
+         walkHeld = held;
+         if (game) try { gameWalk(held); } catch (UnsatisfiedLinkError unavailable) { /* walking still limits the push */ }
+     }
++    private static native int mappedInputs(int screen, int pad, long keys, float lt, float rt, float[] levels);
++    private final float[] cameraLevels = new float[2];
++    private long keys, hostKeys;
++    private int buttons, logical, axes;
++    private static final int DOWN = 15, FORWARD = 16, WEST = 17, BACKWARD = 18, EAST = 19, WALK = 20, TOGGLE = 21;
++
++    // The compact keyboard positions in mobile_bindings.h, independent of the
++    // Android key code range. Keep text input and system shortcuts with Android.
++    static int keyIndex(int key) {
++        if (key >= KeyEvent.KEYCODE_A && key <= KeyEvent.KEYCODE_Z) return key - KeyEvent.KEYCODE_A;
++        if (key >= KeyEvent.KEYCODE_1 && key <= KeyEvent.KEYCODE_9) return 26 + key - KeyEvent.KEYCODE_1;
++        if (key >= KeyEvent.KEYCODE_F1 && key <= KeyEvent.KEYCODE_F12) return 42 + key - KeyEvent.KEYCODE_F1;
++        switch (key) {
++        case KeyEvent.KEYCODE_0: return 35;
++        case KeyEvent.KEYCODE_ENTER: return 36;
++        case KeyEvent.KEYCODE_TAB: return 37;
++        case KeyEvent.KEYCODE_SPACE: return 38;
++        case KeyEvent.KEYCODE_SHIFT_LEFT: case KeyEvent.KEYCODE_SHIFT_RIGHT: return 39;
++        case KeyEvent.KEYCODE_PAGE_UP: return 40;
++        case KeyEvent.KEYCODE_PAGE_DOWN: return 41;
++        case KeyEvent.KEYCODE_DPAD_UP: return 54;
++        case KeyEvent.KEYCODE_DPAD_LEFT: return 55;
++        case KeyEvent.KEYCODE_DPAD_DOWN: return 56;
++        case KeyEvent.KEYCODE_DPAD_RIGHT: return 57;
++        default: return -1;
++        }
++    }
++    static int padIndex(int key) {
++        switch (key) {
++        case KeyEvent.KEYCODE_BUTTON_A: return BTN_A;
++        case KeyEvent.KEYCODE_BUTTON_B: return BTN_B;
++        case KeyEvent.KEYCODE_BUTTON_X: return BTN_X;
++        case KeyEvent.KEYCODE_BUTTON_Y: return BTN_Y;
++        case KeyEvent.KEYCODE_BUTTON_L1: return BTN_LB;
++        case KeyEvent.KEYCODE_BUTTON_R1: return BTN_RB;
++        case KeyEvent.KEYCODE_BUTTON_L2: return BTN_LT;
++        case KeyEvent.KEYCODE_BUTTON_R2: return BTN_RT;
++        case KeyEvent.KEYCODE_BUTTON_THUMBL: return BTN_L3;
++        case KeyEvent.KEYCODE_BUTTON_THUMBR: return BTN_R3;
++        case KeyEvent.KEYCODE_DPAD_UP: return BTN_DPAD_UP;
++        case KeyEvent.KEYCODE_DPAD_DOWN: return DOWN;
++        case KeyEvent.KEYCODE_DPAD_LEFT: return BTN_DPAD_LEFT;
++        case KeyEvent.KEYCODE_DPAD_RIGHT: return BTN_DPAD_RIGHT;
++        default: return 0;
++        }
++    }
++    private static boolean bit(int mask, int n) { return (mask & (1 << n)) != 0; }
++    private static final int[] DIRECT = { BTN_X, BTN_Y, BTN_LB, BTN_RB, BTN_LT, BTN_RT, BTN_L3, BTN_R3, BTN_MENU };
++    private void sampleInputs() {
++        int raw = buttons | axes;
++        if (hy < -.5f) raw |= 1 << BTN_DPAD_UP;
++        if (hy > .5f) raw |= 1 << DOWN;
++        if (hx < -.5f) raw |= 1 << BTN_DPAD_LEFT;
++        if (hx > .5f) raw |= 1 << BTN_DPAD_RIGHT;
++        boolean play = game && !overGamePage(), camera = play && flying();
++        int next = raw;
++        if (play) try {
++            int scope = camera ? 4 : battle && state[7] != 0 ? 3 : menus ? 2 : battle ? 1 : 0;
++            next = mappedInputs(scope, raw, keys | hostKeys, leftTrigger, rightTrigger, cameraLevels);
++        } catch (UnsatisfiedLinkError unavailable) { /* old game library */ }
++        int pressed = next & ~logical, released = logical & ~next;
++        logical = next;
++        if (play && (bit(pressed, TOGGLE) || (bit(raw, BTN_L3) && bit(raw, BTN_R3) && !bothSticks))) {
++            bothSticks = bit(raw, BTN_L3) && bit(raw, BTN_R3);
++            try { freeCamToggle(); } catch (UnsatisfiedLinkError unavailable) { }
++            schedule(); return;
++        }
++        bothSticks = bit(raw, BTN_L3) && bit(raw, BTN_R3);
++        if (bit(pressed, BTN_B)) {
++            if (play && popover) command(BTN_B | HOST_BACK);
++            else if (play && battle && state[7] != 0) command(BTN_B);
++            else back.run();
++        }
++        if (camera) {
++            if (bit(pressed, BTN_X) || bit(pressed, BTN_Y)) try {
++                freeCamFollow(bit(pressed, BTN_Y));
++            } catch (UnsatisfiedLinkError unavailable) { }
++            flyFast = bit(next, BTN_A);
++            return;
++        }
++        if (play) {
++            for (int id : DIRECT) if (bit(pressed, id)) command(id);
++            if (battle) {
++                if (bit(pressed, BTN_DPAD_UP)) command(BTN_DPAD_UP);
++                if (bit(pressed, BTN_DPAD_RIGHT)) command(BTN_DPAD_RIGHT);
++                if (bit(pressed, BTN_DPAD_LEFT) && state[7] != 0) command(BTN_DPAD_LEFT);
++            }
++        }
++        if (bit(pressed, BTN_A)) {
++            confirming = play && canConfirm && !contact[1] && !visible;
++            if (confirming) command(BTN_A);
++            else if (!finger && bounds()) {
++                parked = false; showCursor(); change(1, true, px, py);
++            }
++        }
++        if (bit(released, BTN_A)) {
++            if (!confirming && contact[1]) change(1, false, px, py);
++            confirming = false;
++        }
++    }
++    // HostKeys sends real press/release pairs for the emulator's movement
++    // keys. Keep those physical keys in the same profile as a USB keyboard.
++    void host(String name, boolean down) {
++        if (!game || !focused || (down && (overGamePage() || editingText()))) return;
++        int index;
++        switch (name) {
++        case "up": index = 54; break;
++        case "left": index = 55; break;
++        case "down": index = 56; break;
++        case "right": index = 57; break;
++        case "shift": index = 39; break;
++        case "w": case "a": case "s": case "d": index = name.charAt(0) - 'a'; break;
++        default: return;
++        }
++        hostKeys = down ? hostKeys | (1L << index) : hostKeys & ~(1L << index);
++        readState();
++        sampleInputs();
++        schedule();
++    }
++    void releaseHost() { hostKeys = 0; schedule(); }
++    private boolean editingText() {
++        return root.getContext().getSystemService(android.view.inputmethod.InputMethodManager.class).isAcceptingText();
++    }
+     boolean key(KeyEvent e) {
+-        if (!controller(e)) return false;
+         int key = e.getKeyCode();
+         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+         if (!down && e.getAction() != KeyEvent.ACTION_UP) return false;
+-        boolean first = down && e.getRepeatCount() == 0;
+-        InputDevice d = e.getDevice();
+-        if (launcherButton(key, d.getVendorId(), d.getName())) {
++        if (controller(e)) {
++            InputDevice d = e.getDevice();
++            if (launcherButton(key, d.getVendorId(), d.getName())) {
++                device = e.getDeviceId();
++                if (down && e.getRepeatCount() == 0) { cancelTouches(); toggle.run(); }
++                return true;
++            }
++            int index = menuButton(key, d.getVendorId(), d.getName()) ? BTN_MENU : padIndex(key);
++            if (index == 0 || (!game && index != BTN_A && index != BTN_B && index != BTN_DPAD_UP &&
++                index != DOWN && index != BTN_DPAD_LEFT && index != BTN_DPAD_RIGHT)) return false;
+             device = e.getDeviceId();
+-            if (first) { cancelTouches(); toggle.run(); }
+-            return true;
+-        }
+-        if (menuButton(key, d.getVendorId(), d.getName())) {
+-            if (!game) return false;
+-            device = e.getDeviceId();
+-            if (first && !overGamePage()) command(BTN_MENU);
+-            return true;
+-        }
+-        if (key == KeyEvent.KEYCODE_BUTTON_THUMBL) thumbLeft = down;
+-        if (key == KeyEvent.KEYCODE_BUTTON_THUMBR) thumbRight = down;
+-        if (game && first && thumbLeft && thumbRight &&
+-            (key == KeyEvent.KEYCODE_BUTTON_THUMBL || key == KeyEvent.KEYCODE_BUTTON_THUMBR)) {
+-            device = e.getDeviceId();
+-            try { freeCamToggle(); } catch (UnsatisfiedLinkError unavailable) { /* no free camera without the game library */ }
+-            schedule();
+-            return true;
+-        }
+-        if (flying() && key != KeyEvent.KEYCODE_BUTTON_B) {
+-            if (first && (key == KeyEvent.KEYCODE_BUTTON_X || key == KeyEvent.KEYCODE_BUTTON_Y)) {
+-                try { freeCamFollow(key == KeyEvent.KEYCODE_BUTTON_Y); } catch (UnsatisfiedLinkError unavailable) { /* older game library */ }
++            buttons = down ? buttons | 1 << index : buttons & ~(1 << index);
++        } else {
++            if (!game || !focused || !e.isFromSource(InputDevice.SOURCE_KEYBOARD) || e.getDeviceId() < 0) return false;
++            if (key == KeyEvent.KEYCODE_ESCAPE && !overGamePage() && !editingText()) {
++                if (down && e.getRepeatCount() == 0) back.run();
++                return true;
+             }
+-            if (key == KeyEvent.KEYCODE_BUTTON_A) flyFast = down;
+-            device = e.getDeviceId();
+-            schedule();
+-            return true;
+-        }
+-        int direct = key == KeyEvent.KEYCODE_BUTTON_X ? BTN_X : key == KeyEvent.KEYCODE_BUTTON_L1 ? BTN_LB
+-            : key == KeyEvent.KEYCODE_BUTTON_R1 ? BTN_RB : key == KeyEvent.KEYCODE_BUTTON_THUMBL ? BTN_L3
+-            : key == KeyEvent.KEYCODE_BUTTON_THUMBR ? BTN_R3 : 0;
+-        if (direct != 0) {
+-            if (!game) return false;
+-            device = e.getDeviceId();
+-            if (first && !overGamePage()) command(direct);
+-            return true;
+-        }
+-        switch (key) {
+-        case KeyEvent.KEYCODE_BUTTON_A:
+-            // Once the ring has faded, A belongs to a dialog's button or the field's prompt when the game has one.
+-            // A ring that never fades (the setting) is always where A taps.
+-            if (first) {
+-                readState();
+-                confirming = game && canConfirm && !contact[1] && !overGamePage() && !visible;
+-                if (confirming) command(BTN_A);
+-            }
+-            if (confirming) { if (!down) confirming = false; break; }
+-            if (!finger && bounds()) {
+-                parked = false;
+-                showCursor();
+-                if (first) change(1, true, px, py);
+-                else if (!down) change(1, false, px, py);
+-            }
+-            break;
+-        case KeyEvent.KEYCODE_BUTTON_B:
+-            if (first) {
+-                readState();
+-                // The pop-up over an item has no Back of its own: B closes it, and only it.
+-                if (game && popover && !overGamePage()) command(BTN_B | HOST_BACK);
+-                else if (game && battle && state[7] != 0 && !overGamePage()) command(BTN_B); // Dodge
+-                else back.run();
+-            }
+-            break;
+-        case KeyEvent.KEYCODE_BUTTON_Y:
+-            if (first && !overGamePage()) command(BTN_Y);
+-            break;
+-        case KeyEvent.KEYCODE_DPAD_LEFT: case KeyEvent.KEYCODE_DPAD_RIGHT:
+-        case KeyEvent.KEYCODE_DPAD_UP: case KeyEvent.KEYCODE_DPAD_DOWN:
+-            int mask = 1 << (key - KeyEvent.KEYCODE_DPAD_UP);
+-            arrows = down ? arrows | mask : arrows & ~mask;
+-            schedule();
+-            break;
+-        default: return false;
+-        }
+-        device = e.getDeviceId();
++            int index = keyIndex(key);
++            if (HostKeys.connected() && (index == 0 || index == 3 || index == 18 || index == 22 ||
++                    index == 39 || index >= 54)) return true;
++            if (index < 0 || index == 50 || index == 52) return false; // F9 and F11 stay with the host
++            long bit = 1L << index;
++            if ((keys & bit) == 0 && (!down || e.isCtrlPressed() || e.isAltPressed() || e.isMetaPressed() ||
++                overGamePage() || editingText()))
++                return false;
++            keys = down ? keys | bit : keys & ~bit;
++        }
++        readState();
++        sampleInputs();
++        schedule();
+         return true;
++    }
++    private float direction(int positive, int negative) {
++        return (bit(logical, positive) ? 1 : 0) - (bit(logical, negative) ? 1 : 0);
+     }
+     boolean motion(MotionEvent e) {
+         if (!e.isFromSource(InputDevice.SOURCE_JOYSTICK) || e.getActionMasked() != MotionEvent.ACTION_MOVE ||
+@@ -257,9 +352,12 @@
+             float lt = Math.max(e.getAxisValue(MotionEvent.AXIS_LTRIGGER), e.getAxisValue(MotionEvent.AXIS_BRAKE));
+             float rt = Math.max(e.getAxisValue(MotionEvent.AXIS_RTRIGGER), e.getAxisValue(MotionEvent.AXIS_GAS));
+             leftTrigger = lt; rightTrigger = rt;
+-            boolean flown = flying();
+-            if (trigger(triggers, 0, lt) && !flown && !overGamePage()) command(BTN_LT);
+-            if (trigger(triggers, 1, rt) && !flown && !overGamePage()) command(BTN_RT);
++            if (trigger(triggers, 0, lt)) axes |= 1 << BTN_LT;
++            if (trigger(triggers, 1, rt)) axes |= 1 << BTN_RT;
++            if (lt < .25f) axes &= ~(1 << BTN_LT);
++            if (rt < .25f) axes &= ~(1 << BTN_RT);
++            readState();
++            sampleInputs();
+         } catch (UnsatisfiedLinkError unavailable) { /* no direct buttons without the game library */ }
+         schedule();
+         return true;
+@@ -279,17 +377,17 @@
+             finger = false;
+             // Resume an active pad only. A touch-only frame can park the ring on a
+             // battle portrait with no controller polling to clear it on scene change.
+-            if (device >= 0) schedule();
++            if (device >= 0 || keys != 0 || hostKeys != 0) schedule();
+         }
+     }
+     private void reset() {
+         cancelTouches();
+-        if (device >= 0) command(0);
++        if (device >= 0 || keys != 0) command(0);
+         Choreographer.getInstance().removeFrameCallback(this);
+         scheduled = false; lastFrame = 0;
+-        arrows = 0; lx = ly = rx = ry = hx = hy = 0; device = -1;
++        buttons = axes = logical = 0; keys = hostKeys = 0; bothSticks = false; leftTrigger = rightTrigger = 0; lx = ly = rx = ry = hx = hy = 0; device = -1;
+         walk(false);
+-        padUp = padRight = padLeft = parked = false; triggers[0] = triggers[1] = 1; markX = markY = Float.NaN;
++        parked = false; triggers[0] = triggers[1] = 1; markX = markY = Float.NaN;
+         hideCursor();
+     }
+     private void cancelTouches() {
+@@ -330,30 +428,37 @@
+     }
+     @Override public void doFrame(long time) {
+         scheduled = false;
+-        if (focused && flying()) {
++        if (focused) {
++            if (game && SystemClock.uptimeMillis() >= nextSettings) {
++                nextSettings = SystemClock.uptimeMillis() + 1000;
++                if (settingsFile.lastModified() != settingsStamp) loadSettings();
++            }
++            readState();
++            sampleInputs();
++        }
++        if (focused && game && flying() && !overGamePage()) {
+             // The controller flies the camera: no ring, no walking finger. Android's sticks count downward.
+             cancelTouches();
+             float seconds = lastFrame == 0 ? 1f/60 : Math.min(.05f, (time - lastFrame) * 1e-9f);
+             lastFrame = time;
+-            try { freeCamPad(lx, -ly, rx, -ry, leftTrigger, rightTrigger, flyFast, seconds); } catch (UnsatisfiedLinkError unavailable) { return; }
++            try { freeCamPad(lx + direction(EAST, WEST), -ly + direction(FORWARD, BACKWARD), rx, -ry, cameraLevels[0], cameraLevels[1], flyFast, seconds); } catch (UnsatisfiedLinkError unavailable) { return; }
+             // Once more with everything at rest, so the camera stops; then only when the controller moves again.
+-            if (lx != 0 || ly != 0 || rx != 0 || ry != 0 || leftTrigger > 0 || rightTrigger > 0 || flyFast) schedule();
++            if (lx != 0 || ly != 0 || rx != 0 || ry != 0 || leftTrigger > 0 || rightTrigger > 0 || keys != 0 || hostKeys != 0 || buttons != 0 || flyFast) schedule();
+             else lastFrame = 0;
+             return;
+         }
+         flyFast = false;
+-        if (game && device >= 0 && !glancing) { glancing = true; root.postDelayed(glance, 500); }
++        if (game && (device >= 0 || hasKeyboard) && !glancing) { glancing = true; root.postDelayed(glance, 500); }
+         if (!focused || finger || !bounds()) { lastFrame = 0; return; }
+         float dt = lastFrame == 0 ? 1f/60 : Math.min(.05f, (time - lastFrame) * 1e-9f);
+         lastFrame = time;
+-        readState();
+         if (rx != 0 || ry != 0) {
+             px = Math.max(0, Math.min(width - 1, px + rx * height * dt * cursorSpeed));
+             py = Math.max(0, Math.min(height - 1, py + ry * height * dt * cursorSpeed));
+             parked = false;
+             showCursor();
+             if (contact[1]) drag(1, px, py);
+-        } else if (battle && state[1] != 0 && !contact[1] && !overGamePage()) {
++        } else if (device >= 0 && battle && state[1] != 0 && !contact[1] && !overGamePage()) {
+             // The ring marks the selected character; the game gives the place as a share of the screen, from the bottom left.
+             float mx = Math.max(0, Math.min(width - 1, state[2] * width)), my = Math.max(0, Math.min(height - 1, (1 - state[3]) * height));
+             // Once per place: after that the cursor is the player's, until the selection moves.
+@@ -364,18 +469,12 @@
+         }
+         if (!battle) markX = markY = Float.NaN;  // the next battle marks its first character again
+         fade(time);
+-        float dx = ((arrows & 8) != 0 ? 1 : 0) - ((arrows & 4) != 0 ? 1 : 0);
+-        float dy = ((arrows & 2) != 0 ? 1 : 0) - ((arrows & 1) != 0 ? 1 : 0);
+-        if (dx == 0 && dy == 0) { dx = hx; dy = hy; }
+-        if (battle && !overGamePage()) {
+-            // Auto (up), speed (right), and the first skill in real-time battles (left).
+-            boolean up = dy < -.5f, right = dx > .5f, left = dx < -.5f;
+-            if (up && !padUp) command(BTN_DPAD_UP);
+-            if (right && !padRight) command(BTN_DPAD_RIGHT);
+-            if (left && !padLeft && state[7] != 0) command(BTN_DPAD_LEFT);
+-            padUp = up; padRight = right; padLeft = left;
+-            dx = dy = 0;
+-        } else padUp = padRight = padLeft = false;
++        float dx = direction(EAST, WEST), dy = direction(BACKWARD, FORWARD);
++        if (!(battle && !overGamePage()) && dx == 0 && dy == 0) {
++            dx = direction(BTN_DPAD_RIGHT, BTN_DPAD_LEFT);
++            dy = direction(DOWN, BTN_DPAD_UP);
++        }
++        walking |= bit(logical, WALK);
+         if (dx == 0 && dy == 0) { dx = lx; dy = ly; }
+         float scale = Math.max(1, (float)Math.hypot(dx, dy));
+         dx /= scale; dy /= scale;
+@@ -404,7 +503,7 @@
+         }
+         walk(walking && contact[0]);
+         boolean watching = game && device >= 0 && (battle || (visible && ringFade) || SystemClock.uptimeMillis() < watchUntil);
+-        if (rx != 0 || ry != 0 || dx != 0 || dy != 0 || padUp || padRight || padLeft || watching) schedule();
++        if (rx != 0 || ry != 0 || dx != 0 || dy != 0 || keys != 0 || hostKeys != 0 || buttons != 0 || watching) schedule();
+         else lastFrame = 0;
+     }
+     /** The ring is full for a moment after it was last aimed, then fades away; the next aim shows it again. */
+diff --git a/android/app/src/main/java/org/veritr1x/bunker/HostKeys.java b/android/app/src/main/java/org/veritr1x/bunker/HostKeys.java
+--- a/android/app/src/main/java/org/veritr1x/bunker/HostKeys.java
++++ b/android/app/src/main/java/org/veritr1x/bunker/HostKeys.java
+@@ -23,14 +23,14 @@
+ final class HostKeys {
+     static final int PORT = 27183;
+ 
+-    private static Keyboard keyboard;
++    private static volatile PadInput keyboard;
+     private static boolean started;
+     private static volatile boolean connected;
+ 
+     private HostKeys() {}
+ 
+     /** Sends what Bunker.exe reports to the game's current keyboard controls. */
+-    static synchronized void attach(Keyboard target) {
++    static synchronized void attach(PadInput target) {
+         keyboard = target;
+         if (started || !onEmulator()) return;
+         started = true;
+@@ -59,13 +59,13 @@
+                         if (parts.length != 2) continue;
+                         String key = parts[0];
+                         boolean pressed = parts[1].equals("1");
+-                        main.post(() -> { Keyboard k = keyboard; if (k != null) k.host(key, pressed); });
++                        main.post(() -> { PadInput k = keyboard; if (k != null) k.host(key, pressed); });
+                     }
+                 } catch (Exception lost) {
+                     // Bunker.exe went away; wait for it to connect again.
+                 } finally {
+                     connected = false;
+-                    main.post(() -> { Keyboard k = keyboard; if (k != null) k.release(); });
++                    main.post(() -> { PadInput k = keyboard; if (k != null) k.releaseHost(); });
+                 }
+             }
+         } catch (Exception error) {
+diff --git a/android/app/src/main/java/org/veritr1x/bunker/Keyboard.java b/android/app/src/main/java/org/veritr1x/bunker/Keyboard.java
+--- a/android/app/src/main/java/org/veritr1x/bunker/Keyboard.java
++++ b/android/app/src/main/java/org/veritr1x/bunker/Keyboard.java
+@@ -10,12 +10,8 @@
+ import android.view.Window;
+ 
+ /**
+- * Keyboard controls in the game, for the Windows emulator and for Android
+- * devices with a keyboard. Ctrl+B opens the Bunker, as ⌘B does on a Mac.
+- * W A S D or the arrow keys move: they hold a finger on the game's movement
+- * stick and push it that way. Shift walks instead of running. On Windows,
+- * Bunker.exe reports which keys are really held (HostKeys), and those
+- * replace the emulator's own key events for moving.
++ * Ctrl+B and synthetic emulator keystrokes. Physical keyboards and
++ * HostKeys events go through the configurable bindings in PadInput.
+  */
+ final class Keyboard {
+     // Where the finger goes down, as a share of the window's width and height,
+@@ -122,24 +118,6 @@
+         return true;
+     }
+ 
+-    /** A key that Bunker.exe reports pressed or released on the computer. */
+-    void host(String name, boolean pressed) {
+-        Key key;
+-        switch (name) {
+-            case "w": case "up": key = up; break;
+-            case "s": case "down": key = down; break;
+-            case "a": case "left": key = left; break;
+-            case "d": case "right": key = right; break;
+-            case "shift": key = walk; break;
+-            default: return;
+-        }
+-        root().removeCallbacks(key);
+-        key.streaming = key.waiting = false;
+-        if (key.held == pressed) return;
+-        key.held = pressed;
+-        move();
+-    }
+-
+     /** Lifts the finger, for when the game loses focus with a key held. */
+     void release() {
+         for (Key key : new Key[] {up, down, left, right, walk}) {
+diff --git a/android/app/src/main/java/org/veritr1x/bunker/DisplayPatch.java b/android/app/src/main/java/org/veritr1x/bunker/DisplayPatch.java
+--- a/android/app/src/main/java/org/veritr1x/bunker/DisplayPatch.java
++++ b/android/app/src/main/java/org/veritr1x/bunker/DisplayPatch.java
+@@ -226,7 +226,12 @@
+             if (shortEdges) attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+             base.onWindowAttributesChanged(attrs);
+         }
+-        @Override public boolean dispatchKeyEvent(KeyEvent event) { return pad.key(event) || (keyboard != null && keyboard.handle(event)) || base.dispatchKeyEvent(event); }
++        @Override public boolean dispatchKeyEvent(KeyEvent event) {
++            if (pad.key(event)) return true;
++            // Keep the emulator's synthetic key fallback and the launcher shortcut.
++            if (keyboard != null && (event.getDeviceId() < 0 || event.isCtrlPressed()) && keyboard.handle(event)) return true;
++            return base.dispatchKeyEvent(event);
++        }
+         @Override public boolean dispatchKeyShortcutEvent(KeyEvent event) { return base.dispatchKeyShortcutEvent(event); }
+         @Override public boolean dispatchTouchEvent(MotionEvent event) { pad.physicalTouch(event); return base.dispatchTouchEvent(event); }
+         @Override public boolean dispatchTrackballEvent(MotionEvent event) { return base.dispatchTrackballEvent(event); }
+@@ -242,7 +247,7 @@
+             pad.focus(focused);
+             if (keyboard != null && !focused) keyboard.release();
+             if (keyboard != null && focused) {
+-                HostKeys.attach(keyboard);
++                HostKeys.attach(pad);
+                 AudioResume.install();
+             }
+             base.onWindowFocusChanged(focused);
+diff --git a/ios/launcher/LunarPad.m b/ios/launcher/LunarPad.m
+--- a/ios/launcher/LunarPad.m
++++ b/ios/launcher/LunarPad.m
+@@ -4,6 +4,32 @@
+ #import <WebKit/WebKit.h>
+ #include "controller_actions.h"
+ #include "free_cam.h"
++#include "mobile_bindings.h"
++#ifdef BUNKER_REAL_TIME
++#include "real_time.h"
++#endif
++
++// GCKeyCode uses the USB keyboard page. Keep OS and app shortcuts available.
++static uint64_t KeyboardState(void) {
++    GCKeyboardInput *input = GCKeyboard.coalescedKeyboard.keyboardInput;
++    if (!input) return 0;
++    for (int code = 224; code <= 231; ++code)
++        if (code != 225 && code != 229 && [input buttonForKeyCode:(GCKeyCode)code].isPressed) return 0;
++    static const int rest[] = {40,43,44,225,75,78,58,59,60,61,62,63,64,65,66,67,68,69,82,80,81,79};
++    uint64_t keys = 0;
++    for (int i = 0; i < MB_KEYS; ++i) {
++        GCKeyCode code = (GCKeyCode)(i < MB_ENTER ? 4 + i : rest[i - MB_ENTER]);
++        if ([input buttonForKeyCode:code].isPressed) keys |= UINT64_C(1) << i;
++    }
++    if ([input buttonForKeyCode:(GCKeyCode)229].isPressed) keys |= UINT64_C(1) << MB_SHIFT;
++    return keys;
++}
++
++static CGPoint Directions(unsigned mask, int up, int left, int down, int right) {
++    return CGPointMake(!!(mask & MB_BIT(right)) - !!(mask & MB_BIT(left)),
++                       !!(mask & MB_BIT(down)) - !!(mask & MB_BIT(up)));
++}
++enum { Launcher = 22, DPadDown = 15 };
+ #include <math.h>
+ 
+ UIWindow *LTPadWindow(void);
+@@ -88,7 +114,8 @@
+     __weak UIView *_uiPress;
+     BOOL _dragged;
+     CFTimeInterval _lastFrame, _anchoredAt;
+-    NSUInteger _mask;
++    unsigned _mask;
++    MobileBindings _bindings;
+     GCControllerButtonInput *_launcherButton, *_menuButton;
+     GCSystemGestureState _previousGesture, _previousMenuGesture;
+     PadSettings _settings;
+@@ -112,6 +139,7 @@
+     if (stamp == _settingsStamp || [stamp isEqualToDate:_settingsStamp]) return;
+     _settingsStamp = stamp;
+     pad_settings_load(gSettingsPath.fileSystemRepresentation, &_settings);
++    mb_load(&_bindings, gSettingsPath.fileSystemRepresentation);
+     bunker_pad_settings(&_settings);
+ }
+ - (void)walk:(BOOL)held {
+@@ -189,68 +217,87 @@
+     }
+     for (UIView *v = view; v; v = v.superview) if ([v accessibilityActivate]) break;
+ }
+-- (NSUInteger)buttons {
++- (unsigned)buttons {
+     GCExtendedGamepad *p = _controller.extendedGamepad;
+-    BOOL touchpadPress = NO;
++    BOOL tap = NO;
+     if (@available(iOS 14.5, *)) if (_settings.touchpad && [p isKindOfClass:GCDualSenseGamepad.class])
+-        touchpadPress = ((GCDualSenseGamepad *)p).touchpadButton.isPressed;  // pressing the touchpad taps, like Cross
+-    return (p.buttonA.isPressed || touchpadPress ? 1 : 0) | (p.buttonB.isPressed ? 2 : 0) |
+-           (p.buttonY.isPressed ? 4 : 0) | (_launcherButton.isPressed ? 8 : 0) | (p.buttonX.isPressed ? 16 : 0) |
+-           (p.leftShoulder.isPressed ? 32 : 0) | (p.rightShoulder.isPressed ? 64 : 0) |
+-           (p.leftThumbstickButton.isPressed ? 128 : 0) | (p.rightThumbstickButton.isPressed ? 256 : 0) |
+-           (_menuButton.isPressed ? 512 : 0);
++        tap = ((GCDualSenseGamepad *)p).touchpadButton.isPressed;
++    pad_trigger(&_armed[0], p.leftTrigger.value);
++    pad_trigger(&_armed[1], p.rightTrigger.value);
++    CGPoint d = Axis(p.dpad, 0);
++    return (p.buttonA.isPressed || tap ? MB_BIT(PAD_BTN_A) : 0) |
++           (p.buttonB.isPressed ? MB_BIT(PAD_BTN_B) : 0) |
++           (p.buttonX.isPressed ? MB_BIT(PAD_BTN_X) : 0) |
++           (p.buttonY.isPressed ? MB_BIT(PAD_BTN_Y) : 0) |
++           (p.leftShoulder.isPressed ? MB_BIT(PAD_BTN_LB) : 0) |
++           (p.rightShoulder.isPressed ? MB_BIT(PAD_BTN_RB) : 0) |
++           (!_armed[0] ? MB_BIT(PAD_BTN_LT) : 0) | (!_armed[1] ? MB_BIT(PAD_BTN_RT) : 0) |
++           (p.leftThumbstickButton.isPressed ? MB_BIT(PAD_BTN_L3) : 0) |
++           (p.rightThumbstickButton.isPressed ? MB_BIT(PAD_BTN_R3) : 0) |
++           (_menuButton.isPressed ? MB_BIT(PAD_BTN_MENU) : 0) |
++           (d.y < -.5 ? MB_BIT(PAD_BTN_DPAD_UP) : 0) | (d.y > .5 ? MB_BIT(DPadDown) : 0) |
++           (d.x < -.5 ? MB_BIT(PAD_BTN_DPAD_LEFT) : 0) | (d.x > .5 ? MB_BIT(PAD_BTN_DPAD_RIGHT) : 0);
+ }
+ - (void)sample {
+     UIWindow *window = LTPadWindow();
+-    NSUInteger mask = [self buttons];
+-    if (!window || window != _window || !CGSizeEqualToSize(_size, window.bounds.size)) {
++    BOOL reset = !window || window != _window || !CGSizeEqualToSize(_size, window.bounds.size);
++    if (reset) {
+         [self cancel];
+         _point = CGPointMake(window.bounds.size.width * .5, window.bounds.size.height * .5);
+-        _window = window; _size = window.bounds.size; _mask = mask;
++        _window = window; _size = window.bounds.size;
+     }
+     if (!window || _size.width < 1 || _size.height < 1) return;
+-    NSUInteger pressed = mask & ~_mask, released = _mask & ~mask;
+-    _mask = mask;
+-    if (pressed & 8) { [self cancel]; LTPadToggle(); return; }
+-    // Both sticks pressed together switch the free camera (free_cam.c), where Pod Programs > Mods allows it.
+-    if ((mask & 384) == 384 && (pressed & 384)) { [self cancel]; free_cam_request_toggle(); return; }
+-    // While it is flown the controller is the camera's (-frame: hands it the sticks). B stays Back.
+-    if (free_cam_active() && !(pressed & 2)) {
+-        if (pressed & 16) free_cam_request_follow(FREE_CAM_RELATIVE);  // X
+-        else if (pressed & 4) free_cam_request_follow(FREE_CAM_FIXED);  // Y
+-        return;
+-    }
+     UIView *root = window.rootViewController.view;
+     UIView *hit = [window hitTest:_point withEvent:nil];
+     BOOL game = [root.layer isKindOfClass:CAMetalLayer.class] && (hit == root || [hit isDescendantOfView:root]) &&
+                 !Ancestor(hit, WKWebView.class) && !window.rootViewController.presentedViewController;
+-    if (pressed & 2) {
++    unsigned raw = [self buttons], mask = raw;
++    if (game) {
++        int scope = _state.screen;
++#ifdef BUNKER_REAL_TIME
++        if (scope == CB_BATTLE && real_time_active()) scope = CB_REALTIME;
++#endif
++        if (free_cam_active()) scope = CB_CAMERA;
++        GCExtendedGamepad *p = _controller.extendedGamepad;
++        mask = mb_sample(&_bindings, scope, raw, KeyboardState(), p.leftTrigger.value, p.rightTrigger.value);
++        if ([GCKeyboard.coalescedKeyboard.keyboardInput buttonForKeyCode:(GCKeyCode)41].isPressed)
++            mask |= MB_BIT(PAD_BTN_B); // Escape
++        if ((raw & MB_BIT(PAD_BTN_L3)) && (raw & MB_BIT(PAD_BTN_R3))) mask |= MB_BIT(MB_TOGGLE);
++    }
++    if (_launcherButton.isPressed) mask |= MB_BIT(Launcher);
++    if (reset) _mask = mask;
++    unsigned pressed = mask & ~_mask, released = _mask & ~mask;
++    _mask = mask;
++    if (pressed & MB_BIT(Launcher)) { [self cancel]; LTPadToggle(); return; }
++    if (pressed & MB_BIT(MB_TOGGLE)) { [self cancel]; free_cam_request_toggle(); return; }
++    if (game && free_cam_active() && !(pressed & MB_BIT(PAD_BTN_B))) {
++        if (pressed & MB_BIT(PAD_BTN_X)) free_cam_request_follow(FREE_CAM_RELATIVE);
++        else if (pressed & MB_BIT(PAD_BTN_Y)) free_cam_request_follow(FREE_CAM_FIXED);
++        return;
++    }
++    if (pressed & MB_BIT(PAD_BTN_B)) {
+         WKWebView *page = Ancestor(hit, WKWebView.class);
+         if (page.canGoBack) [page goBack];
+         else if (game || ([root.layer isKindOfClass:CAMetalLayer.class] && !window.rootViewController.presentedViewController))
+-            bunker_pad_request(PAD_BTN_B);
++            bunker_pad_request(mb_request(&_bindings, PAD_BTN_B));
+         else LTPadBack();
+         return;
+     }
+-    // The game side decides what each of these does on the screen it shows (controller_rules.c).
+-    static const struct { NSUInteger bit; int button; } direct[] = {{4, PAD_BTN_Y}, {16, PAD_BTN_X}, {32, PAD_BTN_LB},
+-        {64, PAD_BTN_RB}, {128, PAD_BTN_L3}, {256, PAD_BTN_R3}, {512, PAD_BTN_MENU}};
+-    GCExtendedGamepad *p = _controller.extendedGamepad;
+-    BOOL lt = pad_trigger(&_armed[0], p.leftTrigger.value), rt = pad_trigger(&_armed[1], p.rightTrigger.value);
+     if (game) {
+-        for (size_t i = 0; i < sizeof direct / sizeof *direct; i++) if (pressed & direct[i].bit) bunker_pad_request(direct[i].button);
+-        if (lt) bunker_pad_request(PAD_BTN_LT);
+-        if (rt) bunker_pad_request(PAD_BTN_RT);
++        static const int direct[] = {PAD_BTN_X, PAD_BTN_Y, PAD_BTN_LB, PAD_BTN_RB, PAD_BTN_LT,
++                                     PAD_BTN_RT, PAD_BTN_L3, PAD_BTN_R3, PAD_BTN_MENU};
++        for (size_t i = 0; i < sizeof direct / sizeof *direct; i++)
++            if (pressed & MB_BIT(direct[i])) bunker_pad_request(mb_request(&_bindings, direct[i]));
+     }
+     // With the ring at rest, A belongs to a dialog's button or the field's prompt when the game has one.
+-    if (pressed & 1) {
++    if (pressed & MB_BIT(PAD_BTN_A)) {
+         bunker_pad_state(&_state);
+         // A ring that never fades (the setting) is always where A taps.
+         _confirming = game && _state.confirm && !_press && (_cursor.hidden || _cursor.alpha <= 0);
+-        if (_confirming) bunker_pad_request(PAD_BTN_A);
+-    }
+-    if (released & 1) { if (_confirming) { _confirming = NO; return; } }
+-    if ((pressed & 1) && !_confirming) {
++        if (_confirming) bunker_pad_request(mb_request(&_bindings, PAD_BTN_A));
++    }
++    if (released & MB_BIT(PAD_BTN_A)) { if (_confirming) { _confirming = NO; return; } }
++    if ((pressed & MB_BIT(PAD_BTN_A)) && !_confirming) {
+         _parked = NO;
+         [self cursor];
+         if (game) {
+@@ -258,7 +305,7 @@
+             [self touch:_press phase:UITouchPhaseBegan at:[window convertPoint:_point toView:root]];
+         } else { _uiPress = hit; _down = _point; _dragged = NO; }
+     }
+-    if (released & 1) {
++    if (released & MB_BIT(PAD_BTN_A)) {
+         if (_press) { [self touch:_press phase:UITouchPhaseEnded at:_press.point]; _press = nil; }
+         else if (_uiPress && !_dragged && (hit == _uiPress || [hit isDescendantOfView:_uiPress] || [_uiPress isDescendantOfView:hit])) [self activate:_uiPress];
+         _uiPress = nil;
+@@ -266,20 +313,22 @@
+ }
+ - (void)frame:(CADisplayLink *)link {
+     _clock = link.timestamp;
++    [self settings:_clock];
++    bunker_pad_state(&_state);
+     [self sample];
+     UIWindow *window = _window;
+     if (!window || window != LTPadWindow()) return;
+     CFTimeInterval now = link.timestamp, dt = _lastFrame ? MIN(.05, now - _lastFrame) : 1./60;
+     _lastFrame = now;
+-    [self settings:now];
+-    bunker_pad_state(&_state);
+     GCExtendedGamepad *p = _controller.extendedGamepad;
+-    if (free_cam_active()) {
++    CGPoint keys = Directions(_mask, MB_FORWARD, MB_WEST, MB_BACKWARD, MB_EAST);
++    if (free_cam_active() && _bindings.scope == CB_CAMERA && !window.rootViewController.presentedViewController) {
+         // The left stick moves, the right stick looks, the triggers sink and rise, A is fast. Axis counts downward.
+         CGPoint move = Axis(p.leftThumbstick, MIN(.9, .24 * _settings.dead_zone));
+         CGPoint look = Axis(p.rightThumbstick, MIN(.9, .265 * _settings.dead_zone));
++        if (keys.x || keys.y) move = keys;
+         const float left[2] = {(float)move.x, (float)-move.y}, right[2] = {(float)look.x, (float)-look.y};
+-        free_cam_pad(left, right, p.leftTrigger.value, p.rightTrigger.value, p.buttonA.isPressed, (float)dt);
++        free_cam_pad(left, right, _bindings.lt, _bindings.rt, !!(_mask & MB_BIT(PAD_BTN_A)), (float)dt);
+         return;
+     }
+     UIView *root = window.rootViewController.view, *hit = [window hitTest:_point withEvent:nil];
+@@ -309,7 +358,7 @@
+             [self scroll:Ancestor(_uiPress, UIScrollView.class) x:before.x-_point.x y:before.y-_point.y];
+         }
+     }
+-    else if (battle && _state.park && !_press) {
++    else if (p && battle && _state.park && !_press) {
+         // The ring marks the selected character; the game gives the place as a share of the screen, from the bottom left.
+         CGPoint mark = CGPointMake(MAX(0,MIN(_size.width-1,_state.park_x*_size.width)), MAX(0,MIN(_size.height-1,(1-_state.park_y)*_size.height)));
+         // Once per place: after that the cursor is the player's, until the selection moves.
+@@ -324,16 +373,18 @@
+         _cursor.alpha = game ? pad_ring_opacity(now - _aimedAt, _settings.ring_fade) : 1;
+         if (_cursor.alpha <= 0) [_cursor removeFromSuperview];
+     }
+-    CGPoint stick = Axis(p.dpad, 0);
++    CGPoint stick = game ? Directions(_mask, PAD_BTN_DPAD_UP, PAD_BTN_DPAD_LEFT, DPadDown, PAD_BTN_DPAD_RIGHT)
++                         : Axis(p.dpad, 0);
+     if (battle) {
+         // Auto (up), speed (right), and the first skill in real-time battles (left).
+         BOOL up = stick.y < -.5, right = stick.x > .5, left = stick.x < -.5;
+-        if (up && !_padUp) bunker_pad_request(PAD_BTN_DPAD_UP);
+-        if (right && !_padRight) bunker_pad_request(PAD_BTN_DPAD_RIGHT);
+-        if (left && !_padLeft) bunker_pad_request(PAD_BTN_DPAD_LEFT);
++        if (up && !_padUp) bunker_pad_request(mb_request(&_bindings, PAD_BTN_DPAD_UP));
++        if (right && !_padRight) bunker_pad_request(mb_request(&_bindings, PAD_BTN_DPAD_RIGHT));
++        if (left && !_padLeft) bunker_pad_request(mb_request(&_bindings, PAD_BTN_DPAD_LEFT));
+         _padUp = up; _padRight = right; _padLeft = left;
+         stick = CGPointZero;
+     } else _padUp = _padRight = _padLeft = NO;
++    if (game && (keys.x || keys.y)) stick = keys;
+     if (!stick.x && !stick.y) stick = Axis(p.leftThumbstick, MIN(.9, .24 * _settings.dead_zone));
+     if (_move && (!game || (!stick.x && !stick.y))) {
+         [self touch:_move phase:game ? UITouchPhaseEnded : UITouchPhaseCancelled at:_move.point]; _move = nil;
+@@ -362,10 +413,10 @@
+         // A push of 0.35 cm is a walk to the game. UIKit has no dpi: 163 points to the inch on a phone, 132 on an iPad.
+         CGFloat scale = window.screen.nativeScale ?: 1;
+         CGFloat dpi = (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? 132 : 163) * scale;
+-        if (_state.walking) pad_walk_limit(anchor.x, anchor.y, &x, &y, pad_walk_radius(dpi) / scale);
++        if (_state.walking || (_mask & MB_BIT(MB_WALK))) pad_walk_limit(anchor.x, anchor.y, &x, &y, pad_walk_radius(dpi) / scale);
+         [self touch:_move phase:UITouchPhaseMoved at:CGPointMake(x, y)];
+     }
+-    [self walk:_state.walking && _move];
++    [self walk:(_state.walking || (_mask & MB_BIT(MB_WALK))) && _move];
+ }
+ - (void)bind:(GCController *)controller {
+     _controller = controller;
+@@ -380,12 +431,14 @@
+     if (_menuButton.isBoundToSystemGesture) _menuButton.preferredSystemGestureState = GCSystemGestureStateDisabled;
+     [self settings:0];
+     _mask = [self buttons];
++    if (_frames) return;
+     _frames = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
+     [_frames addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+ }
+ - (void)attach {
+     if (_controller || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+-    for (GCController *c in GCController.controllers) if (c.extendedGamepad) { [self bind:c]; break; }
++    for (GCController *c in GCController.controllers) if (c.extendedGamepad) { [self bind:c]; return; }
++    if (!_frames && GCKeyboard.coalescedKeyboard) [self bind:nil];
+ }
+ - (void)detach {
+     [self cancel]; [_frames invalidate]; _frames = nil;
+@@ -393,12 +446,17 @@
+     _launcherButton = nil;
+     _menuButton.preferredSystemGestureState = _previousMenuGesture;
+     _menuButton = nil;
++    _bindings.started = 0;
++    _bindings.block_keys = _bindings.block_pad = 0;
+     _controller = nil; _window = nil; _size = CGSizeZero;
+ }
+ - (void)start {
+     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+-    for (NSString *name in @[GCControllerDidConnectNotification, UIApplicationDidBecomeActiveNotification])
++    for (NSString *name in @[GCControllerDidConnectNotification, GCKeyboardDidConnectNotification, UIApplicationDidBecomeActiveNotification])
+         [center addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) { [self attach]; }];
++    [center addObserverForName:GCKeyboardDidDisconnectNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
++        if (!self->_controller) { [self detach]; [self attach]; }
++    }];
+     [center addObserverForName:GCControllerDidDisconnectNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+         if (note.object == self->_controller) { [self detach]; [self attach]; }
+     }];

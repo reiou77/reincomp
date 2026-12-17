@@ -434,7 +434,27 @@ void screens() {
 }
 }
 
+void customBindings() {
+    using namespace linux_pad;
+    Rig r;
+    shown={}; requests.clear(); keys.clear();
+    cb_parse(&r.c.bindings,"bind.0.1=13\nbind.0.13=1\nbind.0.146=138\nbind.0.151=137\n");
+    r.step();
+    CHECK(r.c.keyCode('w')=='i');
+    r.pad.held[A]=true;
+    CHECK(!r.step().tap && asked(desktop_pad::X));
+    shown.screen=desktop_pad::Battle;
+    CHECK(!r.step().tap); // same physical press cannot fire on the next screen
+    r.pad.held[A]=false; r.step();
+    r.pad.held[A]=true; CHECK(r.step().tap);
+    r.pad.held[A]=false; shown={}; r.step();
+    keys.insert('j'); requests.clear(); r.step(); CHECK(asked(desktop_pad::X));
+    keys.clear(); r.step(); keys.insert('r'); requests.clear(); r.step(); CHECK(requests.empty());
+    keys.clear(); requests.clear();
+}
+
 int main() {
+    customBindings();
     joystick();
     refocus();
     triggers();

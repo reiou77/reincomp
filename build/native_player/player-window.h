@@ -149,6 +149,12 @@ static LRESULT CALLBACK events(HWND window,UINT message,WPARAM w,LPARAM l,UINT_P
         for(auto &[name,page]:game_pages::pages)if(page.view->Message(window,message,w,l))return 0;
     }
     bool handled=bunker && bunker->Message(window,message,w,l);
+    if(!handled && message==WM_KEYDOWN && !(l&(LPARAM(1)<<30)) &&
+       !(bunker && bunker->IsVisible()) && GetFocus()==window &&
+       !(w=='B' && GetKeyState(VK_CONTROL)<0)){
+        static auto press=reinterpret_cast<void(*)(unsigned)>(GetProcAddress(GetModuleHandleW(L"EngineCalls.dll"),"DesktopKeyPress"));
+        if(press)press(unsigned(w));
+    }
     if(!handled && message==WM_MOUSEWHEEL && !(bunker && bunker->IsVisible())){
         static auto wheel=reinterpret_cast<void(*)(float,float,int)>(GetProcAddress(GetModuleHandleW(L"EngineCalls.dll"),"DesktopMouseWheel"));
         // Unlike the button messages, wheel coordinates are signed screen pixels.

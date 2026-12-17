@@ -47,6 +47,14 @@ supported quests. The controls below describe the standard battle system.
 
 ## Controls
 
+Open **Bunker → Pod Programs → Controller** in the new interface. Choose **Field**, **Menus**, **Battle**, **Real-time** or **Camera**, then select the key or button next to an action. Press the new input or pick it on screen. If another action on that tab already uses it, you can swap the two.
+
+**Test inputs** checks your draft. **Save changes** applies it when you return to play. **Discard** undoes unsaved edits, and **Reset this tab** restores one set of defaults. When configuring another device, select its platform first. Windows, Linux, Android and iOS each keep their own settings.
+
+Xbox and PlayStation show different names for the same controller buttons. **Basics** lists fixed controls, including the shortcut to open Bunker. Touch and mouse gestures stay available. The illustrated guide and the list below show the defaults.
+
+### Default controls
+
 - Mouse or touch: tap and drag.
 - Move with WASD, the arrow keys, the left stick or the D-pad. Hold Left Shift to walk, or toggle walking with Tab or a left-stick click (L3). A gentle stick tilt also gives you fine movement.
 - Press R, Xbox X or PlayStation Square to toggle field auto-run when the Auto button is available.
@@ -58,7 +66,7 @@ supported quests. The controls below describe the standard battle system.
   - Menus: LB and RB (L1, R1) or Q and E move to the previous or next tab of the menu bar, and Menu or M opens Menu. The left stick and the D-pad scroll the list under the ring, up and down or sideways as the list runs; the mouse wheel and Page Up and Page Down scroll the list under the pointer, a sideways one too.
   - Battle: LB and RB or Q and E choose a character, and the ring rests on the chosen one. X and Y (Square, Triangle) or 1 and 2 use that character’s weapon skills, RT (R2) or 3 the character skill, LT (L2) or 4 opens the companion skills. D-pad up or F switches Auto, D-pad right or G double speed, the right-stick click (R3) or T aims at the next enemy in the order of their panels from the top (after the last, the first again), and Menu or M opens the battle menu.
   - On Windows, with two controllers connected, the one you are using is the one read.
-  - On Linux the player reads the first joystick (`/dev/input/js0`) and the Bunker window draws the ring; R, Space, Tab, Left Shift, Mouse Back and the DualSense touchpad are Windows only.
+  - On Linux the player reads the first joystick (`/dev/input/js0`) and the Bunker window draws the ring. Mouse Back and the DualSense touchpad are available on Windows.
 - **Free camera.** Enable it under Bunker → Pod Programs → Mods → Camera. In the story's 3D scenes and the 3D Viewer, click **CAM**, press **F6** or press both sticks together to position the camera. Use WASD to move, E/Q to rise or sink, Shift to speed up and the right mouse button to look. Scroll to change speed or hold Alt and scroll to zoom. On a controller, use the sticks to move and look, the triggers to sink and rise and A to speed up.
   - **TURN** (F7 or X) attaches the shot and eases around the character as they turn. A shot from behind stays behind, and a side view stays a side view. Movement uses the game's normal camera direction. **FIXED** (F8 or Y) follows movement while keeping the camera facing the same world direction. Both preserve your offset, pitch and zoom. Movement controls return to the character.
   - Click the selected mode or press F6 or both sticks to detach in place. Press F6 or both sticks again to return to the game camera. The buttons hide after three seconds. Click the scene to reveal them.

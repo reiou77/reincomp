@@ -156,6 +156,22 @@ def prepare_mod_library(app):
                 shutil.copyfile(patched, original)
 
 
+def prepare_input_bindings(app, mobile=None):
+    """Backport the editor to the pinned Python tree and mobile adapters when needed."""
+    def apply(path, patch):
+        run('git', '-c', 'core.autocrlf=false', 'apply', '--no-index', '--ignore-space-change',
+            NATIVE/patch, cwd=path,
+            env={**os.environ, 'GIT_CEILING_DIRECTORIES': str(path.resolve().parent)})
+    if not (app/'input_bindings.py').exists():
+        apply(app, 'control-bindings.patch')
+    if mobile is not None:
+        cpp = mobile/'android/app/src/main/cpp'
+        if not (cpp/'mobile_bindings.h').exists():
+            apply(mobile, 'mobile-bindings.patch')
+        if not (cpp/'control_bindings.h').exists():
+            shutil.copyfile(NATIVE/'control_bindings.h', cpp/'control_bindings.h')
+
+
 def prepare_desktop_app(app):
     # Backport Bunker's UI changes to the staged copy until the release pin
     # includes them. Keep the player's checkout and its revision untouched.
@@ -164,6 +180,7 @@ def prepare_desktop_app(app):
             NATIVE/'bunker-ui.patch', cwd=app,
             env={**os.environ, 'GIT_CEILING_DIRECTORIES': str(app.resolve().parent)})
         shutil.copyfile(NATIVE/'pod_static.py', app/'pod_static.py')
+    prepare_input_bindings(app)
     prepare_story_challenges(app)
     summons = NATIVE/'summons'
     picker = [app/'android_content.py', app/'bunker_content.py',

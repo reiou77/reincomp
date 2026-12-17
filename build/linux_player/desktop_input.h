@@ -121,13 +121,18 @@ class LinuxDesktopInput {
     // which). The left mouse button still presses the game's buttons.
     bool fly(bool game,linux_pad::State &pad,Point mouse,bool look,float *wheel,float dt) {
         if (!freeCam.toggle || !freeCam.active || !freeCam.input) return false;
-        const auto pressed=[&](int code){ return game && key(code); };  // Unity's KeyCode
+        const auto pressed=[&](int code){
+            const int physical=cb_key(&play.bindings,CB_CAMERA,code);
+            return game && physical>=0 && (key(physical) || (physical==304 && key(303)));
+        };
+        auto cameraPad=pad;
+        play_controller::remap(cameraPad,play.bindings,CB_CAMERA);
         free_cam_controls::Keys keys;
         keys.toggle=pressed(287);  // F6
         keys.relative=pressed(288); keys.fixed=pressed(289);  // F7, F8
         keys.left=pressed('a'); keys.right=pressed('d'); keys.forward=pressed('w'); keys.back=pressed('s');
         keys.up=pressed('e') || pressed(' '); keys.down=pressed('q') || pressed(306) || pressed(305);
-        keys.fast=pressed(304) || pressed(303); keys.zoom=pressed(308) || pressed(307);
+        keys.fast=pressed(304); keys.zoom=pressed(308) || pressed(307);
         free_cam_controls::Pad stick;
         if (pad.connected) {
             const auto up=[](short y){ return y==-32768 ? short(32767) : short(-y); };
@@ -136,11 +141,11 @@ class LinuxDesktopInput {
             const auto aim=bunker::desktop_touch::thumb(pad.rx,up(pad.ry),8689*dead);
             stick.connected=true;
             stick.sticks=pad.held[linux_pad::L3] && pad.held[linux_pad::R3];
-            stick.fast=pad.held[linux_pad::A];
-            stick.x=pad.held[linux_pad::X]; stick.y=pad.held[linux_pad::Y];
+            stick.fast=cameraPad.held[linux_pad::A];
+            stick.x=cameraPad.held[linux_pad::X]; stick.y=cameraPad.held[linux_pad::Y];
             stick.rb=pad.held[linux_pad::RB];
             stick.lx=move.x; stick.ly=move.y; stick.rx=aim.x; stick.ry=aim.y;
-            stick.lt=pad.lt; stick.rt=pad.rt;
+            stick.lt=cameraPad.lt; stick.rt=cameraPad.rt;
         }
         const bool switched=camera.toggled(game,keys,stick);
         if (switched) freeCam.toggle();
@@ -236,7 +241,11 @@ class LinuxDesktopInput {
             log("controller phase=%d position=%.1f,%.1f surface=%d,%d",int(padPointer.touch.phase),out.at.x,out.at.y,w,h);
 
         bunker::windows::keyboard_touch::Stick stick;
-        const auto walk=[&](int letter,int arrow){ return !flying && (key(letter) || key(arrow)); };
+        const auto walk=[&](int letter,int arrow){
+            const int code=play.keyCode(letter);
+            return !flying && (key(arrow) || (code>=0 && !(code=='b' && (key(305)||key(306))) &&
+                !(code==13 && (key(307)||key(308))) && play.latch.key(code,key(code) || (code==304 && key(303)))));
+        };
         stick.Set('W',walk('w',273) || out.up); stick.Set('S',walk('s',274) || out.down);
         stick.Set('A',walk('a',276) || out.left); stick.Set('D',walk('d',275) || out.right);
         auto target=stick.Target(w,h);

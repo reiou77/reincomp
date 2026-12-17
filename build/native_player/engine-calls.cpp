@@ -408,6 +408,7 @@ extern "C" __declspec(dllexport) bool FlyingMomTapBegan(){
 extern "C" __declspec(dllexport) void FlyingMomSetDelta(float seconds){
     flyingMomDelta=FlyingMomDelta{seconds,seconds>=0.f};
 }
+extern "C" __declspec(dllexport) void DesktopKeyPress(unsigned vk){desktop_input::keyPress(vk);}
 extern "C" __declspec(dllexport) void DesktopMouseEdge(bool down,float x,float y){desktop_input::mouseEdge(down,x,y);}
 extern "C" __declspec(dllexport) void DesktopMouseDrag(float x,float y){desktop_input::mouseDrag(x,y);}
 extern "C" __declspec(dllexport) void DesktopMouseWheel(float x,float y,int delta){desktop_input::mouseWheel(x,y,delta);}
