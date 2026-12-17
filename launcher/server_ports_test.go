@@ -19,12 +19,15 @@ func occupyLocalPort(t *testing.T, difference int) (int, net.Listener) {
 	t.Helper()
 	// An OS-assigned account port near 65535 would put the asset port
 	// out of range. Reserve a complete set, then release the other two.
+	// Spread attempts across the range so a busy block cannot exhaust all retries.
+	var lastErr error
 	for i := range 50 {
-		asset := 20000 + (os.Getpid()+i*31)%24000
+		asset := 20000 + (os.Getpid()+i*479)%24000
 		ports := make(map[int]net.Listener)
 		for _, d := range []int{77, 0, 5080} {
 			l, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(asset-d))
 			if err != nil {
+				lastErr = err
 				break
 			}
 			ports[d] = l
@@ -40,7 +43,7 @@ func occupyLocalPort(t *testing.T, difference int) (int, net.Listener) {
 			return asset, l
 		}
 	}
-	t.Fatal("could not allocate test ports")
+	t.Fatalf("could not allocate test ports: %v", lastErr)
 	return 0, nil
 }
 
