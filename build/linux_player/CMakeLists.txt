@@ -20,11 +20,12 @@ set(mod_driver_sources "${controller_source}" "${CMAKE_CURRENT_BINARY_DIR}/free_
 add_custom_command(OUTPUT ${mod_driver_sources}
     BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/external-player.h" "${CMAKE_CURRENT_BINARY_DIR}/external-follow.h"
         "${CMAKE_CURRENT_BINARY_DIR}/external-follow.inc" "${CMAKE_CURRENT_BINARY_DIR}/external-inertia.h"
+        "${CMAKE_CURRENT_BINARY_DIR}/external-program.h"
     COMMAND "${Python3_EXECUTABLE}" "${mod_src}/mod_player.py" "${bunker_core}" "${CMAKE_CURRENT_BINARY_DIR}"
     DEPENDS "${startup_builder}" "${header_builder}" "${mod_src}/bunker-1.17.3-startup.patch"
             "${mod_src}/real-time-battle.patch" "${mod_src}/mod_player.py" "${mod_src}/external-player.patch"
             "${mod_src}/external-player.h" "${mod_src}/external-follow.h" "${mod_src}/external-follow.inc"
-            "${mod_src}/external-stick.patch" "${mod_src}/external-inertia.h"
+            "${mod_src}/external-stick.patch" "${mod_src}/external-inertia.h" "${mod_src}/external-program.h"
             "${bunker_core}/controller_actions.c" "${bunker_core}/free_cam.c" "${bunker_core}/battle_mods.c"
             "${bunker_core}/free_cam_ui.c" "${bunker_core}/free_cam_pose.c" "${bunker_core}/free_cam_pose.h" "${bunker_core}/free_cam.h"
             "${bunker_core}/battle_mods_ui.c" VERBATIM)

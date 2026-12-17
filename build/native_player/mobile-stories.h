@@ -3,8 +3,14 @@
 // scene index and content-addressed media that the desktop player reads.
 #include "mod_story.h"
 #include <atomic>
+#include <cstdlib>
+#include <cstring>
 #ifdef REINCOMP_FIELD_VM
 #include "host/fields/handheld.h"
+#include "host/fields/game_runtime.h"
+extern "C" {
+#include "controller_actions.h"
+}
 #endif
 
 namespace reincomp::stories {
@@ -110,6 +116,13 @@ struct MobileStories {
     }
     void frame(Player::Resolve resolve,Player::Log log,uint64_t now) {
         if (failed) return;
+#ifdef REINCOMP_FIELD_VM
+        auto &hooks=reincomp::game::runtime();
+        static const ReincompSceneHost bridge{resolve,reinterpret_cast<ReincompResolve>(resolve("il2cpp_resolve_icall")),log};
+        const auto dir = !local.load()?Path{}:std::getenv("REINCOMP_PLAY_REMOTE")?tools:
+            saves.empty()?tools.parent_path()/"saves":saves;
+        bool hook=hooks.refresh(dir,bridge);
+#endif
         if (!local.load()) {
             if (player.touch()) reset();
             return;
@@ -126,7 +139,7 @@ struct MobileStories {
         }
         bool scene=false;
 #ifdef REINCOMP_FIELD_VM
-        scene=staged;
+        scene=staged || hook;
 #endif
         if(!scene && !book && !player.opened && !player.entry.owner.id && !player.entry.button.id)return;
         if (!ready && !(ready=bind(resolve,log))) {
@@ -163,12 +176,35 @@ struct MobileStories {
             }
         }
         if (u.failed) {
+#ifdef REINCOMP_FIELD_VM
+            if(hook)hooks.frame(bridge,true);
+#endif
             reset();
             failed=true;
             log("External stories: touch input failed");
             return;
         }
 #ifdef REINCOMP_FIELD_VM
+        if(hook) {
+            PadState pad{};
+            bunker_pad_state(&pad);
+            auto &controls=hooks.controls;
+            controls={next.width,next.height,reincomp::game::mobileHeld.load(),next.dt,next.x,next.y,inactive};
+            // Keep the two physical contacts independent. Menu hit tests
+            // never use the story player's tap-on-release interpretation.
+            for(int i=0;i<n && i<2 && !inactive;i++) {
+                if(auto point=u.call(getTouch,nullptr,{&i})) {
+                    auto p=Unity::read<bunker::battle::Point>(point,position);
+                    int ph=Unity::read<int>(point,phase);
+                    if(ph<0 || ph>=3)continue;
+                    if(!controls.touch){controls.touch=true;controls.x=p.x;controls.y=p.y;}
+                    else {controls.second=true;controls.x2=p.x;controls.y2=p.y;}
+                }
+            }
+            if(inactive)reincomp::game::mobileHeld.store(0);
+            hooks.frame(bridge,inactive || u.failed || player.opened || pad.screen!=PAD_SCREEN_FIELD ||
+                        pad.popover || stage.runner.pending.load()!=0);
+        }
         if(staged) {
             contact.sample(n,id,state,inactive);
             ReincompSceneInput controls{};
@@ -193,6 +229,20 @@ inline MobileStories &mobileStories() {
 } // namespace reincomp::stories
 
 extern "C" void reincomp_story_root(const char *path) {
+    if (path && !std::strncmp(path,":paired:",8)) {
+#ifdef _WIN32
+        _putenv_s("REINCOMP_PLAY_REMOTE","1");
+#else
+        setenv("REINCOMP_PLAY_REMOTE","1",1);
+#endif
+        path+=8;
+    } else {
+#ifdef _WIN32
+        _putenv_s("REINCOMP_PLAY_REMOTE","");
+#else
+        unsetenv("REINCOMP_PLAY_REMOTE");
+#endif
+    }
     reincomp::stories::mobileStories().configure(path);
 }
 

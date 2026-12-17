@@ -59,6 +59,7 @@ static inline ExternalPlayer external_player(const char *preference) {
     size_t directory = (size_t)(name - preference);
     if (directory + sizeof "external-player.conf" > sizeof path) return external_read_player(NULL);
     memcpy(path, preference, directory);
-    memcpy(path + directory, "external-player.conf", sizeof "external-player.conf");
+    const char *file = getenv("REINCOMP_PLAY_REMOTE") ? "remote-player.conf" : "external-player.conf";
+    memcpy(path + directory, file, strlen(file)+1);
     return external_read_player(fopen(path, "r"));
 }

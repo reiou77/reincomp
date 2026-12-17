@@ -335,7 +335,7 @@ def add_mod_pages(app):
       {% endfor %}
     </nav>
     {% endif %}"""
-    if sources not in source:
+    if sources not in source and '<nav class="mod-sources"' not in source:
         if source.count(marker) != 1 or source.count('</head>') != 1:
             raise ValueError('Pod Programs main section changed')
         source = source.replace('</head>', f'  {enabled}\n{sheet}\n  {{% endif %}}\n</head>')

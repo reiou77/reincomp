@@ -43,10 +43,18 @@ struct Player {
 #else
         auto root=std::getenv("REINCOMP_PLAYER_DATA");
 #endif
-        return root && *root?Path(root)/"pods":Path{};
+        if (!root || !*root) return {};
+        if (std::getenv("REINCOMP_PLAY_REMOTE")) {
+#ifdef _WIN32
+            return Path(root)/"server"/"shared-mods";
+#else
+            return Path(root)/"save"/"shared-mods";
+#endif
+        }
+        return Path(root)/"pods";
     }
     bool input(const Input &next) {
-        static const bool enabled=std::getenv("REINCOMP_LOCAL_STORIES")!=nullptr;
+        static const bool enabled=std::getenv("REINCOMP_LOCAL_STORIES") || std::getenv("REINCOMP_PLAY_REMOTE");
         if (!enabled && !touch()) return false;
         keys=next;
         if (next.gamepad!=usingPad && (next.gamepad || next.choose || next.back || next.click ||

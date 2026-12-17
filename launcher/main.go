@@ -502,6 +502,10 @@ func serveAndPlay(root, data, assets, game, server, view, native, apk, fps, rend
 			case <-setup.stopServices:
 				return setup.stopped(errStoppedFromLauncher, nil)
 			case <-setup.deploy:
+				if strings.Contains(host, "~") && !regularFile(filepath.Join(l.serverData(), "remote-player.ready")) {
+					setup.openPlayerLogin()
+					continue
+				}
 				waiting = false
 			case request := <-session.requests:
 				request.result <- nil
@@ -752,6 +756,9 @@ func serveAndPlay(root, data, assets, game, server, view, native, apk, fps, rend
 		cmd.Env = append(cmd.Env, "REINCOMP_NATIVE_MODS="+plugins, "REINCOMP_MOD_BUNDLES="+bundles)
 		if host != "" {
 			cmd.Env = append(cmd.Env, "REINCOMP_CONTROLLER_CONF="+filepath.Join(settings, "pods", "controller.conf"))
+			if strings.Contains(host, "~") {
+				cmd.Env = append(cmd.Env, "REINCOMP_PLAY_REMOTE=1")
+			}
 		}
 		if desktop && !l.linux {
 			cmd.Env = append(cmd.Env, "REINCOMP_OCTO_LIBRARY="+octoLibrary)

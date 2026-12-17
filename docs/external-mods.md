@@ -1,6 +1,6 @@
 # External Mods
 
-Open **Bunker → Pod Programs → External Mods** in a local build with mod support. On desktop, press **Ctrl+B** to open Bunker. The cube icon in the **Mods** toolbar opens the same manager. Remote play and hosted Pod Programs do not offer this manager.
+Open **Bunker → Pod Programs → External Mods** in a local build with mod support. On desktop, press **Ctrl+B** to open Bunker. The cube icon in the **Mods** toolbar opens the same manager. ZIP installation is local. The optional [multiplayer mode](portable-mods.md#multiplayer-servers) shows host-published packs and personal settings in Pod Programs.
 
 Windows, Linux, Android and iOS share [one ZIP format](portable-mods.md). Mobile builds need the [mobile integration](portable-mods.md#building-the-mobile-players). The same pack can add in-game stories, images, music, options and table edits. Native plugins and user-supplied Unity bundle replacements require a compatible desktop player. [Portable 3D quests](portable-fields.md) include their own field program and assets in the ZIP.
 

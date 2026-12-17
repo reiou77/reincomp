@@ -65,14 +65,32 @@ By default each patch applies everywhere. Add `"platforms": ["android", "ios"]` 
 
 For desktop-only packs use `--target windows` or `--target linux`. The importer checks each selected platform before applying changes. A portable field uses approved rendering materials and idle maps for that game edition. Its quest ID, program and artwork can change without a new player build.
 
+## Multiplayer servers
+
+Build the launcher and native player from this checkout with the matching prepared multiplayer Bunker source and server. The normal release pin still selects the older single-save server. A replacement launcher alone cannot enable account support. For local development, supply the prepared Bunker tree to the desktop build with --bunker.
+
+Use **Modify server → Another computer** and enter the address and public key from the host. Use **Pod Programs** to pair, switch devices, approve optional downloads or change **This device** and **My player**. Device choices override the player choices, then host defaults. The host publishes compatible packs through scripts/shared_mods.py in Bunker. See docs/MULTIPLAYER.md in that checkout for the account and publication commands.
+
+## Follow camera programs
+
+A pack can include a nonempty camera profile and an optional cameraProgram path to a .wasm resource. This camera-v1 program runs only while the follow profile is active. It uses the field interpreter and the import-free field(i32) → i32 entry point. The program exports a bounded memory and that function only. The byte limit is 512 KiB, with 16 MiB of memory. The host calls field(0) for the input offset, field(1) for the unused motion bank and field(2) for the output offset each frame.
+
+The [camera header](../build/native_player/external-program.h) specifies the little-endian input and output structs. CameraSample contains version 1, recenter, elapsed seconds, actor position and yaw, look deltas, both sticks and FOV. CameraCommand returns version 1, recenter (0 or 1), look deltas in degrees (±45), right stick components (±1) and FOV in degrees (25–95). A trap, out-of-bounds access or invalid command disables the program and leaves the built-in camera in control. The program cannot change an actor or load a native library.
+
+## Scripted field controls
+
+Use [game hooks](game-hooks.md) for movement, temporary animation and costume changes, button combinations and text or touch overlays in the main game. A pack can provide one `gameProgram` alongside its camera profile. The same ZIP works with local players and the Bunker shared pack publisher.
+
 ## Building the mobile players
+
+On the updated Bunker branch, build Android or iOS normally. The manager and interpreter are included. For the older Bunker release pinned here, use the backport instructions below.
 
 The preparation step also installs the [Everything open defaults](builder-content.md)
 and [monthly Mama Medal exchanges](playing.md#spending-monthly-mama-medals)
 for Android and iOS. Run the step before the builder patches the original
 master data. These features work with no external mods enabled.
 
-The phone integration lives in [prepare_mobile_mods.py](../build/prepare_mobile_mods.py) in the full repository. A phone needs a rebuilt Bunker app before it can accept these ZIPs. Existing installations do not gain this feature from importing a mod.
+The older integration lives in [prepare_mobile_mods.py](../build/prepare_mobile_mods.py). Install a build containing the manager before importing ZIPs.
 
 1. Use a dedicated Bunker source tree at the release in `bunker.lock.json`. Run Bunker's normal `scripts/prepare.py` step first.
 2. From the re[in]comp repository run `python build/prepare_mobile_mods.py /path/to/prepared/bunker`. This modifies that source tree in place. The step is repeatable on an integrated tree. For a new upstream preparation, start with a fresh checkout since Bunker checks its generated files for local edits.

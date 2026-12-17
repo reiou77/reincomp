@@ -407,7 +407,11 @@ function renderState(s){
   el('install-update').disabled=s.busy||(s.services&&!s.running);
   el('auto-install').hidden=!s.portableUpdate;
   el('deploy').disabled=s.busy||(!inGame&&(!s.ready||s.deployed||checkingStartup));
-  for(const link of programLinks)link.setAttribute('aria-disabled',String(!s.ready||s.busy||(s.deployed&&!inGame)));
+  const paired=settings?.serverHost?.includes('~');
+  for(const link of programLinks){
+    const unavailable=paired&&link.pathname!=='/';
+    link.setAttribute('aria-disabled',String(unavailable||!s.ready||s.busy||(s.deployed&&!inGame)));
+  }
   const progress=s.busy&&!s.ready&&s.message.match(/(\d+)%/);
   el('meter').hidden=el('progress-label').hidden=!progress;
   if(progress){el('meter').style.setProperty('--progress',progress[0]);el('meter').setAttribute('aria-valuenow',progress[1]);el('progress-label').textContent=s.message}
@@ -494,7 +498,7 @@ function setServerPlace(place){
   el('default-ports').hidden=remote;
   el('save-place').textContent=remote?'On the server':'On this computer';
   el('server-hint').textContent=remote
-    ?'The save and Pod Programs come from that computer. No game files are needed here. No password, no encryption: use your own network or a VPN.'
+    ?'Use host~public-key for separate accounts and sign in through Pod Programs. A plain host shares one save without encryption. Use a trusted network or VPN.'
     :'Changes apply the next time Lunar Tear starts.';
   el('port-error').hidden=true;
   previewPorts();
@@ -594,6 +598,7 @@ el('stop').onclick=()=>{
 el('import-save').onclick=()=>{closeOptions();if(confirm({{ t('launcher.save_import.message')|tojson }}))act('import-save')};
 el('export-log').onclick=closeOptions;
 async function openProgram(path){
+  if(settings?.serverHost?.includes('~')&&path!=='/')return;
   if(programLinks[0].getAttribute('aria-disabled')!=='false')return;
   closeOptions();
   // The native view seeds the next page from the saved launcher settings.

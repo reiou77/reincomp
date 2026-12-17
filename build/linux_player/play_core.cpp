@@ -18,9 +18,11 @@
 #include "../native_player/control_hints.h"
 #include "../../host/mod_story.h"
 #include "../native_player/external-scenes.h"
+#include "../../host/fields/game_runtime.h"
 static reincomp::stories::Player modStories;
 bool linuxStoryInput(const reincomp::stories::Input &input) {
-    return external_scenes::input(input) || modStories.input(input);
+    bool hit=reincomp::game::input(input);
+    return external_scenes::input(input) || modStories.input(input) || hit;
 }
 extern "C" {
 void *il2cpp_resolve_icall(const char *);
@@ -187,5 +189,9 @@ void linuxPadFrame(bool covered) {
     battleScene.render(resolve,say,combatMs());
     static const ReincompSceneHost sceneHost{resolve,il2cpp_resolve_icall,say};
     external_scenes::frame(sceneHost);
+    PadState gamePadState{};
+    bunker_pad_state(&gamePadState);
+    reincomp::game::desktopFrame(sceneHost,modStories.opened || gamePadState.screen!=PAD_SCREEN_FIELD ||
+        gamePadState.popover || reincomp::field::desktop::runner.pending.load()!=0);
     modStories.render(resolve,say);
 }

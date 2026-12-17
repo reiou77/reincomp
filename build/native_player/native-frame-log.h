@@ -90,9 +90,11 @@ static void bunkerLog(const char *message){std::fprintf(stderr,"%s\n",message);}
 #include "control_hints.h"
 #include "../../host/mod_story.h"
 #include "external-scenes.h"
+#include "../../host/fields/game_runtime.h"
 static reincomp::stories::Player modStories;
 extern "C" __declspec(dllexport) bool ModStoryInput(const reincomp::stories::Input *input) {
-    return external_scenes::input(*input) || modStories.input(*input);
+    bool hit=reincomp::game::input(*input);
+    return external_scenes::input(*input) || modStories.input(*input) || hit;
 }
 namespace battle_hud {
 static bunker::battle::Scene scene;
@@ -501,6 +503,10 @@ static void observePlayerFrame(){
         return it == registry.end() ? nullptr : it->second;
     }, bunkerLog};
     external_scenes::frame(sceneHost);
+    PadState gamePadState{};
+    bunker_pad_state(&gamePadState);
+    reincomp::game::desktopFrame(sceneHost,modStories.opened || gamePadState.screen!=PAD_SCREEN_FIELD ||
+        gamePadState.popover || reincomp::field::desktop::runner.pending.load()!=0);
     modStories.render(bunkerApi,bunkerLog);
     desktopVoiceFrame();
 #endif

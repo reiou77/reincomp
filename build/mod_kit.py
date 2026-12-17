@@ -67,24 +67,24 @@ def sources():
     tests = native + "tests/"
     paths = {"LICENSE", "build/mod_kit.py", "build/mod_pack.py", "build/mod_examples.py",
              "build/mod_mesh.py", "build/mod_server.py", "docs/portable-campaigns.md",
-             "docs/portable-mods.md", "docs/external-mods.md", "docs/external-gameplay.md",
+             "docs/portable-mods.md", "docs/game-hooks.md", "docs/external-mods.md", "docs/external-gameplay.md",
              "docs/build-a-mod.md", "docs/portable-fields.md", "docs/picturebooks.md",
              "sdk/reincomp_scene.h", "sdk/reincomp_mod.h",
              "host/field_vm/Cargo.toml", "host/field_vm/Cargo.lock", "host/field_vm/src/lib.rs",
              native + "external_mods/field-notices.txt"}
     paths.update(native + name for name in ("external-mods.js", "external-mods.css", "octo_cache.py",
                  "free-cam-controls.h", "desktop-touch.h", "battle-mouse.h", "external-follow.h",
-                 "external-inertia.h", "external-player.h", "mobile-stories.h"))
+                 "external-inertia.h", "external-program.h", "external-player.h", "mobile-stories.h"))
     paths.update(tests + name for name in ("test_gameplay_packs.py", "test_mod_mesh.py",
                  "test_mod_server.py", "test_workshop.py", "test_shared_packs.py", "test_external_mods.py",
                  "test_picturebook.py", "test_fields.py", "mod_fixtures.py", "verify_gameplay.py", "mod-story.cpp",
-                 "mobile-stories.cpp", "portable-field.cpp", "field-handheld.cpp",
+                 "mobile-stories.cpp", "game-hooks.cpp", "run_game_hooks.py", "portable-field.cpp", "field-handheld.cpp",
                  "mod-tactics.cpp", "mod-workshop.cpp", "inertia-camera.c", "external-follow.c",
                  "free-cam-controls.cpp", "camera/free_cam_pose.h"))
     paths.update("build/picturebook/" + name for name in
                  ("index.html", "style.css", "archive.js", "project.js", "stage.js", "editor.js"))
     for pattern in ("host/mod_*.h", "host/real_time_*.h", "host/fields/*.h",
-                    "sdk/field/*.h", "sdk/field/*.py", native + "external_mods/*.py",
+                    "sdk/field/*.h", "sdk/field/game_example.cpp", "sdk/field/*.py", native + "external_mods/*.py",
                     native + "external_mods/*.html", native + "external_mods/*.json"):
         paths.update(item.relative_to(ROOT).as_posix() for item in ROOT.glob(pattern))
     result = {"README.md": CREATE}

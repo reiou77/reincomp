@@ -16,6 +16,18 @@ import (
 	"time"
 )
 
+func TestMultiplayerHost(t *testing.T) {
+	value := "nier.lan~" + strings.Repeat("0a", 32)
+	if host, err := checkServerHost(strings.ToUpper(value)); err != nil || host != value {
+		t.Fatal(host, err)
+	}
+	for _, bad := range []string{"~" + strings.Repeat("a", 64), "host~", "host~abc", "host~" + strings.Repeat("z", 64)} {
+		if _, err := checkServerHost(bad); err == nil {
+			t.Fatalf("bad server key accepted: %s", bad)
+		}
+	}
+}
+
 func TestServerHostPreference(t *testing.T) {
 	root := t.TempDir()
 	data := filepath.Join(root, "data")

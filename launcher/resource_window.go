@@ -197,6 +197,17 @@ func (w *resourceWindow) launch(path string) {
 	close(w.deploy)
 }
 
+// The forwarder stays running while the player signs in or authorizes
+// a handoff. Deploy can be retried without restarting the launcher.
+func (w *resourceWindow) openPlayerLogin() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.deploy = make(chan struct{})
+	w.deployed = false
+	w.status = "Sign in or switch devices in Pod Programs, then Deploy again."
+	w.send("program /")
+}
+
 func (w *resourceWindow) servicesStarted() {
 	w.mu.Lock()
 	defer w.mu.Unlock()

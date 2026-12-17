@@ -97,6 +97,41 @@ class SharedPacks(unittest.TestCase):
                         scenes=dict(window=dict(text="{station}", image="platform.png")),
                         variants={p: {"platform.png": "platform-small.png"} for p in MOBILE})
 
+    def test_game_program_round_trip(self):
+        program = bytes.fromhex("0061736d01000000 01060160017f017f 03020100 050401010110 "
+                                "071202066d656d6f72790200056669656c640000 0a0601040020000b")
+        controls = dict(file="controls.wasm", actor="hero", animations=[dict(clip="wave", state="idle")],
+                        costumes=[dict(parts=[dict(source="body", target="coat")])])
+        spec = manifest("controls", gameProgram=controls)
+        path = self.root / "controls.zip"
+        mod_pack.build(self.source(spec, **{"controls.wasm": program}), path)
+        target = self.root / "game-v1.bin"
+        for platform in PLATFORMS:
+            with self.subTest(platform=platform):
+                client, _ = self.player(platform)
+                def upload(data):
+                    return client.post(BASE+"/import", files={"file": (path.name, data)})
+                for bad in (b"native", program + b"\x08\x01\0", program[:16] + b"\x02\x01\x01" + program[16:]):
+                    self.assertEqual(upload(archive(spec, {"controls.wasm": bad})).status_code, 400)
+                self.assertEqual(upload(path.read_bytes()).json(), {"id": "controls"})
+                item, = client.get(BASE+"/library").json()["mods"]
+                row = dict(id=item["id"], digest=item["digest"], enabled=True, values={})
+                self.assertEqual(client.post(BASE+"/apply", json=[row]).status_code, 200)
+                encoded = struct.pack("<4s64sII64s64sI64s64sI", b"RGH1", b"hero", 1, 1,
+                                      b"wave", b"idle", 1, b"body", b"coat", 0) + program
+                self.assertEqual(target.read_bytes(), encoded)
+                row["enabled"] = False
+                self.assertEqual(client.post(BASE+"/apply", json=[row]).status_code, 200)
+                self.assertFalse(target.exists())
+
+    def test_game_program_requires_a_bounded_allowlist(self):
+        for data in (dict(file="../bad.wasm"), dict(file="native.dll"),
+                     dict(file="a.wasm", animations=[dict(clip="wave")]),
+                     dict(file="a.wasm", actor="hero", animations=[dict(clip="wave")]*17),
+                     dict(file="a.wasm", actor="hero", costumes=[dict(parts=[dict(source="a", target="a")])])):
+            with self.subTest(spec=data), self.assertRaises(ValueError):
+                mods.parse(json.dumps(manifest("invalid", gameProgram=data)), "android")
+
     def test_menu_toggle_and_text_substitution(self):
         path = self.root / "test.zip"
         source = self.source(manifest("toggle", options={

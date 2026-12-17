@@ -1,0 +1,50 @@
+// Example game-v1 guest. No Unity headers, imports or file access.
+#include "game.h"
+using namespace reincomp::game;
+static Input sample;
+static Output command;
+#ifndef CONTROLS_ONLY
+static bool alternate=false, emote=false;
+#endif
+
+static void control(unsigned i,float x,uint32_t key,const char *label,bool active) {
+    Widget &item=command.widgets[i];
+    item.x=x;item.y=-292;item.width=202;item.height=72;
+    item.color=active?0x477460ff:0x252720ee;
+    item.button=key;
+    unsigned j=0;
+    for(;label[j] && j+1<sizeof item.label;j++)item.label[j]=label[j];
+    item.label[j]=0;
+}
+
+extern "C" uint32_t field(int op) {
+    if(op==0)return uint32_t(uintptr_t(&sample));
+    if(op==1)return 0;
+    if(sample.abi!=version)return 0;
+    const bool modifier=sample.held&LB;
+#ifndef CONTROLS_ONLY
+    if(sample.chord(LB|X))alternate=!alternate;
+    if(sample.chord(LB|Y))emote=!emote;
+    if(sample.pressed&B)alternate=emote=false;
+    command.costume=alternate?1:0;
+    command.animation=emote?1:0;
+#endif
+    command.drive=Drive::Stock;
+    if(modifier && (sample.held&Up) && (sample.capabilities&Movement)) {
+        command.drive=Drive::Move;
+        command.level=2;
+        command.x=0;command.z=1;
+    }
+#ifdef CONTROLS_ONLY
+    command.count=2;
+#else
+    command.count=4;
+#endif
+    control(0,-390,LB,"Hold LB",modifier);
+    control(1,-130,Up,"Forward",command.drive==Drive::Move);
+#ifndef CONTROLS_ONLY
+    control(2,130,X,(sample.unavailable&Costume)?"No outfit":"Outfit",alternate);
+    control(3,390,Y,(sample.unavailable&Animation)?"No clip":"Animation",emote);
+#endif
+    return uint32_t(uintptr_t(&command));
+}

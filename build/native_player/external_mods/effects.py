@@ -179,8 +179,10 @@ def describe(mod):
             labels.append("3D exploration")
         if any(scene.widgets for scene in mod.scenes.values()):
             labels.append("In-game controls")
+    if mod.gameProgram:
+        labels.append("Sandboxed field controls, animation, costumes and overlays")
     if mod.camera:
-        labels.append("Third-person follow camera")
+        labels.append("Follow camera with sandboxed WebAssembly" if mod.cameraProgram else "Third-person follow camera")
     for rule in mod.rules:
         labels.append("Challenge reward bonus" if rule.event == "challenge" else
                       f"Convert item {rule.item} to {rule.to}")
@@ -193,6 +195,7 @@ def claims(mod):
     if mod.camera:
         keys["freeCamera"] = None
     return ([dict(label=LABELS[key]) for key in keys] +
+            ([dict(label="main game WebAssembly program")] if mod.gameProgram else []) +
             [dict(label=f"Quest {quest} tactics" if quest else LABELS["realTimeBattles"], when=key)
              for quest, key in dict.fromkeys((r.quest, r.when) for r in mod.battleAI)] +
             [dict(label=slot_name(t.quest, t.slot), when=t.when) for t in mod.techniques] +
@@ -242,6 +245,8 @@ def plan(active):
         for key, value in mod.get("effects", {}).items():
             claim(key, mod["id"])
             (player if key in PLAYER else gameplay)[key] = value
+        if mod.get("gameProgram"):
+            claim("main game WebAssembly program", mod["id"])
         if mod.get("camera"):
             player.update({"follow." + key: value for key, value in mod["camera"].items()})
         for rule in mod.get("rules", []):

@@ -724,6 +724,7 @@ static void advance(){
         };
         auto keys=reincomp::stories::sample(w,h,pos.x,pos.y,dt,gameKeys,mouseDown(0),press,held);
         keys.release=gameKeys && mouseUp(0);
+        keys.pointerHeld=gameKeys && mouseHeld(0);
         // Touchscreens need not emulate a mouse. Keep the first physical
         // contact for an entire gesture, even if a second finger lifts first.
         using namespace bunker::desktop_touch;
@@ -732,6 +733,7 @@ static void advance(){
             keys.x=finger.position.x;
             keys.y=finger.position.y;
             keys.click=finger.phase==Began;
+            keys.pointerHeld=finger.phase!=Ended && finger.phase!=Canceled;
             keys.release=finger.phase==Ended || finger.phase==Canceled;
             break;
         }
@@ -741,6 +743,8 @@ static void advance(){
         int x=buttons&XINPUT_GAMEPAD_DPAD_LEFT?-32767:buttons&XINPUT_GAMEPAD_DPAD_RIGHT?32767:pad.sThumbLX;
         int y=buttons&XINPUT_GAMEPAD_DPAD_UP?32767:buttons&XINPUT_GAMEPAD_DPAD_DOWN?-32767:pad.sThumbLY;
         remote.update(keys,gameKeys?x:0,gameKeys?y:0,buttons&XINPUT_GAMEPAD_A,buttons&XINPUT_GAMEPAD_B,buttons&XINPUT_GAMEPAD_X);
+        keys.gameButtons|=(buttons&XINPUT_GAMEPAD_Y?8u:0u)|(buttons&XINPUT_GAMEPAD_LEFT_SHOULDER?16u:0u)|
+                          (buttons&XINPUT_GAMEPAD_RIGHT_SHOULDER?32u:0u);
         storyCovered=story(&keys);
         if(storyCovered){pad={};padConnected=false;swipe={};touchpadClick=false;}
     }

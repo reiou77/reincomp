@@ -6,6 +6,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +27,12 @@ func checkServerHost(value string) (string, error) {
 	if strings.ContainsAny(host, "/:@?#[]\\ \t") {
 		return "", fmt.Errorf("Enter the server's host name or IPv4 address only, without http://, a port or a path.")
 	}
+	if address, pin, ok := strings.Cut(host, "~"); ok {
+		key, err := hex.DecodeString(pin)
+		if address == "" || err != nil || len(key) != 32 {
+			return "", fmt.Errorf("Use the host~public-key address from the multiplayer server.")
+		}
+	}
 	if host == "127.0.0.1" || host == "localhost" {
 		return "", nil
 	}
@@ -45,6 +52,7 @@ func checkServerPorts(host string, assetPort int) error {
 
 // serverAnswers is checkServerPorts with the time to wait for each port: the Server dialog's Check waits less.
 func serverAnswers(host string, assetPort int, wait time.Duration) error {
+	host, _, _ = strings.Cut(host, "~")
 	for _, port := range []int{assetPort - baseAssetPort + 8003, assetPort} {
 		connection, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(port)), wait)
 		if err != nil {

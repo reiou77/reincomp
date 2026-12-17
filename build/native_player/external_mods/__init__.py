@@ -11,7 +11,7 @@ import time
 import zipfile
 
 from .manifest import Manifest, MOBILE, PLATFORM
-from . import effects, fields, stages, stories, tables, updates, workshop
+from . import effects, fields, game, stages, stories, tables, updates, workshop
 
 ROOT = Path(__file__).parent
 MAX_MANIFEST = 1024 * 1024
@@ -66,6 +66,9 @@ def read_pack(folder, stage=None, *, platform=PLATFORM, existing=False):
         if total > MAX_PACK:
             raise ValueError("Mod assets exceed 256 MiB")
         with path.open("rb") as stream:
+            if name == mod.cameraProgram or (mod.gameProgram and name == mod.gameProgram.file):
+                fields.program(stream.read(512 * 1024 + 1))
+                stream.seek(0)
             if name in textures:
                 if path.stat().st_size > 8 * 1024 * 1024:
                     raise ValueError(f"Texture {name} exceeds 8 MiB")
@@ -294,6 +297,10 @@ def activate(tools, choices, platform=PLATFORM):
     index = stories.encode(active)
     maps = stages.prepare(tools, platform, active, current["active"])
     maps.extend(effects.files(after))
+    from web import config
+    program = next((cache / row["assets"][row["cameraProgram"]] for row in active if row.get("cameraProgram")), None)
+    maps.append((config.GAME_DB_PATH.parent / "camera-v1.wasm", program.read_bytes() if program else None))
+    maps.append((config.GAME_DB_PATH.parent / game.FILE, game.encode(active, cache)))
     maps.extend(workshop.derived(active))
     maps.extend(workshop.signed_in(active))
 

@@ -11,7 +11,7 @@ SHARED = ('controller_actions.c', 'battle_mods.c', 'free_cam.c')
 
 def add_player_support(folder):
     """Shared by the two desktop targets and the prepared phone source tree."""
-    for name in ('external-player.h', 'external-follow.h', 'external-inertia.h', 'external-follow.inc'):
+    for name in ('external-player.h', 'external-follow.h', 'external-inertia.h', 'external-follow.inc', 'external-program.h'):
         shutil.copy2(SOURCE/name, folder/name)
     for marker, patch in [('#include "external-follow.h"', 'external-player.patch'),
                           ('external_follow_pad(', 'external-stick.patch')]:
@@ -33,6 +33,8 @@ def stage_desktop(mobile, work):
                  'battle_mods.c', 'battle_mods_ui.c'):
         (work/name).write_text((mobile/name).read_text(encoding='utf-8'), encoding='utf-8', newline='\n')
     add_player_support(work)
+    camera = work/'free_cam.c'
+    camera.write_text('#define REINCOMP_CAMERA_VM 1\n' + camera.read_text(encoding='utf-8'), encoding='utf-8', newline='\n')
     # On desktop the managed boundary runs the original Update first. The
     # delegate's native pointer must be a registered guest callback address.
     battle = adapted_source(work, 'battle_mods', {

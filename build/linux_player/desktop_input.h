@@ -220,6 +220,10 @@ class LinuxDesktopInput {
             bool use=pad.connected && focused && !covered;
             storyController.update(keys,use?pad.lx:0,use?-int(pad.ly):0,use && pad.held[linux_pad::A],
                                    use && pad.held[linux_pad::B],use && pad.held[linux_pad::X]);
+            if(use)keys.gameButtons|=(pad.held[linux_pad::Y]?8u:0u)|(pad.held[linux_pad::LB]?16u:0u)|
+                                      (pad.held[linux_pad::RB]?32u:0u)|(pad.up?64u:0u)|(pad.down?128u:0u)|
+                                      (pad.left?256u:0u)|(pad.right?512u:0u);
+            keys.pointerHeld=focused && !covered && button;
             storyCovered=onStory(keys);
         }
         bool inactive=!focused || covered || storyCovered;

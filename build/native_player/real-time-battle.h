@@ -629,14 +629,15 @@ static bool configured() {
     if (!root) return false;
     const auto path=std::filesystem::path(root)/"server";
     tactics().load(local?path:std::filesystem::path{});
-    const auto player=external_read_player(local?_wfopen((path/"external-player.conf").c_str(),L"r"):nullptr);
+    const bool remote=std::getenv("REINCOMP_PLAY_REMOTE")!=nullptr;
+    const auto player=external_read_player((local||remote)?_wfopen((path/(remote?"remote-player.conf":"external-player.conf")).c_str(),L"r"):nullptr);
     std::ifstream config(path/"real_time_battles.conf");
 #else
     const auto root = std::getenv("REINCOMP_PLAYER_DATA");
     if (!root || !*root) return false;
     const auto path=std::string(root)+"/save/real_time_battles.conf";
     tactics().load(local?std::filesystem::path(path).parent_path():std::filesystem::path{});
-    const auto player=external_player(local?path.c_str():nullptr);
+    const auto player=external_player((local || std::getenv("REINCOMP_PLAY_REMOTE"))?path.c_str():nullptr);
     std::ifstream config(path);
 #endif
     if (tactics().scoped || tactics().techniques.enabled) return true;

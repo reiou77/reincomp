@@ -9,6 +9,35 @@ import (
 	"testing"
 )
 
+func TestPlayerLoginRetriesDeploy(t *testing.T) {
+	file, err := os.CreateTemp(t.TempDir(), "commands")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	w := &resourceWindow{input: file, deploy: make(chan struct{}), services: true, running: true}
+	w.launch("")
+	w.openPlayerLogin()
+	if w.deployed || !w.running || !w.services {
+		t.Fatal("pairing interrupted the forwarder")
+	}
+	select {
+	case <-w.deploy:
+		t.Fatal("player deployed before pairing")
+	default:
+	}
+	data, err := os.ReadFile(file.Name())
+	if err != nil || strings.TrimSpace(string(data)) != "program /" {
+		t.Fatalf("login page %q: %v", data, err)
+	}
+	w.launch("")
+	select {
+	case <-w.deploy:
+	default:
+		t.Fatal("could not deploy after pairing")
+	}
+}
+
 func TestNativeSetupImportsBeforeDeploy(t *testing.T) {
 	output := filepath.Join(t.TempDir(), "helper-commands")
 	pipe, err := os.Create(output)

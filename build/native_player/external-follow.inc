@@ -1,4 +1,7 @@
 // Included in the pinned camera driver after its Unity touch helpers.
+#if defined(BUNKER_REAL_TIME) || defined(REINCOMP_CAMERA_VM)
+#include "external-program.h"
+#endif
 static int follow_recenter;
 
 int external_follow_available(void) {
@@ -115,10 +118,25 @@ static void apply_profile(const FreeCamAnchor *actor) {
     if (by_touch && touch_state > 0) fly_by_touch(&input);
     if (refused) return;
     int reset = __atomic_exchange_n(&follow_recenter, 0, __ATOMIC_ACQ_REL);
-    if (profile.inertia)
-        external_motion_step(&profile_pose, &pose, &profile, actor, seconds, sticks,
+    ExternalPlayer cfg = profile;
+#if defined(BUNKER_REAL_TIME) || defined(REINCOMP_CAMERA_VM)
+    void **program = camera_program(settings_path, !profile_pose.placed);
+    CameraSample sample = {1, !!reset, seconds, actor->position[0], actor->position[1], actor->position[2], actor->yaw,
+                           input.look[0], input.look[1], sticks.lx, sticks.ly, sticks.rx, sticks.ry, (float)cfg.fov};
+    CameraCommand command;
+    if (camera_tick(program, &sample, &command)) {
+        reset = (int)command.recenter;
+        input.look[0] = command.look_x;
+        input.look[1] = command.look_y;
+        sticks.rx = command.rx;
+        sticks.ry = command.ry;
+        cfg.fov = (int)command.fov;
+    }
+#endif
+    if (cfg.inertia)
+        external_motion_step(&profile_pose, &pose, &cfg, actor, seconds, sticks,
                              input.look[0], input.look[1], reset, profile_cast, NULL);
     else
-        external_follow_step(&profile_pose, &pose, &profile, actor, seconds,
+        external_follow_step(&profile_pose, &pose, &cfg, actor, seconds,
                              input.look[0], input.look[1], reset, profile_clearance);
 }

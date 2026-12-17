@@ -66,6 +66,11 @@ def prepare(bunker):
     if not (app / "web/templates/base.html").is_file():
         raise ValueError("Run Bunker's scripts/prepare.py before adding External Mods")
 
+    # A checkout with the integrated manager owns these sources. Replacing
+    # generated files would invalidate the next Bunker preparation.
+    if (bunker / "overlays/server/mobile/multiplayer.go").is_file() and (cpp / "external-program.h").is_file():
+        return
+
     # iOS packages the same Python tree, then overlays ios/python. Install
     # only from the local start functions, never from a served create_app.
     prepare_input_bindings(app, mobile=bunker)
@@ -120,6 +125,25 @@ def prepare(bunker):
     # Chaquopy must extract manager.html for Jinja's FileSystemLoader.
     replace(bunker / "android/app/build.gradle", (
         "extractPackages 'web',", "extractPackages 'external_mods', 'web',"))
+
+    replace(cpp / "mobile_bindings.h",
+            ("    if (scope==CB_CAMERA) {\n", """    if (scope==CB_CAMERA) {
+#if defined(BUNKER_REAL_TIME) && (defined(__ANDROID__) || defined(__APPLE__))
+        extern void rein_game_buttons(unsigned) __attribute__((weak));
+        if (rein_game_buttons) rein_game_buttons(0);
+#endif
+"""),
+            ("    m->key_buttons=out & ~pad;", """#if defined(BUNKER_REAL_TIME) && (defined(__ANDROID__) || defined(__APPLE__))
+    extern void rein_game_buttons(unsigned) __attribute__((weak));
+    if (rein_game_buttons) {
+        unsigned game=out;
+        if(mb_key(m,'q'))game|=MB_BIT(PAD_BTN_LB);
+        if(mb_key(m,'f'))game|=MB_BIT(PAD_BTN_RB);
+        if(mb_key(m,'e'))game|=MB_BIT(PAD_BTN_A);
+        rein_game_buttons(scope==CB_FIELD ? game : 0);
+    }
+#endif
+    m->key_buttons=out & ~pad;"""))
 
     # Both ARM64 players call real_time_frame on Unity's EventSystem thread.
     # Keep the portable reader and renderer in the app, with no code loader.

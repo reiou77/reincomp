@@ -6,6 +6,7 @@ from typing import Literal, Union, get_args
 from pydantic.v1 import StrictBool, StrictFloat, StrictInt, StrictStr, conint, constr, root_validator
 
 from . import effects, encounters as chapter_format, fields as field_format
+from .game import GameProgram
 from .workshop import Campaign, Id, Label, Level, Model, Tactic, Technique, Text, Timer, Widget
 
 Scalar = Union[StrictBool, StrictInt, StrictStr]
@@ -220,6 +221,8 @@ class Manifest(Model):
     effects: dict[StrictStr, Union[Value, dict[StrictStr, Value]]] = {}
     rules: list[Union[Challenge, Grant]] = []
     camera: dict[StrictStr, Value] = {}
+    cameraProgram: StrictStr | None = None
+    gameProgram: GameProgram | None = None
     campaign: Campaign | None = None
     encounters: chapter_format.Chapter | None = None
     battleAI: list[Tactic] = []
@@ -252,7 +255,7 @@ class Manifest(Model):
         if self.bundles and not self.bundles.get(platform):
             raise ValueError(f"No replacement bundles for {platform}")
         if not (self.menu or self.stage or self.native or self.bundles.get(platform) or self.effects or self.rules
-                or self.camera or self.battleAI or self.techniques
+                or self.camera or self.gameProgram or self.battleAI or self.techniques
                 or any(not p.platforms or platform in p.platforms for p in self.patches)):
             raise ValueError("Supply a menu, patches, effects, rules, camera, tactics, techniques, bundles or plugin")
         if self.id in self.requires + self.conflicts:
@@ -341,6 +344,18 @@ class Manifest(Model):
                 files.add(filename(path, media[source]))
         chosen = self.variants.get(platform, {})
         result = {key: chosen.get(key, key) for key in media}
+        if self.gameProgram:
+            program = filename(self.gameProgram.file, (".wasm",))
+            if program == self.cameraProgram or program == getattr(self.stage, "program", None):
+                raise ValueError("Use a separate main game program")
+            files.add(program)
+            result[program] = program
+        if self.cameraProgram is not None:
+            if not self.camera:
+                raise ValueError("A cameraProgram needs a follow camera profile")
+            program = filename(self.cameraProgram, (".wasm",))
+            files.add(program)
+            result[program] = program
         if self.stage:
             data = filename(self.stage.file, (".stage",))
             files.add(data)
@@ -403,6 +418,10 @@ class Manifest(Model):
                         row[field][key] = values[cell["option"]]
             patches.append(row)
         extended = {}
+        if self.gameProgram:
+            extended["gameProgram"] = self.gameProgram.dict()
+        if self.cameraProgram:
+            extended["cameraProgram"] = self.cameraProgram
         menu = [m.dict(exclude=({"slot"} if m.slot == "both" else set()) |
                                (set() if m.direct else {"direct"})) for m in self.menu
                 if not m.when or values[m.when]]
