@@ -11,6 +11,7 @@
 #include "game.h"
 #include "json.h"
 #include "pad.h"
+#include "../../native_player/desktop-cursor.h"
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -58,6 +59,9 @@ static struct {
     Window parent;       // the game window the overlay is a child of
     gboolean trapped;    // X errors on windows the game's took with it are not this program's end
     guint pointer;       // watching for a click on the game while a page has the keyboard
+    gboolean hide_ring, keep_ring, remote_profile, cursor_loaded;
+    unsigned cursor_revision;
+    GdkCursor *cursor;
     gboolean pressed;    // the button was down at the last look
 } g;
 
@@ -566,6 +570,52 @@ static void toggle(void) {
 
 // --- following the game's window ---
 
+// Only change the Unity client. The WebKit children retain their own text
+// and link pointers. Unity may restore its arrow on focus changes.
+static void apply_pointer(void) {
+    if (!g.window) return;
+    GdkDisplay *display = gdk_display_get_default();
+    gdk_x11_display_error_trap_push(display);
+    if (g.cursor) XDefineCursor(g.x, g.window, gdk_x11_cursor_get_xcursor(g.cursor));
+    else XUndefineCursor(g.x, g.window);
+    gdk_x11_display_error_trap_pop_ignored(display);
+    XFlush(g.x);
+}
+
+static void cursor_settings(unsigned revision, gboolean remote, gboolean hidden, gboolean always) {
+    g.hide_ring = hidden;
+    g.keep_ring = always;
+    if (hidden && g.ring) gtk_widget_hide(g.ring);
+    if (g.cursor_loaded && revision == g.cursor_revision && remote == g.remote_profile) return;
+    g.cursor_loaded = TRUE;
+    g.cursor_revision = revision;
+    g.remote_profile = remote;
+    char *path = g_build_filename(g.data, remote ? "remote/pods" : "pods", "controller.conf", NULL);
+    FILE *file = fopen(path, "rb");
+    g_free(path);
+    GdkCursor *fresh = NULL;
+    if (file) {
+        DesktopPointer *p = g_new(DesktopPointer, 1);
+        if (pointer_read(file, p)) {
+            GdkPixbuf *source = gdk_pixbuf_new_from_data(p->rgba, GDK_COLORSPACE_RGB, TRUE, 8,
+                POINTER_SIDE, POINTER_SIDE, POINTER_SIDE * 4, NULL, NULL);
+            GdkPixbuf *scaled = gdk_pixbuf_scale_simple(source, p->size, p->size, GDK_INTERP_BILINEAR);
+            if (scaled) {
+                fresh = gdk_cursor_new_from_pixbuf(gdk_display_get_default(), scaled,
+                    p->x * p->size / POINTER_SIDE, p->y * p->size / POINTER_SIDE);
+                g_object_unref(scaled);
+            }
+            g_object_unref(source);
+        }
+        g_free(p);
+        fclose(file);
+    }
+    const gboolean replace = g.cursor || fresh;
+    g_clear_object(&g.cursor);
+    g.cursor = fresh;
+    if (replace) apply_pointer();
+}
+
 static gboolean find_tick(gpointer unused);
 static void detach(void) {
     if (!g.window) return;
@@ -602,6 +652,7 @@ static GdkFilterReturn x_event(GdkXEvent *native, GdkEvent *event, gpointer unus
 // window nothing, so the window is also looked at now and then.
 static gboolean track_tick(gpointer unused) {
     if (g.window) follow();
+    if (g.cursor) apply_pointer();
     if (g.window) return G_SOURCE_CONTINUE;
     g.tracker = 0;
     return G_SOURCE_REMOVE;
@@ -619,6 +670,7 @@ static void attach(Window window) {
     }
     fprintf(stderr, "Bunker view: game window 0x%lx, %dx%d at %d,%d\n", (unsigned long)window, g.gw, g.gh, g.gx, g.gy);
     if (g.overlay || g.pane || g_hash_table_size(g.pages)) ensure_overlay();
+    if (g.cursor) apply_pointer();
     if (!g.tracker) g.tracker = g_timeout_add(250, track_tick, NULL);
     if (g.attached) g.attached();
     update();
@@ -648,7 +700,11 @@ static gboolean find_tick(gpointer unused) {
 
 void game_player(unsigned long pid) {
     if (!g.x || !pid) return;
-    if ((pid_t)pid != g.pid) forget_pages();
+    if ((pid_t)pid != g.pid) {
+        forget_pages();
+        g_clear_object(&g.cursor);
+        g.cursor_loaded = g.hide_ring = g.keep_ring = FALSE;
+    }
     g.pid = (pid_t)pid;
     g.window = None;
     g.viewable = FALSE;
@@ -870,9 +926,10 @@ static gboolean pads_tick(gpointer unused) {
         if (step.move) view_pointer(g.pane, VIEW_MOVE, step.x, step.y, 0);
         if (step.release) view_pointer(g.pane, VIEW_RELEASE, step.x, step.y, 0);
         if (step.scroll) view_pointer(g.pane, VIEW_SCROLL, step.x, step.y, step.scroll);
-        ring |= step.ring;
+        const gboolean show = !g.hide_ring && (step.ring || (g.keep_ring && pads.cursor.placed));
+        ring |= show;
         close_pane = step.close;
-        if (step.ring) show_ring((int)step.x, (int)step.y);
+        if (show) show_ring((int)step.x, (int)step.y);
     }
     if (close_pane) {
         view_show(g.pane, FALSE);  // closes the devices and removes this timer
@@ -887,7 +944,7 @@ static gboolean pads_tick(gpointer unused) {
 // the pane's own ring is the one shown.
 static void play_ring(int x, int y, int alpha) {
     if (g.pane && g.pane->visible) return;
-    g.play_ring = alpha > 0 && g.window && g.viewable;
+    g.play_ring = !g.hide_ring && alpha > 0 && g.window && g.viewable;
     if (!g.play_ring) {
         if (g.ring) gtk_widget_hide(g.ring);
         return;
@@ -919,6 +976,11 @@ static void game_line(const char *line) {
     else if (g_str_has_prefix(line, "screen ")) {
         int w = 0, h = 0;
         if (sscanf(line + 7, "%d %d", &w, &h) == 2 && w > 0 && h > 0) {g.screen_w = w; g.screen_h = h;}
+    } else if (g_str_has_prefix(line, "cursor ")) {
+        unsigned revision;
+        char profile[8], mode[8];
+        if (sscanf(line + 7, "%u %7s %7s", &revision, profile, mode) == 3)
+            cursor_settings(revision, !strcmp(profile, "remote"), !strcmp(mode, "hidden"), !strcmp(mode, "always"));
     } else if (g_str_has_prefix(line, "page ")) page_command(line + 5);
     else if (g_str_has_prefix(line, "ring ")) {
         int x = 0, y = 0, alpha = 0;

@@ -8,8 +8,10 @@
 #include "window-size.h"
 #include "hdr-output.h"
 #include "scene-shadows.h"
+#include "mouse-cursor.h"
 
 namespace player_window {
+static mouse_cursor::Pointer pointer;
 static std::unique_ptr<bunker::windows::BunkerView> bunker;
 static std::atomic<HWND> attached;
 static std::atomic<HHOOK> setupHook;
@@ -73,10 +75,8 @@ static LRESULT CALLBACK events(HWND window,UINT message,WPARAM w,LPARAM l,UINT_P
         return result;
     }
     if(message==WM_SETCURSOR && reinterpret_cast<HWND>(w)==window && LOWORD(l)==HTCLIENT){
-        // Use the user's Windows pointer over the game. Let WebView2 and the
-        // non-client frame choose their own link, text and resize cursors.
-        static const HCURSOR arrow=LoadCursor(nullptr,IDC_ARROW);
-        if(arrow){SetCursor(arrow);return TRUE;}
+        // Leave link, text and resize cursors to WebView2 and the frame.
+        if(auto cursor=pointer.get(window)){SetCursor(cursor);return TRUE;}
     }
     if ((message==WM_EXITSIZEMOVE || message==WM_CLOSE) && fullscreen.mode==Mode::Windowed && !launcherWindow()){
         if (const auto *data=_wgetenv(L"REINCOMP_PLAYER_DATA")) window_size::save(window,data);
@@ -182,6 +182,7 @@ static LRESULT CALLBACK events(HWND window,UINT message,WPARAM w,LPARAM l,UINT_P
         }
     }
     if(message==WM_NCDESTROY){
+        pointer.reset(LoadCursor(nullptr,IDC_ARROW));
         fullscreen.release();
         RemoveWindowSubclass(window,events,id);
         game_pages::pages.clear();
@@ -189,7 +190,10 @@ static LRESULT CALLBACK events(HWND window,UINT message,WPARAM w,LPARAM l,UINT_P
         attached=nullptr;
         fullscreen={};
     }
-    return handled?0:DefSubclassProc(window,message,w,l);
+    const auto result=handled?0:DefSubclassProc(window,message,w,l);
+    if(message==WM_MOUSEMOVE && !handled && !(bunker && bunker->IsVisible()))
+        pointer.afterMove(window,l);
+    return result;
 }
 static void attach(HWND window){
     if(!SetWindowSubclass(window,events,1,0))return;

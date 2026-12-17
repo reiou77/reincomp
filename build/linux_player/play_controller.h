@@ -222,6 +222,7 @@ class Controller {
         hadSettings=exists;
         seenSettings=info.st_mtim;
         settingsSize=info.st_size;
+        ++settingsRevision;
         std::string text;
         if (exists) if (auto file=std::fopen(settingsPath.c_str(),"rb")) {
             char buffer[4096];
@@ -231,7 +232,7 @@ class Controller {
         float values[6]{1,1,1,1,1,1};
         cb_parse(&bindings,text.c_str());
         core.settings(text.c_str(),values);
-        tuning={values[0],values[1],values[2]!=0,values[3]!=0,values[4]!=0,values[5]!=0};
+        tuning={values[0],values[1],values[2]!=0,values[3]!=0,values[4]!=0,values[5]!=0,desktop_pad::hiddenRing(text)};
     }
     off_t settingsSize=0;
 public:
@@ -242,6 +243,7 @@ public:
     int keyCode(int code) const { return cb_key(&bindings,scope,code); }
     bunker::battle::Controls *combat=nullptr;
     std::string settingsPath;  // <player data>/pods/controller.conf, which Pod Programs' Controller page writes
+    unsigned settingsRevision=0;
 
     const desktop_pad::Tuning &settings() const { return tuning; }
     // What the game is told of Escape for edge (0 held, 1 pressed, 2 released): 0 or 1, or -1 for Unity's own answer.
@@ -325,7 +327,7 @@ public:
         aim.x*=tuning.cursor; aim.y*=tuning.cursor;
         int alpha=0;
         const Point at=connected && game ? cursor.update(aim,mouseInput,held[A],f,tuning.fade,alpha) : f.mouse;
-        if (alpha) {
+        if (alpha && !tuning.hidden) {
             out.ringX=int(std::lround(cursor.at.x*f.w));
             out.ringY=int(std::lround(cursor.at.y*f.h));
             out.ringAlpha=alpha;

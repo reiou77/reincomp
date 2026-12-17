@@ -1,0 +1,92 @@
+diff --git a/android_controller.py b/android_controller.py
+--- a/android_controller.py
++++ b/android_controller.py
+@@ -8,4 +8,5 @@
+ 
+ import json
++import desktop_cursor
+ import input_bindings
+ import os
+@@ -139,12 +140,16 @@
+         key, _, value = line.partition("=")
+         key, value = key.strip(), value.strip()
+-        if key in OPTIONS and value in dict(OPTIONS[key]):
++        if key in OPTIONS and (value in dict(OPTIONS[key]) or (key == "ring_fade" and value == "hidden")):
+             settings[key] = value
+     return settings
+ 
+ 
+-def write_settings(path=None, *, bindings=None, device="android", **choices):
++def write_settings(path=None, *, bindings=None, pointer=None, device="android", **choices):
+     settings = dict(DEFAULTS)
++    desktop = device in ("windows", "linux")
+     for key, value in choices.items():
++        if desktop and key == "ring_fade" and value == "hidden":
++            settings[key] = value
++            continue
+         if key not in OPTIONS or value not in dict(OPTIONS[key]):
+             raise ValueError(bunker_text.t("pods.controller.unknown_setting"))
+@@ -153,4 +158,6 @@
+     from tempfile import NamedTemporaryFile
+     text = "".join(f"{key}={settings[key]}\n" for key in OPTIONS) + input_bindings.serialize(path, bindings, device)
++    if desktop:
++        text += desktop_cursor.serialize(path, pointer)
+     with NamedTemporaryFile(dir=path.parent, delete=False) as pending:
+         try:
+@@ -225,5 +232,5 @@
+     real_time = bool(real_time_controls(request)) and read_switch(real_time_path())
+     return templates.TemplateResponse(request, "controller.html", {
+-        **page(pad, read_settings(), *desktop(request)),
++        **page(pad, read_settings(), *desktop(request)), "pointer": desktop_cursor.read(conf_path()),
+         "bindings": input_bindings.editor(conf_path(), device(request)), "message": message, "error": error, "real_time": real_time})
+ 
+@@ -231,8 +238,8 @@
+ @router.post("/controller")
+ def save(request: Request, pad: str = Form("xbox"), cursor_speed: str = Form("normal"), dead_zone: str = Form("normal"), direct_buttons: str = Form("on"),
+-         walk_toggle: str = Form("on"), touchpad: str = Form("on"), ring_fade: str = Form("on"), bindings: str | None = Form(None)):
++         walk_toggle: str = Form("on"), touchpad: str = Form("on"), ring_fade: str = Form("on"), bindings: str | None = Form(None), pointer: str | None = Form(None)):
+     desktop(request)
+     try:
+-        write_settings(bindings=bindings, device=device(request), cursor_speed=cursor_speed, dead_zone=dead_zone, direct_buttons=direct_buttons, walk_toggle=walk_toggle,
++        write_settings(bindings=bindings, pointer=pointer, device=device(request), cursor_speed=cursor_speed, dead_zone=dead_zone, direct_buttons=direct_buttons, walk_toggle=walk_toggle,
+                        touchpad=touchpad, ring_fade=ring_fade)
+     except Exception as exc:
+diff --git a/android_platforms.py b/android_platforms.py
+--- a/android_platforms.py
++++ b/android_platforms.py
+@@ -203,4 +203,5 @@
+     return android_controller.templates.TemplateResponse(request, "controller.html", {
+         **page, "platform": platform, "platforms": names().items(), "message": message, "error": error,
++        "pointer": android_controller.desktop_cursor.read(folder(platform) / "controller.conf"),
+         "bindings": android_controller.input_bindings.editor(folder(platform) / "controller.conf", platform)})
+ 
+@@ -209,5 +210,5 @@
+ def controller_save(platform: str = Form(...), pad: str = Form("xbox"), cursor_speed: str = Form("normal"),
+                     dead_zone: str = Form("normal"), direct_buttons: str = Form("on"), walk_toggle: str = Form("on"),
+-                    touchpad: str = Form("on"), ring_fade: str = Form("on"), bindings: str | None = Form(None)):
++                    touchpad: str = Form("on"), ring_fade: str = Form("on"), bindings: str | None = Form(None), pointer: str | None = Form(None)):
+     pad = pad if pad in android_controller.PADS else "xbox"
+     if platform not in PLATFORMS:
+@@ -215,5 +216,5 @@
+     try:
+         folder(platform).mkdir(parents=True, exist_ok=True)
+-        android_controller.write_settings(folder(platform) / "controller.conf", bindings=bindings, device=platform, cursor_speed=cursor_speed, dead_zone=dead_zone,
++        android_controller.write_settings(folder(platform) / "controller.conf", bindings=bindings, pointer=pointer, device=platform, cursor_speed=cursor_speed, dead_zone=dead_zone,
+                                           direct_buttons=direct_buttons, walk_toggle=walk_toggle, touchpad=touchpad, ring_fade=ring_fade)
+     except Exception as exc:
+diff --git a/web/templates/controller.html b/web/templates/controller.html
+--- a/web/templates/controller.html
++++ b/web/templates/controller.html
+@@ -158,5 +158,5 @@
+   <h2 class="bracket-header" data-toc>{{ t("pods.controller.settings") }}</h2>
+   <div class="panel">
+-    {% for key, label, explanation, values in options %}<div class="setting">
++    {% for key, label, explanation, values in options if not keys or key != "ring_fade" %}<div class="setting">
+       <label for="{{ key }}">{{ t(label) }}{{ info(t(explanation) ~ (" " ~ t("pods.controller.setting.direct_buttons_keys") if keys and key == "direct_buttons" else "")) }}</label>
+       <select name="{{ key }}" id="{{ key }}">{% for value, title in values %}<option value="{{ value }}"{% if settings[key] == value %} selected{% endif %}>{{ t(title) }}</option>{% endfor %}</select>
+@@ -164,4 +164,5 @@
+     {% endfor %}
+   </div>
++  {% if keys %}{% include "desktop-cursor.html" %}{% endif %}
+   <div class="actions"><button type="submit">{{ t("common.save") }}</button></div>
+ </form>

@@ -35,6 +35,11 @@ class DesktopAssets(unittest.TestCase):
             for _ in range(2):
                 native_release.prepare_desktop_app(app)
             self.assertTrue((app / "input_bindings.py").is_file())
+            self.assertTrue((app / "desktop_cursor.py").is_file())
+            controller = (app / "web/templates/controller.html").read_text(encoding="utf-8")
+            self.assertEqual(controller.count('include "desktop-cursor.html"'), 1)
+            for ext in ("js", "css"):
+                self.assertTrue((app / "web/static" / ext / f"desktop-cursor.{ext}").is_file())
             self.assertIn("binding-picker", (app / "web/static/js/controls.js").read_text(encoding="utf-8"))
             for _ in range(2):
                 native_release.add_mod_pages(app)

@@ -1,0 +1,51 @@
+<link rel="stylesheet" href="{{ static_prefix }}/static/css/desktop-cursor.css">
+<script defer src="{{ static_prefix }}/static/js/desktop-cursor.js"></script>
+<section class="cursor-settings" aria-label="Cursor">
+  <h3 class="bracket-header">Cursor</h3>
+  <div class="panel">
+    <div class="setting">
+      <label for="ring_fade">Controller ring{{ info("Hidden keeps right-stick aiming and the usual one-second delay before A or Cross confirms. Always visible keeps A or Cross pointing at the selected position.") }}</label>
+      <select id="ring_fade" name="ring_fade">
+        {% for value, label in [("on", "Auto-fade"), ("off", "Always visible"), ("hidden", "Hidden")] %}
+        <option value="{{ value }}"{% if settings.ring_fade == value %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="setting">
+      <label for="pointer-mode">Mouse cursor{{ info("Applies inside the game. Bunker menus and window borders keep their standard pointers.") }}</label>
+      <select id="pointer-mode">
+        <option value="system">System</option>
+        <option value="custom">Custom</option>
+      </select>
+    </div>
+    <input type="hidden" name="pointer" value="{{ pointer|default('system') }}">
+    <div id="pointer-editor" hidden>
+      <div class="setting">
+        <label for="pointer-file">Cursor image</label>
+        <div class="pointer-picker">
+          <span id="pointer-pick-label">Choose image</span>
+          <input type="file" id="pointer-file" aria-labelledby="pointer-pick-label"
+                 accept=".png{% if bindings.platform == 'windows' %},.cur{% endif %}">
+        </div>
+      </div>
+      <div class="setting">
+        <label for="pointer-size">Size · <output for="pointer-size"></output></label>
+        <input id="pointer-size" type="range" min="16" max="96" value="32">
+      </div>
+      <div class="pointer-preview">
+        <div>
+          <label for="pointer-target">Click point</label>
+          <p id="pointer-help">Choose the tip on the image or use the arrow keys.</p>
+          <output id="pointer-coords" for="pointer-target"></output>
+        </div>
+        <canvas id="pointer-target" width="192" height="192" tabindex="0" aria-label="Set click point" aria-describedby="pointer-help"></canvas>
+        <div id="pointer-test" aria-label="Actual size preview">
+          <canvas width="96" height="96"></canvas>
+          <span>Try here</span>
+        </div>
+      </div>
+      <p id="pointer-message" role="status"></p>
+      <button type="button" class="p-outline" id="pointer-reset">Reset mouse cursor</button>
+    </div>
+  </div>
+</section>

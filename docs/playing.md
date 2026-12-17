@@ -58,7 +58,7 @@ Xbox and PlayStation show different names for the same controller buttons. **Bas
 - Mouse or touch: tap and drag.
 - Move with WASD, the arrow keys, the left stick or the D-pad. Hold Left Shift to walk, or toggle walking with Tab or a left-stick click (L3). A gentle stick tilt also gives you fine movement.
 - Press R, Xbox X or PlayStation Square to toggle field auto-run when the Auto button is available.
-- Aim with the right stick or swipe the DualSense touchpad with one finger. The controller ring fades after one second and hides as soon as you use the mouse.
+- Aim with the right stick or swipe the DualSense touchpad with one finger. By default the controller ring fades after one second and hides as soon as you use the mouse.
 - Press A, Cross or the DualSense touchpad to tap at the controller ring’s position. Esc, Mouse Back, B or Circle goes back. Space, Y or Triangle skips.
 - On Windows and Linux, the controller also acts straight on the screen the game shows, and each of these has a key. Bunker → Pod Programs → Controller shows them with pictures and holds the settings.
   - Field: Menu (PlayStation Create) or M opens and closes the game’s menu. Once the ring has been still for a second, A or Enter uses the mark over something to examine, enter or talk to, and answers Yes where the game asks.
@@ -73,6 +73,16 @@ Xbox and PlayStation show different names for the same controller buttons. **Bas
 - Alt+Enter toggles fullscreen. Ctrl+B, Xbox View (Select/Back), or PlayStation Options opens the Bunker launcher. Press it again to return to the game.
   - **Bunker on Windows** – Press the D-pad to highlight a control, then move between controls with the D-pad. Press A or Cross to select, and B or Circle to dismiss a dialog or go back. Use left and right on sliders and drop-downs to change the value.
   - Move the right stick to switch back to the pointer. A or Cross taps or drags, and the left stick scrolls under the pointer.
+
+## Cursor
+
+On Windows and Linux, open **Bunker → Pod Programs → Controller → Settings → Cursor** and select **Save** after making changes.
+
+- **Controller ring** defaults to **Auto-fade**. **Hidden** turns off the ring during play and in Bunker. Aiming and tapping still work, and A or Cross can confirm after a second at rest. **Always visible** keeps the ring on screen after aiming and makes A or Cross tap there until you switch to the mouse.
+- **Mouse cursor** defaults to **System**. Choose **Custom** to import a PNG on either platform or a CUR on Windows. Images can be up to 4 MB and PNGs up to 2048 × 2048 pixels. Use a transparent background for the best result.
+- Choose a size from 16 to 96 pixels. Click the enlarged preview to set the click point, use the arrow keys to fine-tune it and move the mouse over **Try here** to test it. Saving keeps a copy of the active pointer with your controls. **Reset mouse cursor** restores the system pointer when saved.
+
+The mouse cursor applies to the game area. Bunker menus and window borders use their usual pointers.
 
 ## Display
 

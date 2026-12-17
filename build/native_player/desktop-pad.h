@@ -1,4 +1,5 @@
 #pragma once
+#include <string_view>
 // What the input side (EngineCalls.dll) and the game side (GameAssembly.dll) agree on for the
 // controller's direct buttons. The numbers are Bunker's controller_rules.h, checked where
 // GameAssembly.dll includes both (native-frame-log.h).
@@ -12,5 +13,17 @@ enum { HostBack=0x40 };
 enum { RingPlace=0x100, CanConfirm=0x200, Popover=0x400 };
 enum Screen { Field, Battle, Menus };
 // tools/controller.conf as Pod Programs' Controller page writes it.
-struct Tuning { float cursor=1, dead=1; bool direct=true, walk=true, touchpad=true, fade=true; };
+struct Tuning { float cursor=1, dead=1; bool direct=true, walk=true, touchpad=true, fade=true, hidden=false; };
+// Older controller rules ignore "hidden" and keep their auto-fade timing.
+// The desktop overlay can suppress drawing without changing targeting.
+inline bool hiddenRing(std::string_view text) {
+    constexpr std::string_view setting="ring_fade=hidden";
+    while (!text.empty()) {
+        const auto end=text.find_first_of("\r\n");
+        if (text.substr(0,end)==setting) return true;
+        if (end==text.npos) break;
+        text.remove_prefix(end+1);
+    }
+    return false;
+}
 }

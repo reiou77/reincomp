@@ -181,6 +181,7 @@ def prepare_desktop_app(app):
             env={**os.environ, 'GIT_CEILING_DIRECTORIES': str(app.resolve().parent)})
         shutil.copyfile(NATIVE/'pod_static.py', app/'pod_static.py')
     prepare_input_bindings(app)
+    prepare_desktop_cursor(app)
     prepare_story_challenges(app)
     summons = NATIVE/'summons'
     picker = [app/'android_content.py', app/'bunker_content.py',
@@ -190,6 +191,18 @@ def prepare_desktop_app(app):
             for original, patched in patched_sources(picker, summons/'picker.patch', Path(scratch)).items():
                 shutil.copyfile(patched, original)
     shutil.copyfile(summons/'japanese.json', app/'desktop_japanese.json')
+
+
+def prepare_desktop_cursor(app):
+    """Add the PC-only settings after the shared controller editor is present."""
+    if 'import desktop_cursor' not in (app/'android_controller.py').read_text(encoding='utf-8'):
+        run('git', '-c', 'core.autocrlf=false', 'apply', '--no-index', '--ignore-space-change',
+            NATIVE/'desktop-cursor.patch', cwd=app,
+            env={**os.environ, 'GIT_CEILING_DIRECTORIES': str(app.resolve().parent)})
+    shutil.copy2(NATIVE/'desktop_cursor.py', app)
+    shutil.copy2(NATIVE/'desktop-cursor.html', app/'web/templates')
+    for ext in ('js', 'css'):
+        shutil.copy2(NATIVE/f'desktop-cursor.{ext}', app/'web/static'/ext)
 
 
 def prepare_windows_pod_files(pods, bunker, offline=False):

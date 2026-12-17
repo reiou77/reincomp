@@ -58,7 +58,7 @@ int main() {
     input.attach(&pane); input.padSource=[]{return pad;};
     int handoffs=0;
     input.onBunkerOpen=[&]{++handoffs;};
-    ++number; mouse=false; assert(touches()==0 && pane.sent==std::vector<std::string>{"screen 960 540"});
+    ++number; mouse=false; assert(touches()==0 && pane.sent==std::vector<std::string>({"screen 960 540","cursor 0 local auto"}));
     pane.sent.clear();
     ++number; control=letter=true; assert(touches()==0 && pane.sent==std::vector<std::string>{"toggle"});
     ++number; assert(touches()==0 && pane.sent.size()==1 && handoffs==0);

@@ -439,6 +439,12 @@ def main():
     tell("ring 800 450 255")
     check("ring: the game's controller ring shows over the game where the game says",
           wait(lambda: pixel(cx + 12, cy, "play-ring") == "#ffffff" and pixel(cx, cy) == GAME, 10), (pixel(cx + 12, cy), pixel(cx, cy)))
+    tell("cursor 1 local hidden")
+    tell("ring 800 450 255")
+    check("ring: hidden also clears a ring already on screen", wait(lambda: pixel(cx + 12, cy) == GAME, 10))
+    tell("cursor 2 local auto")
+    tell("ring 800 450 255")
+    check("ring: switching back restores drawing", wait(lambda: pixel(cx + 12, cy) == "#ffffff", 10))
     tell("ring 0 0 0")
     check("ring: and hides when the game says so", wait(lambda: pixel(cx + 12, cy) == GAME, 10), pixel(cx + 12, cy))
     sh("xdotool", "windowactivate", "--sync", str(game_window))

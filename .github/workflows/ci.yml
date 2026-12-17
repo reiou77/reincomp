@@ -100,6 +100,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./desktop-input.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/mouse-cursor.cpp -lgdi32 -o mouse-cursor.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./mouse-cursor.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $compiler -std=c++17 -O2 -static -DREINCOMP_BUNKER_MODULES -DREINCOMP_VIEW_REVISION=1 build/native_player/tests/bunker-view.cpp host/bunker_view.cpp -lole32 -luuid -lshell32 -o bunker-view.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./bunker-view.exe

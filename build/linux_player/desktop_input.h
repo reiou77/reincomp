@@ -50,6 +50,8 @@ class LinuxDesktopInput {
     bool chordHeld=false,covered=false,storyCovered=false;
     reincomp::stories::Controller storyController;
     int padButton=-1,padChecked=0,screenSent=0;
+    unsigned cursorRevision=0;
+    bool remoteProfile=false;
     bool padBack=false,lastBack=false,walkTurn=false;
     int ring[3]{-1,-1,0};
     free_cam_controls::Controls camera;
@@ -101,6 +103,14 @@ class LinuxDesktopInput {
     }
     // The controller's ring over the game, drawn by the window: Unity pixels from the top left.
     void showRing(const play_controller::Output &out) {
+        // The GTK helper owns both the X11 pointer and the pane's own ring.
+        // Send a revision, never a file path or an image over the view socket.
+        if (view && (cursorRevision!=play.settingsRevision || screenSent==120)) {
+            const auto &t=play.settings();
+            const std::string mode=t.hidden ? "hidden" : t.fade ? "auto" : "always";
+            if (view->send("cursor "+std::to_string(play.settingsRevision)+(remoteProfile ? " remote " : " local ")+mode))
+                cursorRevision=play.settingsRevision;
+        }
         const int next[3]{out.ringX,out.ringY,out.ringAlpha};
         if (!view || (next[2]==0 && ring[2]==0) || (next[0]==ring[0] && next[1]==ring[1] && next[2]==ring[2])) return;
         if (view->send("ring "+std::to_string(next[0])+" "+std::to_string(next[1])+" "+std::to_string(next[2])))
@@ -325,7 +335,10 @@ public:
     LinuxDesktopInput() {
         if (const char *data=std::getenv("REINCOMP_PLAYER_DATA")) play.settingsPath=std::string(data)+"/pods/controller.conf";
         // The launcher names another file with a Bunker server on another computer.
-        if (const char *file=std::getenv("REINCOMP_CONTROLLER_CONF")) play.settingsPath=file;
+        if (const char *file=std::getenv("REINCOMP_CONTROLLER_CONF")) {
+            play.settingsPath=file;
+            remoteProfile=true;
+        }
     }
     void attach(BunkerViewPort *port) { view=port; }
     bool bunkerCovers() const { return covered; }

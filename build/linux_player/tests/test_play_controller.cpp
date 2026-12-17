@@ -259,9 +259,22 @@ void fadeOff() {
     CHECK(requests.empty() && out.tap);
     r.pad.held[A]=false;
     // A change to the file applies within a second.
+    if (auto file=std::fopen(r.c.settingsPath.c_str(),"w")) { std::fputs("ring_fade=hidden\n",file); std::fclose(file); }
+    out=r.step(1.5);
+    CHECK(!out.ringAlpha && r.c.settings().hidden && r.c.settings().fade);
+    r.pad.rx=32000; out=r.step(.1); r.pad.rx=0;
+    CHECK(!out.ringAlpha);
+    r.pad.held[A]=true; out=r.step();
+    CHECK(out.tap && out.at.x>640 && !out.ringAlpha);
+    r.pad.held[A]=false; r.step(1.1);
+    r.pad.held[A]=true; out=r.step();
+    CHECK(!out.tap && requests==std::vector<int>{desktop_pad::A});
+    r.pad.held[A]=false;
+    shown.screen=desktop_pad::Battle; shown.park=1; shown.park_x=.5f; shown.park_y=.2f;
+    CHECK(!r.step().ringAlpha);
     if (auto file=std::fopen(r.c.settingsPath.c_str(),"w")) { std::fputs("ring_fade=on\n",file); std::fclose(file); }
     r.step(1.5);
-    CHECK(r.c.settings().fade);
+    CHECK(r.c.settings().fade && !r.c.settings().hidden);
     unlink(r.c.settingsPath.c_str());
     rmdir(folder);
 }

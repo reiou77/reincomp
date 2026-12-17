@@ -214,7 +214,7 @@ static void loadTuning(){
     float values[6]{1,1,1,1,1,1};
     cb_parse(&bindings,text.c_str());
     padLink.settings(text.c_str(),values);
-    tuning={values[0],values[1],values[2]!=0,values[3]!=0,values[4]!=0,values[5]!=0};
+    tuning={values[0],values[1],values[2]!=0,values[3]!=0,values[4]!=0,values[5]!=0,desktop_pad::hiddenRing(text)};
 }
 static bool skipRequested, autoRunRequested;
 // A button held while focus returns or a controller reconnects is not a new press.
@@ -555,7 +555,7 @@ struct ControllerCursor {
         }
         if(aiming || showing){
             const auto elapsed=now-lastAim;
-            const BYTE alpha=mouseInput?0:!tuning.fade || elapsed<800?255:elapsed>=1000?0:BYTE((1000-elapsed)*255/200);
+            const BYTE alpha=mouseInput || tuning.hidden?0:!tuning.fade || elapsed<800?255:elapsed>=1000?0:BYTE((1000-elapsed)*255/200);
             showing=controller_cursor::display(game,client,alpha);
         }
         return {client.x*w/cw,(bounds.bottom-1-client.y)*h/ch};
