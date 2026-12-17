@@ -22,6 +22,7 @@ struct View {
     GtkWidget *widget;
     Profile *profile;
     gboolean pane, visible, loaded, waiting, failed, external;
+    gboolean software;          // this view already has compositing and WebGL disabled
     gboolean plain_errors;      // page: a failed load leaves the view as it is, for the game to answer
     guint timer, redraw, redraws;
     guint status;               // HTTP status of the document being loaded
@@ -34,6 +35,7 @@ struct View {
     gpointer user;
 };
 
+void view_init_renderer(void);
 Profile *profile_open(const char *folder);
 
 View *view_new_page(Profile *profile, ViewEvent event, ViewToggle toggle, gpointer user);

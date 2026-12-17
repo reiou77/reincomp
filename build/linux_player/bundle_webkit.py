@@ -35,12 +35,14 @@ RELOCATED = b"././/lib/x86_64-linux-gnu/webkit2gtk-4.1"
 # Libraries the desktop must provide itself. The C library and the graphics drivers
 # belong to the machine, and what those drivers load must be the machine's copy too:
 # a driver built against a newer libX11 or libwayland-client does not start with an older one.
+# libGLESv2 uses fixed slots in its own build of libGLdispatch. Mixing Ubuntu's
+# wrapper with a different host table can abort WebKit at glViewport (#30).
 # (The other Wayland libraries are only there because GTK names them; Mesa alone does not install them.)
 # Fonts are read with the desktop's own fontconfig, FreeType and HarfBuzz, which follow
 # its configuration, and sound goes through its PulseAudio client or ALSA.
 HOST = re.compile(r"""^(
     ld-linux-x86-64 | libc | libm | libdl | libpthread | librt | libresolv | libutil | libanl | libnss_.* |
-    libGL | libEGL | libGLX | libGLdispatch | libOpenGL | libdrm | libgbm | libglapi |
+    libGL | libEGL | libGLESv[12](_CM)? | libGLX | libGLdispatch | libOpenGL | libdrm | libgbm | libglapi |
     libX11 | libX11-xcb | libxcb.* | libXau | libXdmcp | libXext | libXfixes | libXxf86vm | libxshmfence |
     libwayland-client | libffi | libexpat | libz | libzstd | libstdc\+\+ | libgcc_s |
     libfontconfig | libfreetype | libharfbuzz | libfribidi | libasound
@@ -152,11 +154,6 @@ def main():
     # into the bundle through ldd.
     media = [p for p in plugins if p.name != "libgstpulseaudio.so"]
     needed = closure([bundle / "bin" / "bunker-window", *programs, *injected, tls, *media])
-    # WebKit draws with OpenGL ES, which libepoxy opens by name when it is first used. A desktop
-    # with OpenGL alone does not install this library; it only passes the calls to the driver.
-    gles = MULTIARCH / "libGLESv2.so.2"
-    needed[gles.name] = gles
-    needed.update(closure([gles]))
     everything = sum(p.stat().st_size for p in needed.values()) + size(HELPERS)
     kept = {name: path for name, path in needed.items() if not HOST.match(name)}
     for name, path in kept.items():

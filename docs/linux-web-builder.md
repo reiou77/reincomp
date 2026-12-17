@@ -84,8 +84,17 @@ If an older build opens a blank window and logs `Failed to create GBM buffer` or
 `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1 ./Play.sh` from the game folder.
 This keeps the game's renderer and Archive WebGL enabled. To try WebKit's
 automatic buffer selection on the new build, set the same variable to `0`.
-For graphics drivers that cannot render Archive 3D previews, launch with
-`BUNKER_WINDOW_GPU=0 ./Play.sh` to disable WebGL in Bunker.
+
+Bunker uses the system's OpenGL ES library (`libGLESv2.so.2`) for accelerated
+drawing and Archive 3D previews. If the library is missing, Bunker starts in
+2D. If an accelerated web process crashes, Bunker retries the page once in
+2D and opens new views in that mode until you quit. To start in 2D yourself,
+run `BUNKER_WINDOW_GPU=0 ./Play.sh`. This leaves the game's renderer unchanged.
+
+If an older build logs `No provider of glViewport found` after a graphics
+library update, close the game and launcher and run
+`WEBKIT_DISABLE_COMPOSITING_MODE=1 BUNKER_WINDOW_GPU=0 ./Play.sh` from the
+game folder. Update the Linux runtime to restore Archive 3D previews.
 
 If the game flashes between light and dark frames on WSL with Mesa D3D12,
 try `GALLIUM_THREAD=0 ./Play.sh` on an older build. The new launcher sets this
@@ -112,6 +121,8 @@ The packager compiles the launcher, Archive helper and desktop-patched Bunker
 server. `--game-plan` is the browser kit's `game-plan.json`, whose
 metadata patch an update applies. `--window` is the folder
 `build/linux_player/bundle_webkit.py` makes (`bunker-window` and `webkit/`).
+Rebuild that folder when updating from 1.1.0. Its old `webkit/lib/libGLESv2.so.2`
+can conflict with the desktop's `libGLdispatch.so.0`.
 `bunker_runtime.py` adds the same Bunker parts to an
 unpacked runtime, for testing a change to them.
 

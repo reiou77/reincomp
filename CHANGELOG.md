@@ -38,6 +38,9 @@ above the dated sections it holds.
 - **Windows and Linux.** Hide the controller ring or keep it visible. Import
   a PNG as your mouse cursor and choose its size and click point. Windows
   also accepts CUR files.
+- **Linux.** Fixed a blank Bunker panel with `No provider of glViewport`
+  after graphics library updates. Bunker now uses the system's OpenGL ES
+  libraries and can recover in 2D without changing the game's renderer.
 - **Windows.** Fixed a possible freeze when garbage collection interrupted
   a thread holding a file or memory allocation lock.
 

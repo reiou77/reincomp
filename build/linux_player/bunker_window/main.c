@@ -330,6 +330,7 @@ static gboolean stopped(gpointer unused) {
 int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
     g_set_prgname("bunker-window");
+    view_init_renderer();
     gtk_init(&argc, &argv);
     for (int i = 1; i < argc; ++i) {
         char **option = !strcmp(argv[i], "--data") ? &l.data : !strcmp(argv[i], "--state") ? &l.state :

@@ -1,6 +1,7 @@
 #include "view.h"
 #include "bundle-env.h"
 #include "json.h"
+#include <dlfcn.h>
 #include <libsoup/soup.h>
 #include <stdio.h>
 
@@ -508,10 +509,50 @@ static gboolean load_failed(WebKitWebView *web, WebKitLoadEvent event, const cha
     return v->plain_errors;
 }
 
+// The launcher, Pod Programs and the in-game pane can use different web
+// processes. After a crash, start later views in 2D for this session too.
+static gboolean fallback_2d;
+
+void view_init_renderer(void) {
+    // WebKit's DMA-BUF renderer can call into GLES in the UI process
+    // before a view has settings, even with shared-memory buffers.
+    const char *old = g_getenv(WEBKIT_NO_DMABUF);
+    if (old) g_setenv(BUNDLE_ENV_SAVED WEBKIT_NO_DMABUF, old, TRUE);
+    if (g_strcmp0(g_getenv("BUNKER_WINDOW_GPU"), "0") != 0) {
+        void *gles = dlopen("libGLESv2.so.2", RTLD_NOW | RTLD_LOCAL);
+        if (gles) {
+            dlclose(gles);
+            return;
+        }
+        fprintf(stderr, "Bunker view: using 2D because OpenGL ES is unavailable (%s).\n", dlerror());
+    }
+    fallback_2d = TRUE;
+    g_setenv(WEBKIT_NO_DMABUF, "1", TRUE);
+}
+
+static void use_2d(View *v) {
+    // Even a plain page can call glViewport through WebKit's compositor.
+    // Disable WebGL as well so Archive previews cannot restart GL drawing.
+    WebKitSettings *settings = webkit_web_view_get_settings(v->web);
+    v->software = TRUE;
+    webkit_settings_set_enable_webgl(settings, FALSE);
+    webkit_settings_set_hardware_acceleration_policy(settings, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
+}
+
 static void process_ended(WebKitWebView *web, WebKitWebProcessTerminationReason reason, gpointer data) {
     View *v = data;
     fprintf(stderr, "Bunker view: the web process stopped (%d).\n", (int)reason);
+    stop_timer(v);
     v->loaded = v->waiting = FALSE;
+    if (reason == WEBKIT_WEB_PROCESS_CRASHED && !v->software) {
+        fallback_2d = TRUE;
+        use_2d(v);
+        fprintf(stderr, "Bunker view: retrying in 2D for this session.\n");
+        // Let WebKit finish tearing down the process. Reopen our local
+        // page with its headers or cookies, without replaying a form.
+        v->timer = g_idle_add(load_again, v);
+        return;
+    }
     if (!v->pane) notify(v, "WebViewUnavailable", v->address);
 }
 
@@ -534,12 +575,7 @@ static View *create_view(Profile *profile, gboolean pane) {
     g_object_set_data(G_OBJECT(v->web), "bunker-view", v);
     WebKitSettings *settings = webkit_web_view_get_settings(v->web);
     webkit_settings_set_enable_developer_extras(settings, FALSE);
-    // Archive previews use WebGL. With compositing forced off WebKit can
-    // stop painting the entire in-game pane after the first 3D preview.
-    // Let WebKit pick the renderer, including software Mesa. Keep a 2D
-    // fallback for machines whose graphics driver cannot start WebGL.
-    if (g_strcmp0(g_getenv("BUNKER_WINDOW_GPU"), "0") == 0)
-        webkit_settings_set_enable_webgl(settings, FALSE);
+    if (fallback_2d) use_2d(v);
     g_signal_connect(v->web, "decide-policy", G_CALLBACK(decide), v);
     g_signal_connect(v->web, "create", G_CALLBACK(create), v);
     g_signal_connect(v->web, "script-dialog", G_CALLBACK(script_dialog), v);
