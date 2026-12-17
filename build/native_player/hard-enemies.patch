@@ -1,0 +1,106 @@
+--- a/android_challenges.py
++++ b/android_challenges.py
+@@ -8,8 +8,8 @@
+   slope × level / 1000 (NumericalFunctionType 4, no offset) for almost every
+   enemy, so ×N level is ×N stats; the few on another curve get the level that
+   comes closest. Enemy costumes have ids from 1,000,000 up; lower ids are the
+-  player's costumes (story guests, mirror fights), which stay. Subjugation
+-  (Big Hunt) battles stay: their rewards follow score.
++  player's costumes (story guests, mirror fights), which stay. Fixed-party
++  story battles stay unchanged. Subjugation bosses are opt-in.
+ - Weakness only: the player's element damage table for normal battles
+   (BattleSchemeType 1, group 1): every hit that isn't super-effective
+   (≤ 1000‰) does half. The Arena (scheme 2, group 3, shared by both sides)
+@@ -138,10 +138,10 @@
+             if c >= PLAYER_ID_LIMIT and fs and all(t == 4 and len(p) >= 2 and p[1] == 0 for t, p in fs)}
+ 
+ 
+-def unscaled_enemy_costumes(toc, blob, changed):
+-    """The NPC costume instances for Subjugation and fixed-party story battles."""
++def unscaled_enemy_costumes(toc, blob, changed, *, include_subjugation=False):
++    """Always protect fixed-party story battles. Subjugation is optional."""
+     rec = lambda t: records(toc, blob, changed, t)
+-    groups = {r["BattleGroupId"] for r in rec("m_battle_big_hunt")}
++    groups = set() if include_subjugation else {r["BattleGroupId"] for r in rec("m_battle_big_hunt")}
+     story_quests = {r["QuestId"] for r in rec("m_main_quest_sequence")}
+     story_scenes = {r["QuestSceneId"] for r in rec("m_quest_scene") if r["QuestId"] in story_quests}
+     rentals = {r["BattleGroupId"] for r in rec("m_battle_rental_deck")}
+@@ -185,12 +185,12 @@
+     return below if abs(stats(costume, below) - target) < abs(stats(costume, lo) - target) else lo
+ 
+ 
+-def hard_enemies(toc, blob, changed, factor):
++def hard_enemies(toc, blob, changed, factor, *, include_subjugation=False):
+     """Enemy levels ×factor (see the module notes). Returns rows changed."""
+     if factor in (0, 1):
+         return 0
+     linear = linear_enemy_costumes(toc, blob, changed)
+-    unscaled = unscaled_enemy_costumes(toc, blob, changed)
++    unscaled = unscaled_enemy_costumes(toc, blob, changed, include_subjugation=include_subjugation)
+     stats = stat_sum(toc, blob, changed)
+ 
+     def change(row):
+@@ -291,7 +291,8 @@
+     toc, blob = cal.read_master(source)
+     changed = {}
+     if active(settings):
+-        hard_enemies(toc, blob, changed, settings.get("hardEnemies", 1))
++        hard_enemies(toc, blob, changed, settings.get("hardEnemies", 1),
++                     include_subjugation=settings.get("hardEnemiesSubjugation") is True)
+         if settings.get("weaknessOnly"):
+             weakness_only(toc, blob, changed)
+         if settings.get("slowSkills"):
+@@ -359,12 +360,13 @@
+ CHALLENGES = ("hardEnemies", "weaknessOnly", "slowSkills")
+ # "texts": which language pack's texts are in the game data (android_master_text.fingerprint; "" for none)
+ # "storyCharacters": Mods › World › Story characters, as android_story_characters.normal keeps it
+-NONE_APPLIED = {"hardEnemies": 1, "weaknessOnly": False, "slowSkills": False, "storyCharacters": {}, "texts": ""}
++NONE_APPLIED = {"hardEnemies": 1, "hardEnemiesSubjugation": False, "weaknessOnly": False,
++                "slowSkills": False, "storyCharacters": {}, "texts": ""}
+ # How android_story_characters makes its stand-ins: 1 every look of a protagonist; 2 gestures by the names of
+ # the server's copies at the model's size, without the protagonist's default stand, walk and run.
+ STORY_LOOKS = 2
+ # What Mods saves into the game data: a change to any of these builds it again.
+-DATA_MODS = CHALLENGES + ("storyCharacters",)
++DATA_MODS = CHALLENGES + ("hardEnemiesSubjugation", "storyCharacters")
+ 
+ 
+ def _state():
+@@ -397,6 +399,8 @@
+     import android_story_characters as story
+     words = _words() if words is None else words
+     return {**{k: settings.get(k, NONE_APPLIED[k]) for k in CHALLENGES}, "storyCharacters": story.normal(settings),
++            # A saved preference has no effect while Hard enemies is off.
++            "hardEnemiesSubjugation": settings.get("hardEnemies", 1) > 1 and settings.get("hardEnemiesSubjugation") is True,
+             "fixedStoryParties": True, "storyLooks": STORY_LOOKS, "texts": android_master_text.fingerprint(words)}
+ 
+ 
+--- a/android_mods.py
++++ b/android_mods.py
+@@ -62,14 +62,15 @@
+         ("storyCharacters", "story", "pods.mods.mod.story_characters", "pods.mods.mod.story_characters_info"),
+     ]),
+     ("challenges", [
+-        ("hardEnemies", "hard", "pods.mods.mod.hard_enemies", "pods.mods.mod.hard_enemies_info"),
++        ("hardEnemies", "hard", "pods.mods.mod.hard_enemies", "pods.mods.mod.hard_enemies_scope"),
++        ("hardEnemiesSubjugation", "bool", "pods.mods.mod.include_subjugation", "pods.mods.mod.include_subjugation_info"),
+         ("weaknessOnly", "bool", "pods.mods.mod.weakness_only", "pods.mods.mod.weakness_only_info"),
+         ("slowSkills", "bool", "pods.mods.mod.slow_skills", "pods.mods.mod.slow_skills_info"),
+     ]),
+ ]
+ KEYS = [key for _, mods in GROUPS for key, *_ in mods]
+ KIND = {key: kind for _, mods in GROUPS for key, kind, *_ in mods}
+-CHALLENGE_KEYS = ("hardEnemies", "weaknessOnly", "slowSkills")
++CHALLENGE_KEYS = ("hardEnemies", "hardEnemiesSubjugation", "weaknessOnly", "slowSkills")
+ # Hard enemies: the enemies' strength and the reward bonus it pays.
+ HARD_ENEMIES = {1.5: 2, 2: 3, 3: 4, 5: 6}
+ OFF = {key: (1 if KIND[key] in ("multiplier", "hard") else {} if KIND[key] == "story" else 0 if KIND[key] == "storyall" else False)
+@@ -213,6 +214,8 @@
+             elif KIND[k] == "hard":
+                 h = float(settings[k] or 1)
+                 settings[k] = int(h) if h.is_integer() else h
++            elif k == "hardEnemiesSubjugation":
++                settings[k] = settings[k] is True
+             elif KIND[k] == "story":
+                 import android_story_characters as story
+                 settings[k] = story.normal(settings)  # a choice this build does not know is left out

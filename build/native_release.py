@@ -121,7 +121,7 @@ def prepare_story_challenges(app):
     prepare_mod_library(app)
 
 
-def prepare_mod_library(app):
+def prepare_mod_library(app, mobile=None):
     # Keep the extra layer in the shared transformation, including calendar
     # rebuilds, restored snapshots and pre-launch migrations.
     shutil.copytree(NATIVE/'external_mods', app/'external_mods', dirs_exist_ok=True,
@@ -154,6 +154,51 @@ def prepare_mod_library(app):
         with tempfile.TemporaryDirectory() as scratch:
             for original, patched in patched_sources(pages, NATIVE/'external-settings.patch', Path(scratch)).items():
                 shutil.copyfile(patched, original)
+    if 'hardEnemiesSubjugation' not in source:
+        with tempfile.TemporaryDirectory() as scratch:
+            for original, patched in patched_sources([path, pages[0]], NATIVE/'hard-enemies.patch', Path(scratch)).items():
+                shutil.copyfile(patched, original)
+    prepare_challenge_text(app, mobile)
+
+
+def prepare_challenge_text(app, mobile):
+    # Use a new help key so older packs cannot promise that bosses are always exempt.
+    english = {
+        "pods.mods.mod.hard_enemies_scope": "Multiplies enemy HP, attack and defense. Main-story battles with a fixed party stay unchanged.",
+        "pods.mods.mod.include_subjugation": "Include Subjugation bosses",
+        "pods.mods.mod.include_subjugation_info": "Applies the Hard enemies multiplier to Subjugation bosses. Rewards still depend on your score. Has no effect when Hard enemies is off.",
+    }
+    paths = [app/'bunker_en.json']
+    if mobile:
+        # When running the tests in a checkout, bunker_text prefers this catalogue.
+        paths.append(mobile/'translations/bunker/en.json')
+    for path in paths:
+        if path.is_file():
+            data = json.loads(path.read_bytes())
+            if any(data.get(k) != v for k, v in english.items()):
+                data.update(english)
+                path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
+    path = app/'shipped_languages/it.json'
+    if path.is_file():
+        pack = json.loads(path.read_bytes())
+        italian = {
+            "pods.mods.mod.hard_enemies_scope": "Moltiplica HP, attacco e difesa dei nemici. Gli scontri della storia principale con gruppo fisso restano invariati.",
+            "pods.mods.mod.include_subjugation": "Includi i boss di soggiogamento",
+            "pods.mods.mod.include_subjugation_info": "Applica il moltiplicatore di Nemici più forti ai boss di soggiogamento. Le ricompense dipendono ancora dal punteggio. Non ha effetto se Nemici più forti è disattivato.",
+        }
+        if any(pack['bunker'].get(k) != v for k, v in italian.items()):
+            pack['bunker'].update(italian)
+            path.write_text(json.dumps(pack, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8', newline='\n')
+
+
+def prepare_challenge_tests(tools):
+    """Update Bunker's tests in a disposable desktop test tree or the integrated mobile tree."""
+    for name in ('test_challenges.py', 'test_challenges_live.py', 'test_master_text_live.py', 'test_mods.py'):
+        path = tools/name
+        if path.is_file() and 'hardEnemiesSubjugation' not in path.read_text(encoding='utf-8'):
+            with tempfile.TemporaryDirectory() as scratch:
+                patch = NATIVE/'tests'/path.with_suffix('.patch').name
+                shutil.copyfile(patched_sources([path], patch, Path(scratch))[path], path)
 
 
 def prepare_input_bindings(app, mobile=None):
@@ -172,6 +217,33 @@ def prepare_input_bindings(app, mobile=None):
             shutil.copyfile(NATIVE/'control_bindings.h', cpp/'control_bindings.h')
 
 
+def prepare_content(app):
+    """Stage the picker, calendar and standalone builder from the same preset."""
+    from game_regions import PROFILES
+    patcher = app/'patcher/patch_masterdata.py'
+    files = [app/'android_patcher.py', app/'android_content.py', patcher, app/'android_calendar.py']
+    if 'def _content_defaults(' not in files[0].read_text(encoding='utf-8'):
+        with tempfile.TemporaryDirectory() as scratch:
+            for original, patched in patched_sources(files, NATIVE/'content.patch', Path(scratch)).items():
+                shutil.copyfile(patched, original)
+    if 'def register_builder(' not in files[0].read_text(encoding='utf-8'):
+        with tempfile.TemporaryDirectory() as scratch:
+            startup = [files[0], app/'android_runtime.py']
+            for original, patched in patched_sources(startup, NATIVE/'builder-install.patch', Path(scratch)).items():
+                shutil.copyfile(patched, original)
+    recipes = json.loads((NATIVE/'everything.json').read_bytes())
+    defaults = {profile['masterSHA256']: recipes[key] for key, profile in PROFILES.items()}
+    lines = patcher.read_text(encoding='utf-8').splitlines(keepends=True)
+    index, = (i for i, line in enumerate(lines) if line.startswith('BUILDER_DEFAULTS = '))
+    lines[index] = f'BUILDER_DEFAULTS = {defaults!r}\n'
+    patcher.write_text(''.join(lines), encoding='utf-8', newline='\n')
+    # Recognise both native and browser-compressed copies without modifying a save.
+    selections = builder_selections()
+    reader = (ROOT/'recompiler/web/master_digest.py').read_text(encoding='utf-8')
+    (patcher.parent/'master_digest.py').write_text(
+        reader + f'\nBUILDER_SELECTIONS = {selections!r}\n', encoding='utf-8', newline='\n')
+
+
 def prepare_desktop_app(app):
     # Backport Bunker's UI changes to the staged copy until the release pin
     # includes them. Keep the player's checkout and its revision untouched.
@@ -183,6 +255,7 @@ def prepare_desktop_app(app):
     prepare_input_bindings(app)
     prepare_desktop_cursor(app)
     prepare_story_challenges(app)
+    prepare_content(app)
     summons = NATIVE/'summons'
     picker = [app/'android_content.py', app/'bunker_content.py',
               app/'web/static/js/content.js', app/'web/static/css/content.css', app/'web/templates/patcher.html']
@@ -319,6 +392,9 @@ def external_gameplay_overlay(source, work):
     overlay = {}
     if 'withExternal(' not in files[0].read_text(encoding='utf-8'):
         overlay = patched_sources(files, NATIVE/'external-gameplay.patch', work/'external-gameplay')
+    mods = overlay.get(files[0], files[0])
+    if 'HardEnemiesSubjugation' not in mods.read_text(encoding='utf-8'):
+        overlay[files[0]] = patched_go_file(mods, NATIVE/'hard-enemies-server.patch', work/'hard-enemies')
     overlay[internal/'mods/external.go'] = NATIVE/'external-gameplay.go'
     services = [internal/'service'/file for file in ('data.go', 'quest_main.go', 'quest_event.go', 'quest_extra.go')]
     if 'mods.ExternalStory(' not in services[0].read_text(encoding='utf-8'):
@@ -437,13 +513,69 @@ def checked_archive_import(archive, work):
     return patched_go_file(archive, NATIVE/'windows-resource-import.patch', work/'import-overlay')
 
 
+def builder_selections():
+    from game_regions import PROFILES
+    cards = json.loads((NATIVE/'overview.json').read_bytes())
+    return {p['masterTablesSHA256']: cards[region]['selection'] for region, p in PROFILES.items()}
+
+
+def overview_profiles():
+    """Embed the manual preset's counts and home IDs for each verified master."""
+    from game_regions import PROFILES
+    defaults = json.loads((NATIVE/'overview.json').read_bytes())
+    lines = ['package overview', '', 'var builderProfiles = map[string]builderProfile{']
+    for region, profile in PROFILES.items():
+        card = defaults[region]
+        homes = ', '.join(f'{i}: true' for i in card['homes'])
+        lines.extend([
+            f'\t"{profile["masterTablesSHA256"]}": {{',
+            f'\t\thomes: map[int]bool{{{homes}}},',
+            f'\t\tsummons: {card["summons"]}, events: {card["events"]}, fallback: {json.dumps(card["fallback"])},',
+            '\t},',
+        ])
+    lines += ['}', '', 'var builderSelections = map[string]string{']
+    for digest, selection in builder_selections().items():
+        raw = json.dumps(selection, separators=(',', ':'))
+        lines.append(f'\t"{digest}": {json.dumps(raw)},')
+    return '\n'.join([*lines, '}', ''])
+
+
 def overview_overlay(source, work):
-    # Go embeds the page and computes its CSP hashes from these same bytes.
     home = (source/'mobile/overview').resolve()
-    if not (home/'home.js').is_file() or 'restTimer' in (home/'home.js').read_text(encoding='utf-8'):
+    if not (home/'home.js').is_file():
         return {}
-    return patched_sources([home/'home.html', home/'home.js', home/'home.css'],
-                           NATIVE/'bunker-overview.patch', work/'overview-overlay')
+    scratch = (work/'overview-overlay').resolve()
+    scratch.mkdir(parents=True, exist_ok=True)
+    # Go embeds the page and computes its CSP hashes from these same bytes.
+    overlay = {}
+    if 'restTimer' not in (home/'home.js').read_text(encoding='utf-8'):
+        overlay.update(patched_sources([home/'home.html', home/'home.js', home/'home.css'],
+                                       NATIVE/'bunker-overview.patch', scratch))
+    catalog = home/'catalog.go'
+    code = catalog.read_text(encoding='utf-8')
+    if 'missingCatalogue(data, tools)' not in code:
+        original = catalog
+        # Upgrade previously staged mobile trees before applying the new patch.
+        if 'builderTableDigests' in code or 'builderProfiles' in code:
+            if 'builderProfiles' in code:
+                code = code[:code.index('type builderProfile struct')] + code[code.index('func (c *catalog) schedule('):]
+                code = code.replace('\tvar selected map[int]bool\n\tcal, err', '\tcal, err').replace(
+                    '\tif out.Mode != "calendar" && selected == nil {', '\tvar selected map[int]bool\n\tif out.Mode != "calendar" {')
+            start = code.index('\t} else if os.IsNotExist(err)', code.index('func (c *catalog) schedule('))
+            end = code.index('\n\t}\n\tif out.Mode == "setup"', start)
+            original = scratch/'catalog.go'
+            original.write_text(code[:start] + code[end+1:], encoding='utf-8', newline='\n')
+        overlay[catalog] = patched_go_file(original, NATIVE/'overview-content.patch', scratch)
+    content = home/'content.go'
+    if 'supplementSelection(' not in content.read_text(encoding='utf-8'):
+        overlay[content] = patched_go_file(content, NATIVE/'overview-summons.patch', scratch)
+    overlay[home/'builder_install.go'] = NATIVE/'server/builder_install.go'
+    # A prepared mobile tree may be staged again after a preset update.
+    profiles = scratch/'builder_profiles.go'
+    profiles.write_text(overview_profiles(), encoding='utf-8', newline='\n')
+    overlay[home/profiles.name] = profiles
+    overlay[(source/'internal/masterdata/memorydb/table_digest.go').resolve()] = NATIVE/'server/table_digest.go'
+    return overlay
 
 
 def windows_archive_overlay(source, work, extra=None):

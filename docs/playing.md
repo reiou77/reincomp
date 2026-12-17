@@ -7,6 +7,41 @@ Press **Esc** to close a preview or go back one step. For the original
 layout, turn off **Options → Use new design**. To switch back, choose
 **⋮ → Use new design**. The launcher remembers your choice.
 
+## Spending monthly Mama Medals
+
+Open **Bunker → Pod Programs → Content** to choose when the shops appear.
+The same exchange rules apply on Windows, Linux and the
+[integrated Android and iOS builds](portable-mods.md#building-the-mobile-players).
+
+- **Everything open** is the default for fresh builds. It keeps all 18 exchanges
+  available together, from July 2021 through December 2022. On an existing
+  installation, select **Everything open → Apply everything** and confirm once
+  to refresh the shops, bonus quests and tickets.
+- **Original calendar** opens each exchange when its medal becomes valid and
+  closes it when the medal expires. Two months can overlap. Global starts
+  with August 2021 medals and the Japanese edition starts with July 2021.
+- **Custom banners** keeps the monthly shops independent of the summon and
+  Record shop switches. Content preserves hand-edited shop and expiry lists.
+
+In the game's **Exchange** menu, match the month on your medals to the shop.
+Global calls the August 2022 shop **JPN 1.5-Year Anniv. Mama Medals**.
+Mama Points still have their own exchange.
+
+See [what Everything open includes](builder-content.md) for details about
+summons, exchanges and rewards.
+
+## Hard enemies in Subjugation
+
+Open **Bunker → Pod Programs → Mods → Challenges**, choose a **Hard enemies**
+multiplier, turn on **Include Subjugation bosses** and save. The switch is
+off by default. You can turn it off again without changing the difficulty
+of other quests.
+
+Subjugation rewards still depend on your score. This option adds no extra
+reward multiplier. Main-story fights with a fixed party keep their original
+difficulty. If you switch off Hard enemies, the game remembers your
+Subjugation preference for the next time you turn it on.
+
 ## Playing an external story
 
 Enable a story in **Bunker → Pod Programs → External Mods** and apply your changes.

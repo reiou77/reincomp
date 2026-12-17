@@ -6,7 +6,10 @@ import lz4.block
 import msgpack
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import unpad
-from patch_masterdata import DEFAULT_IV, DEFAULT_KEY, read_lz4_ext_header
+if __package__:
+    from .patch_masterdata import DEFAULT_IV, DEFAULT_KEY, read_lz4_ext_header
+else:
+    from patch_masterdata import DEFAULT_IV, DEFAULT_KEY, read_lz4_ext_header
 
 
 def table_digest(encrypted):

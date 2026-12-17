@@ -46,6 +46,35 @@ python -B build/native_player/summons/verify.py \
 
 The runner checks the real first-run picker list, each selection, the ordinary home and shop rows, stale cross-region settings, calendar behavior and the draw service with exchanges enabled and disabled. It follows the Record shortcuts to their shops, checks each quest's bronze drop and attempts both purchases with enough medals on separate test profiles. A closed exchange must leave the balance, stock and inventory unchanged. It requires Go and Git. Provide `--go` if Go is outside PATH. The Japanese master is optional for a Global-only test.
 
+### Fresh builds and Everything open
+
+The standalone patcher runs before the server can publish its summon catalogue.
+[everything.json](../everything.json) stores the arguments produced by the picker
+for each verified regional master. The build embeds them in the standalone script
+used by the desktop kits and integrated mobile builds. Explicit patcher options
+and other input files bypass these defaults.
+
+The same verification run uses the server's summon list and the regional
+picker configuration to generate [overview.json](../overview.json). This
+includes the exact picker choices and server selection to record on a verified
+first launch. Desktop tools and both integrated mobile launchers preserve
+existing calendars, imports and saved selections. Overview can show the
+regional counts and banner before the server and editor have generated their
+catalogues. Its usual date, display order and artwork rules choose the banner.
+The default counts are 512 summons and 124 events on Global, and 497 summons
+and 138 events on Japanese. Global's 26 optional offers require an explicit
+selection.
+
+When changing the preset or the pinned server catalogue, run the command above
+with both original masters and `--write-defaults` to regenerate both files. Check
+the resulting changes, rebuild both masters in the kit's Pyodide and update the
+byte and table fingerprints in [regions.json](../../../game/regions.json) and
+[build-objects.mjs](../../../recompiler/web/build-objects.mjs). Run the command
+again without `--write-defaults` to verify that a fresh build, the picker and a
+return from calendar replay produce the same master. This also compares the
+first Overview card with the card after applying Everything open and checks
+that both registration paths leave existing choices alone.
+
 ## English in-game notices
 
 Use the matching desktop server, original Global revision, Pod name tables and a Global `summon-details.json` with all 26 entries. The notice builder uses the reviewed artwork folder, Pillow, UnityPy and the data extraction tools. Start with the pinned notice archive from `build/portable_inputs.py` and choose a new output path.

@@ -67,6 +67,11 @@ For desktop-only packs use `--target windows` or `--target linux`. The importer 
 
 ## Building the mobile players
 
+The preparation step also installs the [Everything open defaults](builder-content.md)
+and [monthly Mama Medal exchanges](playing.md#spending-monthly-mama-medals)
+for Android and iOS. Run the step before the builder patches the original
+master data. These features work with no external mods enabled.
+
 The phone integration lives in [prepare_mobile_mods.py](../build/prepare_mobile_mods.py) in the full repository. A phone needs a rebuilt Bunker app before it can accept these ZIPs. Existing installations do not gain this feature from importing a mod.
 
 1. Use a dedicated Bunker source tree at the release in `bunker.lock.json`. Run Bunker's normal `scripts/prepare.py` step first.

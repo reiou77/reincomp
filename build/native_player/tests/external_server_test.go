@@ -1,10 +1,24 @@
 package mods
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestSubjugationUsesExistingChallengeBonus(t *testing.T) {
+	for _, factor := range []float64{1, 1.5, 2, 3, 5} {
+		settings := Settings{HardEnemies: factor}
+		want := settings.ChallengeBonus(false)
+		if err := json.Unmarshal([]byte(`{"hardEnemiesSubjugation":true}`), &settings); err != nil {
+			t.Fatal(err)
+		}
+		if !settings.HardEnemiesSubjugation || settings.Comfort() || settings.ChallengeBonus(false) != want {
+			t.Fatalf("Subjugation changed the challenge bonus at ×%g", factor)
+		}
+	}
+}
 
 // The optional directory contains the output of build/mod_server.py run with
 // free skips, a 450-gem ticket exchange and a triple EXP multiplier.

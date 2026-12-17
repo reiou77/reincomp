@@ -5,7 +5,8 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from native_release import NATIVE, ROOT, add_mod_pages, external_gameplay_overlay, prepare_input_bindings, prepare_mod_library
+from native_release import (NATIVE, ROOT, add_mod_pages, external_gameplay_overlay, overview_overlay,
+                            prepare_challenge_tests, prepare_content, prepare_input_bindings, prepare_mod_library)
 from native_player.mod_player import add_player_support
 
 
@@ -68,11 +69,39 @@ def prepare(bunker):
     # iOS packages the same Python tree, then overlays ios/python. Install
     # only from the local start functions, never from a served create_app.
     prepare_input_bindings(app, mobile=bunker)
-    prepare_mod_library(app)
+    prepare_content(app)
+    prepare_mod_library(app, mobile=bunker)
+    prepare_challenge_tests(bunker / "android/tools")
     with tempfile.TemporaryDirectory() as scratch:
         overlay = external_gameplay_overlay(bunker / "server", Path(scratch))
+        overlay.update(overview_overlay(bunker / "server", Path(scratch)))
         for target, source in overlay.items():
             shutil.copyfile(source, target)
+    # Both launchers set the backup folder to <tools>/backups before Start.
+    # Register before the first catalogue load even if the editor never opens.
+    replace(bunker / "server/mobile/server.go",
+            ('"lunar-tear/server/migrations"', '"lunar-tear/server/migrations"\n\t"lunar-tear/server/mobile/overview"'),
+            ('masterdata.SetContentDir(dataRoot)', '''if backups := currentBackupDir(); backups != "" && calendar == nil {
+		if err := overview.RegisterBuilder(dataRoot, assetRoot, filepath.Dir(backups), bunkerversion.Version); err != nil && !os.IsExist(err) {
+			log.Printf("registering builder preset: %v", err)
+		}
+	}
+	masterdata.SetContentDir(dataRoot)'''))
+    # Android's update path can run before ToolsRuntime.start has copied the
+    # original master. Use the same installation step for both entry points.
+    replace(main / "java/org/veritr1x/bunker/ToolsRuntime.java",
+            ('static void start(Context context,Reporter reporter) throws Exception {',
+             'static void ensureOriginal(Context context) throws IOException {'),
+            ('        if(!Python.isStarted())Python.start(new AndroidPlatform(context));\n        String result=',
+             '''    }
+    static void start(Context context,Reporter reporter) throws Exception {
+        ensureOriginal(context);
+        File directory=directory(context);
+        if(!Python.isStarted())Python.start(new AndroidPlatform(context));
+        String result='''),
+            ('static void updateData(Context context) {', 'static void updateData(Context context) throws IOException {'),
+            ('if(!DataUpdate.needed(data,directory(context),BuildConfig.BUNKER_VERSION))return;',
+             'if(!DataUpdate.needed(data,directory(context),BuildConfig.BUNKER_VERSION))return;\n        ensureOriginal(context);'))
     replace(main / "java/org/veritr1x/bunker/FilesStore.java",
             ('for(String name:new String[]{"game.db","auth.db","auth.key"})',
              'for(String name:new String[]{"game.db","auth.db","auth.key","external-checkpoints.json"})'))

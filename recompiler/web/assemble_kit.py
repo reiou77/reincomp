@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile
 
 HERE = Path(__file__).resolve().parent
@@ -11,6 +12,8 @@ import sys
 sys.path.insert(0, str(HERE))
 from check_player import check_kit
 ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / "build"))
+from native_release import prepare_content
 
 
 def assemble(a):
@@ -37,7 +40,11 @@ def assemble(a):
     put(HERE/'build-gnu-linker.sh','sources/build-gnu-linker.sh')
     put(a.semantics,'aarch64.bc')
     put(a.plan/'spring_group.entries')
-    put(a.bunker/'android/app/src/main/python/patcher/patch_masterdata.py')
+    with tempfile.TemporaryDirectory() as scratch:
+        app = Path(scratch) / 'app'
+        shutil.copytree(a.bunker/'android/app/src/main/python', app, ignore=shutil.ignore_patterns('__pycache__'))
+        prepare_content(app)
+        put(app/'patcher/patch_masterdata.py')
     for name in ('game-plan.json','heads-il2cpp.txt','heads-unity.txt'):put(a.plan/name)
     link=json.loads((a.link/'runtime-link.json').read_text())
     put(a.link/'runtime-link.json','link/runtime-link.json')

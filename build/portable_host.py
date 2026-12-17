@@ -144,7 +144,7 @@ def prepare_site(a, work, windows, bunker, release, verify=True):
                  'shard-worker.mjs','gnu-link.mjs','player-methods.mjs','liveness-edge.mjs','package-exe.mjs',
                  'master-worker.js','master_digest.py'):
         shutil.copyfile(WEB/path,windows/path)
-    shutil.copyfile(bunker/'android/app/src/main/python/patcher/patch_masterdata.py',windows/'patch_masterdata.py')
+    shutil.copyfile(release/'pods/app/patcher/patch_masterdata.py',windows/'patch_masterdata.py')
     link = windows/'link'
     recipe = json.loads((link/'runtime-link.json').read_bytes())
     if region != recipe.get('region', 'global'):
