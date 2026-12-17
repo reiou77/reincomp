@@ -11,7 +11,13 @@ above the dated sections it holds.
   by default for Global and JP. Pass `--browser` to opt in to browser
   compilation. The online builder works as before.
 
-### Bunker 2.1.1
+### Shared servers and portable mods
+
+- Windows and Linux launchers can pair with a Bunker 2.1.2 multiplayer host. Use the address provided by the host, then sign in to your player account. Local play remains the default.
+- Use **My player** for settings shared across installations and **This device** for overrides on one installation.
+- Mod authors can add portable WebAssembly controls and overlays to field scenes. See the [field controls example](https://github.com/veritr1x/reincomp/blob/v1.1.1/docs/game-hooks.md).
+
+### Bunker 2.1.2
 
 - **Monthly Mama Medals.** Spend medals from July 2021 through December 2022
   in all 18 exchanges under **Everything open**. **Original calendar** opens
