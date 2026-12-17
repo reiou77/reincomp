@@ -39,8 +39,27 @@ export async function playerMethods(tools, original, patched, heads, springHeads
       return ir.replace(marker,match=>match+"  %marked.in.place = call zeroext i1 @MarkLivenessInPlace(ptr %state)\n  br i1 %marked.in.place, label %mark.done, label %mark.original\nmark.done:\n  ret ptr %memory\nmark.original:\n")+"\ndeclare zeroext i1 @MarkLivenessInPlace(ptr)\n";
     });
   await compile("spring.o",patched,base,springHeads,n=>"sub_"+n.toString(16)+"_spring", ir=>
-    ir.replace(/^(define ptr @sub_[a-f\d]+\([^\n]*\)) \{(.*?)\n\}/gms,(whole,header,body)=>
-      body.split("\n").length<=650 && !/(?:call|invoke).*@(?:sub_|__bunker_guest_call\()/.test(body)
-        ?header+" alwaysinline {"+body+"\n}":whole));
+    ir.replace(/^(define ptr @sub_[a-f\d]+\([^\n]*\)) \{(.*?)\n\}/gms,(_,header,body)=>{
+      if (region === "jp") body = orderSpringSlots(body);
+      const inline = body.split("\n").length<=650 && !/(?:call|invoke).*@(?:sub_|__bunker_guest_call\()/.test(body);
+      return header+(inline?" alwaysinline":"")+" {"+body+"\n}";
+    }));
   return files;
+}
+
+// The native and WebAssembly lifters can number identical entry-block scratch
+// slots in different orders. Assign them in order of first use in each method.
+// Preserve the declarations, named slots and all other local values.
+export function orderSpringSlots(body) {
+  const entry = body.match(/^(?:\n  %[\w.]+ = alloca [^\n]+)+/)?.[0];
+  if (!entry) return body;
+  const slots = [...entry.matchAll(/^  (%\d+) = alloca \[16 x i8\], align 16$/gm)].map(m => m[1]);
+  if (slots.length < 2) return body;
+  const names = new Map(slots.map(slot => [slot, null]));
+  let next = 0;
+  return entry + body.slice(entry.length).replace(/%\d+(?![-\w.$])/g, slot => {
+    if (!names.has(slot)) return slot;
+    if (names.get(slot) === null) names.set(slot, slots[next++]);
+    return names.get(slot);
+  });
 }
