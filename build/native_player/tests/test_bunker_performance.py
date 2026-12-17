@@ -7,6 +7,7 @@ import shutil
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -38,6 +39,7 @@ class DesktopAssets(unittest.TestCase):
             self.assertTrue((app / "desktop_cursor.py").is_file())
             controller = (app / "web/templates/controller.html").read_text(encoding="utf-8")
             self.assertEqual(controller.count('include "desktop-cursor.html"'), 1)
+            self.assertEqual(controller.count('name="background_gamepad"'), 1)
             for ext in ("js", "css"):
                 self.assertTrue((app / "web/static" / ext / f"desktop-cursor.{ext}").is_file())
             self.assertIn("binding-picker", (app / "web/static/js/controls.js").read_text(encoding="utf-8"))
@@ -72,6 +74,57 @@ class DesktopAssets(unittest.TestCase):
                                  ("home.html", 'class="ambient-dial"'), ("home.css", "animation-play-state:paused")):
                 original = (server / "mobile/overview" / name).resolve()
                 self.assertIn(marker, sources.get(original, original).read_text(encoding="utf-8"))
+
+    def test_background_gamepad_settings(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        with TemporaryDirectory() as temp, patch.dict(sys.modules), patch.object(sys, "path", sys.path.copy()):
+            app = Path(temp) / "app"
+            shutil.copytree(Path(CHECKOUT) / "android/app/src/main/python", app)
+            native_release.prepare_desktop_app(app)
+            sys.path.insert(0, str(app))
+            import android_controller
+            import android_platforms
+            from web import config
+
+            config.GAME_DB_PATH = Path(temp) / "game.db"
+            pointer = "custom,48,0,95," + "fffaf0ff" * (96 * 96)
+            for profiles in (False, True):
+                api = FastAPI()
+                api.include_router(android_platforms.router if profiles else android_controller.router)
+                client = TestClient(api, follow_redirects=False)
+                for device in ("windows", "linux", "android", "ios"):
+                    desktop = device in android_platforms.DESKTOP
+                    api.state.desktop_pods = desktop
+                    api.state.desktop_controller = device
+                    config.DATA_DIR = Path(temp) / device
+                    config.DATA_DIR.mkdir(exist_ok=True)
+                    path = (android_platforms.folder(device) if profiles else config.DATA_DIR) / "controller.conf"
+                    url = "/controller?platform=" + device
+                    page = client.get(url)
+                    self.assertEqual(page.status_code, 200)
+                    select = page.text.partition('name="background_gamepad"')
+                    self.assertEqual(bool(select[1]), desktop)
+                    if not desktop:
+                        client.post(url, data={"platform": device, "background_gamepad": "on"})
+                        self.assertNotIn("background_gamepad", path.read_text())
+                        continue
+                    self.assertIn('value="off" selected', select[2].partition("</select>")[0])
+                    fields = {"platform": device, "ring_fade": "hidden"}
+                    client.post(url, data={**fields, "background_gamepad": "on", "pointer": pointer})
+                    self.assertIn("background_gamepad=on\n", path.read_text()[:4096])
+                    select = client.get(url).text.partition('name="background_gamepad"')[2]
+                    self.assertIn('value="on" selected', select.partition("</select>")[0])
+                    client.post(url, data=fields)  # older forms omit the setting
+                    self.assertEqual(android_controller.read_settings(path)["background_gamepad"], "on")
+                    before = path.read_bytes()
+                    client.post(url, data={**fields, "background_gamepad": "invalid"})
+                    self.assertEqual(path.read_bytes(), before)
+                    client.post(url, data={**fields, "background_gamepad": "off"})
+                    self.assertEqual(android_controller.read_settings(path)["background_gamepad"], "off")
+                    self.assertEqual(android_controller.read_settings(path)["ring_fade"], "hidden")
+                    self.assertEqual(android_controller.desktop_cursor.read(path), pointer)
 
 
 @unittest.skipUnless(CHECKOUT, "set BUNKER_CHECKOUT to a prepared checkout")

@@ -41,7 +41,7 @@ class LinuxDesktopInput {
     uint8_t (*held)(int)=nullptr,(*down)(int)=nullptr,(*up)(int)=nullptr,(*key)(int)=nullptr,(*keyDown)(int)=nullptr,(*keyUp)(int)=nullptr;
     uint8_t (*focus)()=nullptr;
     int lastFrame=-1,physical=0,previousWidth=0,previousHeight=0;
-    bool mirroredMouse=false;
+    bool mirroredMouse=false,backgroundInput=false;
     // The mouse, the controller's A at its ring, and the movement stick (keys, left stick, D-pad).
     Contact pointer,padPointer,movement;
     bunker::desktop_touch::BattleMouse battleMouse;
@@ -77,7 +77,7 @@ class LinuxDesktopInput {
 
     // Ctrl+B, Xbox View and PlayStation Options open the Bunker over the game,
     // as on Windows. The window answers whether it now covers the game.
-    void bunker(int w,int h,bool padHeld) {
+    void bunker(int w,int h,bool focused,bool padHeld) {
         if (!view) return;
         const bool was=covered;
         covered=view->poll();
@@ -88,11 +88,11 @@ class LinuxDesktopInput {
         if (--padChecked<0) { padChecked=300; padButton=padSource ? padSource() : -1; }
         // A press shorter than a frame never shows as held, so the press itself counts too.
         auto pressed=[this](int code){ return keyDown && keyDown(code); };
-        const bool control=key(306) || key(305) || pressed(306) || pressed(305);
+        const bool control=focused && (key(306) || key(305) || pressed(306) || pressed(305));
         // While the pane shows, the window reads the controller and closes the pane itself.
         const bool chord=(control && (key('b') || pressed('b'))) ||
-                         (padButton>=0 && (key(330+padButton) || pressed(330+padButton))) || (padHeld && !covered);
-        if (chord && !chordHeld) view->send("toggle");
+                         (focused && padButton>=0 && (key(330+padButton) || pressed(330+padButton))) || (padHeld && !covered);
+        if (focused && chord && !chordHeld) view->send("toggle");
         if (!(was && !covered)) chordHeld=chord;
         // The window places the pane and the game's pages by Unity's size; it
         // may have started after the last change.
@@ -133,7 +133,7 @@ class LinuxDesktopInput {
         if (!freeCam.toggle || !freeCam.active || !freeCam.input) return false;
         const auto pressed=[&](int code){
             const int physical=cb_key(&play.bindings,CB_CAMERA,code);
-            return game && physical>=0 && (key(physical) || (physical==304 && key(303)));
+            return game && !backgroundInput && physical>=0 && (key(physical) || (physical==304 && key(303)));
         };
         auto cameraPad=pad;
         play_controller::remap(cameraPad,play.bindings,CB_CAMERA);
@@ -196,28 +196,33 @@ class LinuxDesktopInput {
         int current=frame();
         if (current==lastFrame) return;
         lastFrame=current;
-        physical=count();
+        const double now=seconds();
+        // The pane and the game's pages are in the game's window. The gamepad
+        // preference must never grant keyboard or pointer focus to the game.
+        const bool focused=!focus || focus() || (view && view->hasKeys());
+        backgroundInput=play.backgroundInput(now,focused);
+        physical=backgroundInput ? 0 : count();
         const bool pressed=down(0),button=held(0),released=up(0);
         if (physical) mirroredMouse=true;
         else if (!button && !released) mirroredMouse=false;
         float pos[3]{},wheel[2]{};
         position(pos);
-        if (scrollDelta) scrollDelta(wheel);
+        if (focused && scrollDelta) scrollDelta(wheel);
         const Point at{pos[0],pos[1]};
         const float dt=delta();
         int w=width(),h=height();
-        const double now=seconds();
         auto pad=joystick.read(now);
-        // The pane and the game's pages are in the game's window: while they have the keyboard the game is still in use.
-        const bool focused=!focus || focus() || (view && view->hasKeys());
-        bunker(w,h,pad.connected && focused && pad.held[linux_pad::Bunker]);
+        bunker(w,h,focused,pad.connected && pad.held[linux_pad::Bunker]);
         if (onFrame) onFrame();
+        const bool page=pageCovers && pageCovers(w,h);
+        const bool backgroundPad=backgroundInput && pad.connected && !page && !covered;
         // A pane over the game takes the pointer and the keys the game would read.
         if (onStory) {
             auto edge=[this](int code){ return keyDown && keyDown(code); };
             auto keys=reincomp::stories::sample(w,h,at.x,at.y,dt,focused && !covered,pressed,edge,key);
             keys.release=focused && !covered && released;
-            bool use=pad.connected && focused && !covered;
+            if (backgroundPad) keys.inactive=false;
+            const bool use=pad.connected && ((focused && !covered) || backgroundPad);
             storyController.update(keys,use?pad.lx:0,use?-int(pad.ly):0,use && pad.held[linux_pad::A],
                                    use && pad.held[linux_pad::B],use && pad.held[linux_pad::X]);
             if(use)keys.gameButtons|=(pad.held[linux_pad::Y]?8u:0u)|(pad.held[linux_pad::LB]?16u:0u)|
@@ -226,18 +231,18 @@ class LinuxDesktopInput {
             keys.pointerHeld=focused && !covered && button;
             storyCovered=onStory(keys);
         }
-        bool inactive=!focused || covered || storyCovered;
-        const bool flying=fly(!inactive,pad,at,held(1)!=0,wheel,dt);
+        const bool inactive=(!focused && !backgroundPad) || covered || storyCovered;
+        const bool flying=fly(!inactive,pad,at,focused && held(1)!=0,wheel,dt);
 
         play_controller::Frame f;
         f.flying=flying;
         f.now=now; f.frame=current; f.dt=dt; f.w=w; f.h=h; f.focused=focused;
         // A page of the game's own (a notice) also lies over it: the controller is not for the game under it.
-        f.covered=covered || storyCovered || (pageCovers && pageCovers(w,h));
+        f.covered=covered || storyCovered || page;
         f.mouse=at; f.wheel=wheel[1];
         f.mouseUsed=pressed || button || released || down(1) || held(1) || up(1) || wheel[0] || wheel[1];
         const int mouseId=fingerFor(pointer,{&padPointer,&movement});
-        pointer.sample(mouseId,pressed,button,released,inactive || mirroredMouse,at,at,dt);
+        pointer.sample(mouseId,pressed,button,released,!focused || inactive || mirroredMouse,at,at,dt);
         const bool battle=play.combat && play.combat->active(uint64_t(now*1000)) && !play.combat->state.cleared;
         f.battleButtons=battleMouse.sample(battle && focused && !f.covered && !flying && !mirroredMouse,
                                            pointer,at,w,h,down(1),held(1),battle?&play.combat->state.bar:nullptr);
@@ -249,7 +254,7 @@ class LinuxDesktopInput {
 
         const int padId=fingerFor(padPointer,{&pointer,&movement});
         padPointer.sample(padId,false,out.tap,false,out.cancelTap || physical,out.at,out.at,dt);
-        battleRing.sample(play.combat,battle && focused && !f.covered && !flying && pad.connected && !physical,
+        battleRing.sample(play.combat,battle && !out.coreCovered && !flying && pad.connected && !physical,
                           padPointer,w,h);
         if (padPointer.visible && padPointer.touch.phase!=bunker::desktop_touch::Stationary)
             log("controller phase=%d position=%.1f,%.1f surface=%d,%d",int(padPointer.touch.phase),out.at.x,out.at.y,w,h);
@@ -257,7 +262,7 @@ class LinuxDesktopInput {
         bunker::windows::keyboard_touch::Stick stick;
         const auto walk=[&](int letter,int arrow){
             const int code=play.keyCode(letter);
-            return !flying && (key(arrow) || (code>=0 && !(code=='b' && (key(305)||key(306))) &&
+            return focused && !flying && (key(arrow) || (code>=0 && !(code=='b' && (key(305)||key(306))) &&
                 !(code==13 && (key(307)||key(308))) && play.latch.key(code,key(code) || (code==304 && key(303)))));
         };
         stick.Set('W',walk('w',273) || out.up); stick.Set('S',walk('s',274) || out.down);
@@ -296,7 +301,7 @@ class LinuxDesktopInput {
         return [this,&read](State &s){
             sample();
             const int button=static_cast<int32_t>(s.gpr.x0.dword);
-            s.gpr.x0.qword=covered || storyCovered || battleMouse.consumes(button) ? 0 : read(button);
+            s.gpr.x0.qword=backgroundInput || covered || storyCovered || battleMouse.consumes(button) ? 0 : read(button);
         };
     }
     // B is the game's Back, as Escape is: held, pressed this frame or let go this frame.
@@ -314,7 +319,7 @@ class LinuxDesktopInput {
                     return;
                 }
             }
-            s.gpr.x0.qword=read ? read(code) : 0;
+            s.gpr.x0.qword=!backgroundInput && read ? read(code) : 0;
         };
     }
 public:

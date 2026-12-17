@@ -146,7 +146,7 @@ struct Cursor {
     // Returns where A taps, in Unity pixels from the bottom left; alpha: the ring's.
     Point update(Point axes,bool mouseInput,bool press,const Frame &f,bool fade,int &alpha) {
         const float w=float(std::max(f.w,1)), h=float(std::max(f.h,1));
-        const Point mouse{f.mouse.x/w,1-f.mouse.y/h};
+        const Point mouse=f.focused ? Point{f.mouse.x/w,1-f.mouse.y/h} : Point{.5f,.5f};
         const bool inside=mouse.x>=0 && mouse.y>=0 && mouse.x<1 && mouse.y<1;
         const bool stick=axes.x || axes.y;
         if (!stick) waitForStick=false;
@@ -172,7 +172,7 @@ struct Cursor {
             alpha=mouseInput ? 0 : int(std::lround(pad_ring_opacity(float(f.now-lastAim),fade)*255));
             showing=alpha>0;
         }
-        if (!positioned) return f.mouse;
+        if (!positioned) return f.focused ? f.mouse : Point{w/2,h/2};
         return {std::round(at.x*w),h-1-std::round(at.y*h)};
     }
 };
@@ -232,7 +232,7 @@ class Controller {
         float values[6]{1,1,1,1,1,1};
         cb_parse(&bindings,text.c_str());
         core.settings(text.c_str(),values);
-        tuning={values[0],values[1],values[2]!=0,values[3]!=0,values[4]!=0,values[5]!=0,desktop_pad::hiddenRing(text)};
+        tuning=desktop_pad::settings(values,text);
     }
     off_t settingsSize=0;
 public:
@@ -246,27 +246,31 @@ public:
     unsigned settingsRevision=0;
 
     const desktop_pad::Tuning &settings() const { return tuning; }
+    // The input shim also needs this snapshot for stories and the camera before frame().
+    bool backgroundInput(double now,bool focused) {
+        loadSettings(now);
+        return !focused && tuning.background;
+    }
     // What the game is told of Escape for edge (0 held, 1 pressed, 2 released): 0 or 1, or -1 for Unity's own answer.
     int escape(int edge,int frame,double now) { return escapeKey.report(core,edge,frame,now); }
 
     Output frame(const Frame &f,linux_pad::State pad) {
         using namespace linux_pad;
         Output out;
-        // The controller is the game's while its window has the keyboard; play is the game's when nothing covers it.
-        const bool connected=pad.connected && f.focused;
-        const bool game=f.focused && !f.covered;
+        const bool background=backgroundInput(f.now,f.focused);
+        const bool connected=pad.connected && (f.focused || background);
+        const bool game=(f.focused || connected) && !f.covered;
         out.coreCovered=!game;
-        loadSettings(f.now);
         CoreState state;
-        if ((connected || bindings.active || (f.key && (f.key('r') || f.key(9) || f.key(32)))) && game && core.state) core.state(&state);
+        if (game && core.state && (connected || bindings.active || (f.key && (f.key('r') || f.key(9) || f.key(32))))) core.state(&state);
         const int screen=state.screen;
         scope=combat && combat->active(uint64_t(f.now*1000)) ? CB_REALTIME : screen;
         latch.begin(bindings,!game ? CB_COUNT : f.flying ? CB_CAMERA : scope,
-                    [&](int code){ return f.key && (f.key(code) || (code==304 && f.key(303))); });
+                    [&](int code){ return f.focused && f.key && (f.key(code) || (code==304 && f.key(303))); });
         if (game && !f.flying) remap(pad,bindings,scope,&latch);
         auto read=[&](int code){
             const int physical=keyCode(code);
-            if (!f.key || physical<0) return false;
+            if (!f.focused || !f.key || physical<0) return false;
             if (physical==Return && (f.key(LeftAlt) || f.key(RightAlt))) return false;
             if (physical=='b' && (f.key(305) || f.key(306))) return false;
             return latch.key(physical,f.key(physical) || (physical==304 && f.key(303)));
@@ -278,7 +282,7 @@ public:
         using Actions=bunker::battle::Controls;
         if (combat) {
             const auto now=uint64_t(f.now*1000);
-            unsigned keys=f.battleButtons,buttons=0;
+            unsigned keys=f.focused ? f.battleButtons : 0,buttons=0;
             for (int i=0;i<4;++i) if (combat->state.bar.slots[i].label[0] && read('5'+i))
                 keys|=bunker::battle::QuickBar::key(i);
             const struct { int key,button; unsigned bit; } bindings[]={
@@ -306,7 +310,7 @@ public:
                 (code=='t' && (consumedKeys&Actions::Target))) return false;
             return read(code);
         };
-        out.bunker=held[Bunker];
+        out.bunker=f.focused && held[Bunker];
 
         // Which screen the game shows decides what the D-pad and the sticks do; a battle rests the ring on the selected character.
         // The pop-up over an item has no Back of its own: B closes it, and is not also the game's Back.
@@ -321,8 +325,8 @@ public:
         }
 
         // The ring: the right stick moves it, the mouse hides it.
-        const bool mouseInput=f.mouseUsed || (lastMouse.x>=0 && (f.mouse.x!=lastMouse.x || f.mouse.y!=lastMouse.y));
-        lastMouse=f.mouse;
+        const bool mouseInput=f.focused && (f.mouseUsed || (lastMouse.x>=0 && (f.mouse.x!=lastMouse.x || f.mouse.y!=lastMouse.y)));
+        lastMouse=f.focused ? f.mouse : Point{-1,-1};
         auto aim=connected && game ? bunker::desktop_touch::thumb(pad.rx,up_positive(pad.ry),8689*tuning.dead) : Point{};
         aim.x*=tuning.cursor; aim.y*=tuning.cursor;
         int alpha=0;
@@ -371,7 +375,7 @@ public:
         // Enter confirms as A does (not with Alt: Alt+Enter is the window's), and Esc also closes an item's pop-up.
         if (enterKey.sample(game,false,(key(Return) || key(KeypadEnter)) && !key(LeftAlt) && !key(RightAlt),false))
             request(desktop_pad::A|desktop_pad::Key);
-        escapeKey.sample(core,(game && key(Escape)) || f.pageEscape,f.frame,f.now);
+        escapeKey.sample(core,(game && key(Escape)) || (f.focused && f.pageEscape),f.frame,f.now);
 
         // Lists: the left stick and the D-pad in the menus, the mouse wheel and Page Up and Page Down anywhere.
         Point left_stick=connected && game ? bunker::desktop_touch::thumb(pad.lx,up_positive(pad.ly),7849*tuning.dead) : Point{};
@@ -379,12 +383,12 @@ public:
         // sideways takes an amount down when there is none to the right, so the wheel and Page keys move it too).
         {
             float across=0, downward=0;
-            Point place{f.mouse.x/std::max(f.w,1),f.mouse.y/std::max(f.h,1)};
+            Point place=f.focused ? Point{f.mouse.x/std::max(f.w,1),f.mouse.y/std::max(f.h,1)} : Point{.5f,.5f};
             if (pageDown.sample(game,false,key(PageDown),false)) downward+=.9f;
             if (pageUp.sample(game,false,key(PageUp),false)) downward-=.9f;
             // This Unity Linux player reports half a unit per wheel notch.
             // Passing it through unchanged makes a quick spin look like a held stick.
-            const bool wheelEnabled=game && !f.flying && !downward && (!f.mouseUsed || f.wheel);
+            const bool wheelEnabled=f.focused && game && !f.flying && !downward && (!f.mouseUsed || f.wheel);
             downward+=listWheel.sample(wheelEnabled,f.wheel*2.f,place);
             if (game && screen==desktop_pad::Menus) {
                 Point axis=left_stick;

@@ -14,10 +14,12 @@ g++ -std=c++17 -O2 "$here/../../native_player/tests/mod-story.cpp" -o "$out/mod-
 gcc -std=gnu11 -Wall -Wextra -c "$core/controller_rules.c" -o "$out/rules.o"
 g++ -std=c++17 -Wall -Wextra -I"$core" "$here/test_play_controller.cpp" "$out/rules.o" -o "$out/test" -lm
 "$out/test"
-g++ -std=c++17 -O2 -w -pthread -DADDRESS_SIZE_BITS=64 -I"$here/../../../third_party/remill-include" \
-    -I"$here/../../../runtime" -I"$here/../../../host" -I"$core" \
-    "$here/../../../recompiler/tests/linux-input.cpp" "$out/rules.o" -o "$out/input"
-"$out/input"
+for region in -UREINCOMP_JP -DREINCOMP_JP; do
+    g++ -std=c++17 -O2 -w -pthread "$region" -DADDRESS_SIZE_BITS=64 -I"$here/../../../third_party/remill-include" \
+        -I"$here/../../../runtime" -I"$here/../../../host" -I"$core" \
+        "$here/../../../recompiler/tests/linux-input.cpp" "$out/rules.o" -o "$out/input"
+    "$out/input"
+done
 g++ -std=c++17 -Wall -Wextra "$here/test_component_list.cpp" -o "$out/component_list"
 "$out/component_list"
 g++ -std=c++17 -Wall -Wextra -pthread "$here/test_write_barrier.cpp" -o "$out/write_barrier"

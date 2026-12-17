@@ -96,10 +96,12 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./gc-suspension.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & $compiler -std=c++17 -O2 -static build/native_player/tests/desktop-input.cpp -ldinput8 -ldxguid -lhid -o desktop-input.exe
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./desktop-input.exe
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($region in '-UREINCOMP_JP', '-DREINCOMP_JP') {
+            & $compiler -std=c++17 -O2 -static $region build/native_player/tests/desktop-input.cpp -ldinput8 -ldxguid -lhid -o desktop-input.exe
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            ./desktop-input.exe
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
           & $compiler -std=c++17 -O2 -static build/native_player/tests/mouse-cursor.cpp -lgdi32 -o mouse-cursor.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./mouse-cursor.exe

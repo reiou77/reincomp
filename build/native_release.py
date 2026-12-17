@@ -268,9 +268,12 @@ def prepare_desktop_app(app):
 
 def prepare_desktop_cursor(app):
     """Add the PC-only settings after the shared controller editor is present."""
-    if 'import desktop_cursor' not in (app/'android_controller.py').read_text(encoding='utf-8'):
+    for marker, patch in (('import desktop_cursor', 'desktop-cursor.patch'),
+                          ('background_gamepad', 'background-gamepad.patch')):
+        if marker in (app/'android_controller.py').read_text(encoding='utf-8'):
+            continue
         run('git', '-c', 'core.autocrlf=false', 'apply', '--no-index', '--ignore-space-change',
-            NATIVE/'desktop-cursor.patch', cwd=app,
+            NATIVE/patch, cwd=app,
             env={**os.environ, 'GIT_CEILING_DIRECTORIES': str(app.resolve().parent)})
     shutil.copy2(NATIVE/'desktop_cursor.py', app)
     shutil.copy2(NATIVE/'desktop-cursor.html', app/'web/templates')

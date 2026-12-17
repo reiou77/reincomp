@@ -109,6 +109,12 @@ Xbox and PlayStation show different names for the same controller buttons. **Bas
   - **Bunker on Windows** – Press the D-pad to highlight a control, then move between controls with the D-pad. Press A or Cross to select, and B or Circle to dismiss a dialog or go back. Use left and right on sliders and drop-downs to change the value.
   - Move the right stick to switch back to the pointer. A or Cross taps or drags, and the left stick scrolls under the pointer.
 
+## Playing with another window active
+
+On Windows and Linux, both Global and JP keep **Background gamepad input** off by default. To play with a controller while working in another window, open **Bunker → Pod Programs → Controller → Settings**, set **Background gamepad input** to **On**, and select **Save**. The change takes effect without restarting.
+
+Keyboard and mouse input stay with the active window. Return to the game to open Bunker. If another game also uses the controller, both games may respond to the same buttons.
+
 ## Cursor
 
 On Windows and Linux, open **Bunker → Pod Programs → Controller → Settings → Cursor** and select **Save** after making changes.

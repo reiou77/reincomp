@@ -17,6 +17,13 @@ using bunker::desktop_touch::Touch;
 }
 
 int main() {
+    char folder[]="/tmp/linux-input-XXXXXX";
+    assert(mkdtemp(folder));
+    const std::string device=std::string(folder)+"/js0",conf=std::string(folder)+"/controller.conf";
+    assert(mkfifo(device.c_str(),0600)==0);
+    const int writer=open(device.c_str(),O_RDWR|O_NONBLOCK);
+    assert(writer>=0 && setenv("REINCOMP_PAD_DIR",folder,1)==0);
+    assert(setenv("REINCOMP_PAD_NAME","Xbox",1)==0);
     LinuxDesktopInput input;
     auto reg=[&](const char *name,auto f){return input.bind(name,reinterpret_cast<void *>(+f));};
     reg("UnityEngine.Time::get_frameCount",[]{return number;});
@@ -36,7 +43,7 @@ int main() {
     auto get=reg("UnityEngine.Input::GetTouch_Injected",[](int index,Touch *p){assert(index==0);p->id=8;});
     State state{};
     Touch contact{};
-    auto touches=[&](bool field=false){state.gpr.x30.qword=field ? 0x827da4f0 : 0;count(state);return state.gpr.x0.qword;};
+    auto touches=[&](bool field=false){state.gpr.x30.qword=field ? GAME_PC(827da4f0) : 0;count(state);return state.gpr.x0.qword;};
     auto first=[&](){state.gpr.x0.qword=0;state.gpr.x1.qword=reinterpret_cast<addr_t>(&contact);get(state);return contact;};
     using namespace bunker::desktop_touch;
     assert(touches()==0);
@@ -116,5 +123,30 @@ int main() {
     tick();assert(!actions.held);
     mouse=false;touches();tick();
     pane.open=true;rightButton=true;touches();tick();assert(actions.cancel && !actions.dodge);
+    // Exercise the joystick -> field and UI paths with the keyboard, mouse
+    // and Bunker shortcut active on a different window.
+    input.play.combat=nullptr;
+    pane.open=rightButton=focused=false; ++number; touches(); pane.sent.clear();
+    const auto send=[&](uint8_t type,uint8_t index,short value){
+        js_event event{0,value,type,index};
+        assert(write(writer,&event,sizeof event)==sizeof event);
+    };
+    send(JS_EVENT_AXIS,0,32767);
+    send(JS_EVENT_BUTTON,6,1);
+    ++number;assert(!touches(true));
+    auto file=std::fopen(conf.c_str(),"w");assert(file);
+    std::fputs("background_gamepad=on\n",file);std::fclose(file);
+    input.play.settingsPath=conf;
+    input.play.core.settings=[](const char *,float *){};
+    left=control=letter=mouse=press=true;
+    ++number;assert(touches(true)==1 && first().phase==Began && !buttonDown());
+    ++number;assert(touches(true)==1 && first().delta.x>0 && !touches());
+    send(JS_EVENT_BUTTON,0,1);
+    ++number;assert(touches()==1 && first().phase==Began && first().position.x==480);
+    assert(std::count(pane.sent.begin(),pane.sent.end(),"toggle")==0);
+    pane.open=true;
+    ++number;assert(touches()==1 && first().phase==Canceled);
+    ++number;assert(!touches(true));
+    close(writer); unlink(device.c_str()); unlink(conf.c_str()); rmdir(folder);
     std::puts("PASS native mouse taps, field-only WASD movement, focus cancellation, physical touchscreen priority, Bunker shortcut");
 }

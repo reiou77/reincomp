@@ -245,7 +245,7 @@ int main(){
     auto read=[](int i){State s{};Touch result{};s.gpr.x0.qword=i;s.gpr.x1.qword=uintptr_t(&result);
         touch(s,reinterpret_cast<P>(readPhysical));return result;};
     auto number=[](uint64_t caller){State s{};s.gpr.x30.qword=caller;count(s,nullptr);return int(s.gpr.x0.qword);};
-    auto next=[&] {++tick;clockMs+=10;return number(0x827da4f0);};
+    auto next=[&] {++tick;clockMs+=10;return number(GAME_PC(827da4f0));};
     assert(inputWindow(HWND(2),HWND(2))==HWND(1));
     assert(!inputWindow(HWND(3),HWND(3)));
     focus=false;assert(!inputWindow(HWND(1),HWND(2)));focus=true;
@@ -854,6 +854,44 @@ int main(){
     keys['d']=true;connected=false;
     assert(next()==1 && read(0).phase==Moved && read(0).delta.x>0);
     keys.fill(false);assert(next()==1 && read(0).phase==Ended);assert(next()==0);
+    // Simulate another application using the keyboard and mouse. Only the
+    // gamepad may drive the player, and only after an explicit opt-in.
+    padLink.window=[]()->HWND{return dashboardOpen?nullptr:HWND(1);};
+    const float defaults[]={1,1,1,1,1,1};
+    tuning=desktop_pad::settings(defaults,"ring_fade=off\n");
+    assert(!tuning.background && !desktop_pad::settings(defaults,"other_background_gamepad=on\n").background);
+    assert(!desktop_pad::settings(defaults,"background_gamepad=on\nbackground_gamepad=off").background);
+    focus=false; connected=true; clockMs+=1100;
+    pad={};pad.sThumbLX=32767;pad.wButtons=XINPUT_GAMEPAD_A;
+    assert(next()==0 && !controller_cursor::alpha);
+    tuning=desktop_pad::settings(defaults,"background_gamepad=on\r\n");
+    assert(tuning.background);
+    const int before=launcherToggles;
+    keys['a']=true;windowsKey=VK_SPACE;held=down=sideDown=sideHeld=true;
+    cursor={-2000,700};mouseWheel(.5f,.5f,WHEEL_DELTA);
+    pad.wButtons=XINPUT_GAMEPAD_BACK;pad.sThumbRX=32000;
+    assert(next()==1 && movement.held && !pointer.held && !skipRequested && !mouseBackHeld);
+    raw.gpr.x0.qword='a';
+    desktop_input::key<0>(raw,reinterpret_cast<void *>(keyHeld));assert(!raw.gpr.x0.qword);
+    mouseButton(raw,reinterpret_cast<void *>(mouseHeld));assert(!raw.gpr.x0.qword);
+    assert(controller_cursor::alpha==255 && controller_cursor::at.x>clientBounds.right/2);
+    const auto last=controller_cursor::at;
+    cursor.x-=100;
+    assert(next()==1 && movement.touch.delta.x>0 && controller_cursor::at.x>last.x);
+    pad.wButtons=XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_B;
+    next();assert(padPointer.held && padBack && !pointer.held && !skipRequested);
+    assert(launcherToggles==before && warps==0);
+    dashboardOpen=true;next();assert(!movement.held && !padPointer.held && !padBack);
+    dashboardOpen=false;pad={};next();
+    assert(next()==0 && !movement.held && !pointer.held);
+    connected=false;sonyConnected=true;sony={};
+    sony.lX=sony.lY=sony.lZ=sony.lRz=32768;sony.rgdwPOV[0]=0xffffffff;
+    sony.rgbButtons[1]=0x80;
+    assert(next()==1 && padPointer.held);
+    tuning.background=false;next();assert(!padPointer.held && padPointer.touch.phase==Canceled);
+    assert(next()==0 && !controller_cursor::alpha);
+    focus=true;sonyConnected=false;held=down=sideDown=sideHeld=false;keys.fill(false);windowsKey=0;
+    next();assert(launcherToggles==before);
     std::puts("Native input passed: WASD/arrows, walk hold/toggle, auto-run shortcuts, mouse Back, touch, controller, focus, web pages, resize, triggers, A and Enter, B and Escape with the pop-up, lists.");
     return 0;
 }

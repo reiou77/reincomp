@@ -240,6 +240,47 @@ void confirm() {
     CHECK(out.ringAlpha==0);
 }
 
+void backgroundGamepad() {
+    using namespace linux_pad;
+    char folder[]="/tmp/play-background-XXXXXX";
+    CHECK(mkdtemp(folder));
+    Rig r;
+    shown={}; requests.clear(); scrolls.clear(); across.clear(); keys.clear();
+    r.c.settingsPath=std::string(folder)+"/controller.conf";
+    r.f.focused=false; r.pad.lx=32767; r.pad.rx=32767; r.pad.held[A]=true;
+    auto out=r.step();
+    CHECK(!r.c.settings().background && out.cancelTap && !out.tap && !out.stick.x && out.coreCovered);
+    auto save=[&](const char *text){
+        auto file=std::fopen(r.c.settingsPath.c_str(),"w");
+        CHECK(file);
+        if(file){std::fputs(text,file);std::fclose(file);}
+        return r.step(1.1);
+    };
+    CHECK(save("background_gamepad=only\n").coreCovered);
+    r.pad.held[A]=false;
+    r.f.mouse={-800,300}; r.f.mouseUsed=true; r.f.wheel=1; r.f.pageEscape=true;
+    r.f.key=[](int){ CHECK(false); return true; };
+    out=save("background_gamepad=on\r\n");
+    CHECK(r.c.settings().background && !out.coreCovered && out.stick.x>0 && out.ringX>640 && out.ringAlpha);
+    int x=out.ringX;
+    r.f.mouse={-700,500}; r.pad.held[A]=r.pad.held[B]=r.pad.held[Bunker]=true;
+    out=r.step();
+    CHECK(out.tap && out.back && !out.bunker && out.ringX>x && out.at.x>640);
+    CHECK(scrolls.empty() && requests.empty());
+    r.pad.held[LB]=true; r.step();
+    CHECK(requests==std::vector<int>{desktop_pad::LB});
+    shown.screen=desktop_pad::Menus; r.pad.ly=-32767; out=r.step();
+    CHECK(!out.stick.x && !scrolls.empty() && scrolls.back()<0);
+    r.f.covered=true; out=r.step();
+    CHECK(out.coreCovered && out.cancelTap && !out.back && !out.tap && !out.ringAlpha);
+    r.f.covered=false; r.pad.connected=false; CHECK(r.step().coreCovered);
+    r.pad.connected=true; shown={}; CHECK(!r.step().coreCovered);
+    out=save("background_gamepad=off\r\n");
+    CHECK(out.coreCovered && out.cancelTap && !out.tap && !out.stick.x && !out.ringAlpha);
+    CHECK(unlink(r.c.settingsPath.c_str())==0 && rmdir(folder)==0);
+    requests.clear(); scrolls.clear(); across.clear();
+}
+
 void fadeOff() {
     using namespace linux_pad;
     char folder[]="/tmp/play-conf-XXXXXX";
@@ -470,6 +511,7 @@ int main() {
     customBindings();
     joystick();
     refocus();
+    backgroundGamepad();
     triggers();
     confirm();
     fadeOff();

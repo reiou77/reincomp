@@ -111,6 +111,7 @@ static bunker::desktop_touch::BattleMouse battleMouse;
 static bunker::desktop_touch::BattleRing battleRing;
 // The game side of the controller's direct buttons (GameAssembly.dll): Bunker's controller code.
 struct PadLink {
+    HWND (*window)()=nullptr;
     void (*request)(int)=nullptr;
     int (*screen)(float *)=nullptr;
     void (*covered)(bool)=nullptr;
@@ -122,6 +123,7 @@ struct PadLink {
         if(resolved)return;
         resolved=true;
         const auto dll=GetModuleHandleW(L"GameAssembly.dll");
+        window=reinterpret_cast<HWND(*)()>(GetProcAddress(dll,"DesktopPadWindow"));
         request=reinterpret_cast<void(*)(int)>(GetProcAddress(dll,"DesktopPadRequest"));
         screen=reinterpret_cast<int(*)(float *)>(GetProcAddress(dll,"DesktopPadScreen"));
         covered=reinterpret_cast<void(*)(bool)>(GetProcAddress(dll,"DesktopPadCovered"));
@@ -214,7 +216,8 @@ static void loadTuning(){
     float values[6]{1,1,1,1,1,1};
     cb_parse(&bindings,text.c_str());
     padLink.settings(text.c_str(),values);
-    tuning={values[0],values[1],values[2]!=0,values[3]!=0,values[4]!=0,values[5]!=0,desktop_pad::hiddenRing(text)};
+    tuning=desktop_pad::settings(values,text);
+    desktop_gamepad::setBackground(tuning.background);
 }
 static bool skipRequested, autoRunRequested;
 // A button held while focus returns or a controller reconnects is not a new press.
@@ -249,10 +252,10 @@ struct FreeCam {
         input=reinterpret_cast<void(*)(const float *)>(GetProcAddress(dll,"DesktopFreeCamInput"));
     }
     // True while the camera is flown: the controller and the wheel are used up here.
-    bool sample(bool game,bool connected,XINPUT_GAMEPAD &pad,Point mouse,bool look,float *wheel,float dt,float dead){
+    bool sample(bool game,bool connected,XINPUT_GAMEPAD &pad,Point mouse,bool look,float *wheel,float dt,float dead,bool keyboard){
         resolve();
         if(!toggle || !active || !input)return false;
-        const auto held=[&](int vk){return game && boundKey(CB_CAMERA,vk);};
+        const auto held=[&](int vk){return game && keyboard && boundKey(CB_CAMERA,vk);};
         auto cameraPad=pad;
         mapPad(cameraPad,CB_CAMERA);
         free_cam_controls::Keys keys;
@@ -514,7 +517,7 @@ struct ControllerCursor {
     bool positioned=false, sampledMouse=false, showing=false, waitForStick=false;
     ULONGLONG lastAim{};
 
-    Point update(HWND game,Point axes,POINT swipe,bool mouseInput,bool press,float dt,int w,int h,Point fallback){
+    Point update(HWND game,Point axes,POINT swipe,bool mouseInput,bool press,float dt,int w,int h,Point fallback,bool focused){
         if(game!=owner){
             if(showing)controller_cursor::display(owner,{},0);
             *this={};
@@ -523,7 +526,8 @@ struct ControllerCursor {
         RECT bounds{};
         if(!game || !GetClientRect(game,&bounds) || bounds.right<1 || bounds.bottom<1)return fallback;
         POINT screen{};
-        const bool located=GetCursorPos(&screen);
+        const bool located=focused && GetCursorPos(&screen);
+        if(!located)sampledMouse=false;
         if(located){
             mouseInput|=sampledMouse && (screen.x!=previousMouse.x || screen.y!=previousMouse.y);
             previousMouse=screen;
@@ -663,6 +667,7 @@ struct BrowserPad {
     }
 };
 static BrowserPad browserPad;
+static bool backgroundInput=false;
 // The setup process owns the foreground HWND when Unity is embedded. After
 // a border drag, focus can briefly be on that frame instead of its child.
 static HWND inputWindow(HWND foreground,HWND parent){
@@ -686,9 +691,13 @@ static void advance(){
         const auto *value=_wgetenv(L"REINCOMP_WINDOW_PARENT");
         return value?reinterpret_cast<HWND>(_wcstoui64(value,nullptr,10)):nullptr;
     }();
+    padLink.resolve();
+    loadTuning();
     HWND window=inputWindow(GetForegroundWindow(),parent);
     const bool focused=window!=nullptr;
-    realCount=physicalCount();
+    backgroundInput=!focused && tuning.background;
+    if(backgroundInput && padLink.window)window=padLink.window();
+    realCount=backgroundInput?0:physicalCount();
     if(!realCount || physicalTouch)sampleFingers(physicalTouch);
     int w=width(), h=height();
     float dt=deltaTime(), mouse[3]{};
@@ -701,8 +710,9 @@ static void advance(){
     XINPUT_GAMEPAD pad{};
     POINT swipe{};
     bool touchpadClick=false;
-    if(!focused)desktop_gamepad::touchpad.lastPoll=0;
-    bool padConnected=focused && controller(window,pad,swipe,touchpadClick);
+    if(!window)desktop_gamepad::touchpad.lastPoll=0;
+    bool padConnected=window && controller(window,pad,swipe,touchpadClick);
+    const bool backgroundPad=backgroundInput && padConnected;
     static auto story=reinterpret_cast<bool (*)(const reincomp::stories::Input *)>(
         GetProcAddress(GetModuleHandleW(L"GameAssembly.dll"),"ModStoryInput"));
     if(story){
@@ -739,10 +749,12 @@ static void advance(){
         }
         if(!gameKeys)keys.release=true;
         static reincomp::stories::Controller remote;
-        int buttons=padConnected && gameKeys?pad.wButtons:0;
+        const bool usePad=padConnected && (gameKeys || backgroundPad);
+        if(backgroundPad)keys.inactive=false;
+        int buttons=usePad?pad.wButtons:0;
         int x=buttons&XINPUT_GAMEPAD_DPAD_LEFT?-32767:buttons&XINPUT_GAMEPAD_DPAD_RIGHT?32767:pad.sThumbLX;
         int y=buttons&XINPUT_GAMEPAD_DPAD_UP?32767:buttons&XINPUT_GAMEPAD_DPAD_DOWN?-32767:pad.sThumbLY;
-        remote.update(keys,gameKeys?x:0,gameKeys?y:0,buttons&XINPUT_GAMEPAD_A,buttons&XINPUT_GAMEPAD_B,buttons&XINPUT_GAMEPAD_X);
+        remote.update(keys,usePad?x:0,usePad?y:0,buttons&XINPUT_GAMEPAD_A,buttons&XINPUT_GAMEPAD_B,buttons&XINPUT_GAMEPAD_X);
         keys.gameButtons|=(buttons&XINPUT_GAMEPAD_Y?8u:0u)|(buttons&XINPUT_GAMEPAD_LEFT_SHOULDER?16u:0u)|
                           (buttons&XINPUT_GAMEPAD_RIGHT_SHOULDER?32u:0u);
         storyCovered=story(&keys);
@@ -750,7 +762,7 @@ static void advance(){
     }
     bool button=mouseHeld(0)!=0;
     float wheel[2]{};
-    if(mouseScroll)mouseScroll(wheel);
+    if(focused && mouseScroll)mouseScroll(wheel);
     const auto nativeWheel=takeWheel();
     // Both sources can describe the same notch. Give free camera and lists
     // the same single sample, and always drain it when focus is lost.
@@ -809,16 +821,10 @@ static void advance(){
     static WORD battleButtons=0;
     battleButtons &= pad.wButtons;
     if (!inBattle && !bindings.active) pad.wButtons &= ~battleButtons;
-    padLink.resolve();
-    loadTuning();
     if(!tuning.touchpad){swipe={};touchpadClick=false;}
-    {
-        GUITHREADINFO owner{sizeof(owner)};
-        const bool keysHere=focused && GetGUIThreadInfo(0,&owner) &&
-                            (owner.hwndFocus==window || (parent && owner.hwndFocus==parent));
-        flying=freeCam.sample(keysHere && !storyCovered,padConnected,pad,pos,mouseHeld(1)!=0,wheel,dt,tuning.dead);
-        if(flying){swipe={};touchpadClick=false;}
-    }
+    flying=freeCam.sample((gameKeys || backgroundPad) && !storyCovered,padConnected,pad,pos,
+                          gameKeys && mouseHeld(1)!=0,wheel,dt,tuning.dead,gameKeys);
+    if(flying){swipe={};touchpadClick=false;}
     // Which screen the game shows decides what X, Y and the D-pad do; a battle rests the ring on the selected character.
     int screen=desktop_pad::Field;
     bool canConfirm=false,popover=false;
@@ -849,18 +855,18 @@ static void advance(){
     // sides of the WebView. Require a release after reconnect or refocus.
     static bool launcherButtonReady=false;
     const bool launcherButtonDown=(pad.wButtons&XINPUT_GAMEPAD_BACK)!=0;
-    if(padConnected && launcherButtonReady && launcherButtonDown){
+    if(focused && padConnected && launcherButtonReady && launcherButtonDown){
         const BOOL posted=PostMessageW(window,bunker::web_controller::ToggleLauncher,0,0);
         if(tracePointer)if(auto log=std::fopen("desktop-input.log","a")){
             std::fprintf(log,"frame=%d launcher toggle posted=%d\n",current,int(posted));
             std::fclose(log);
         }
     }
-    launcherButtonReady=padConnected && !launcherButtonDown;
+    launcherButtonReady=focused && padConnected && !launcherButtonDown;
     auto aim=thumb(pad.sThumbRX,pad.sThumbRY,int(XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE*tuning.dead));
     aim.x*=tuning.cursor;aim.y*=tuning.cursor;
-    pos=controllerCursor.update(padConnected?window:nullptr,aim,swipe,mouseAction || realCount,
-                                (pad.wButtons&XINPUT_GAMEPAD_A)!=0,dt,w,h,pos);
+    pos=controllerCursor.update(padConnected?window:nullptr,aim,swipe,focused && (mouseAction || realCount),
+                                (pad.wButtons&XINPUT_GAMEPAD_A)!=0,dt,w,h,pos,focused);
     if(tracePointer && (swipe.x || swipe.y)){
         if(auto log=std::fopen("desktop-input.log","a")){
             std::fprintf(log,"frame=%d touchpad delta=%ld,%ld position=%.1f,%.1f\n",current,swipe.x,swipe.y,pos.x,pos.y);
@@ -870,7 +876,7 @@ static void advance(){
     static const auto hit=reinterpret_cast<bunker::web_controller::HitTest>(
         GetProcAddress(GetModuleHandleW(L"GameAssembly.dll"),"DesktopWebTargetAt"));
     const bool aiming=aim.x || aim.y || swipe.x || swipe.y || touchpadClick;
-    const bool dashboard=storyCovered || browserPad.route(window,padConnected,pad,controllerCursor.client,dt,hit,
+    const bool dashboard=storyCovered || browserPad.route(window,focused && padConnected,pad,controllerCursor.client,dt,hit,
                                                           bunker::web_controller::post,aiming);
     if(browserPad.selecting && controllerCursor.showing){
         controller_cursor::display(window,{},0);
@@ -879,7 +885,7 @@ static void advance(){
     // Dashboard navigation and launcher shortcuts always use physical controls.
     const int scope=inBattle ? CB_REALTIME : screen;
     latch.begin(bindings,dashboard ? CB_COUNT : flying ? CB_CAMERA : scope,
-                [](int code){return GetAsyncKeyState(nativeKey(code))<0;});
+                [&](int code){return gameKeys && GetAsyncKeyState(nativeKey(code))<0;});
     if(!dashboard && !flying)mapPad(pad,scope);
     // Bunker gets first refusal on Back, even when an item pop-up is
     // visible in the game underneath it. A held B closes only one layer.
@@ -922,7 +928,8 @@ static void advance(){
     }
 
     bunker::windows::keyboard_touch::Stick keys;
-    const bool fieldInput=gameKeys && !dashboard;
+    const bool fieldInput=(gameKeys || backgroundPad) && !dashboard;
+    const bool keyboardInput=gameKeys && !dashboard;
     static Shortcut skip, autoRun, walkToggle;
     if(tracePointer){
         static WORD lastButtons=0;
@@ -935,7 +942,7 @@ static void advance(){
     static bool walking=false;
     // Poll shortcuts on one clock. Unity can report a delayed key-down after
     // the Win32 release of the same press.
-    const auto heldKey=[&](int vk){return fieldInput && !flying && boundKey(scope,vk);};
+    const auto heldKey=[&](int vk){return keyboardInput && !flying && boundKey(scope,vk);};
     using Buttons = bunker::battle::Controls;
     unsigned combatKeys=0,padButtons=0;
     if (inBattle) {
@@ -954,7 +961,7 @@ static void advance(){
         if (pad.wButtons & XINPUT_GAMEPAD_RIGHT_SHOULDER) padButtons |= Buttons::Next;
         if (pad.wButtons & XINPUT_GAMEPAD_RIGHT_THUMB) padButtons |= Buttons::Target;
     }
-    combatKeys |= battleMouse.sample(inBattle && fieldInput && !flying && !suppressMouse && !combat.state.cleared,
+    combatKeys |= battleMouse.sample(inBattle && keyboardInput && !flying && !suppressMouse && !combat.state.cleared,
                                     pointer,{mouse[0],mouse[1]},w,h,mouseDown(1),mouseHeld(1),&combat.state.bar);
     const bool playing=combat.sample(combatNow,fieldInput && !flying,combatKeys,padConnected,padButtons);
     battleRing.sample(&combat,playing && padConnected,padPointer,w,h);
@@ -1017,7 +1024,7 @@ static void advance(){
     if(enterKey.sample(fieldInput,false,heldKey(VK_RETURN) && GetAsyncKeyState(VK_MENU)>=0,false) && padLink.request)
         padLink.request(desktop_pad::A|desktop_pad::Key);
     const ULONGLONG pageEscaped=pageEscapeAt.exchange(0);
-    const bool fromPage=fieldInput && pageEscaped && GetTickCount64()-pageEscaped<500;
+    const bool fromPage=keyboardInput && pageEscaped && GetTickCount64()-pageEscaped<500;
     escapeKey.sample(heldKey(VK_ESCAPE) || fromPage,current,GetTickCount64());
     // Lists: the left stick and the D-pad in the menus, the mouse wheel and Page Up and Page Down anywhere.
     // Both ways go to the game side, which uses the one the list scrolls along (a list that scrolls only
@@ -1030,7 +1037,8 @@ static void advance(){
         // Wheel messages can reach the foreground game before a hidden
         // WebView gives back keyboard focus. Keep shortcuts gated.
         static bunker::desktop_touch::ListWheel listWheel;
-        if(nativeWheel.steps)place=nativeWheel.at;
+        if(!focused)place={.5f,.5f};
+        else if(nativeWheel.steps)place=nativeWheel.at;
         const float steps=(gameKeys || nativeWheel.steps)?wheel[1]:0;
         const float wheelDown=listWheel.sample(focused && !dashboard && !flying && !button && !down,steps,place);
         down+=wheelDown;
@@ -1064,16 +1072,16 @@ static void advance(){
         pad.wButtons&=~(XINPUT_GAMEPAD_DPAD_UP|XINPUT_GAMEPAD_DPAD_DOWN|XINPUT_GAMEPAD_DPAD_LEFT|XINPUT_GAMEPAD_DPAD_RIGHT);
     if(!fieldInput){skipRequested=false;autoRunRequested=false;}
     const bool backWasHeld=mouseBackHeld;
-    const bool backButton=fieldInput && mouseHeld(3);
-    mouseBackDown=fieldInput && mouseDown(3);
+    const bool backButton=keyboardInput && mouseHeld(3);
+    mouseBackDown=keyboardInput && mouseDown(3);
     mouseBackHeld=backButton && (backWasHeld || mouseBackDown);
-    mouseBackUp=fieldInput && (backWasHeld || mouseBackDown) && mouseUp(3);
-    if(focused&&!dashboard){
+    mouseBackUp=keyboardInput && (backWasHeld || mouseBackDown) && mouseUp(3);
+    if((focused || backgroundPad) && !dashboard){
         // Unity can miss keyboard state when its window is embedded in the launcher.
         // The host can retain focus after Deploy. A focused WebView owns its own keys.
         auto active=[&](int key,int vk){
             const int code=cb_key(&bindings,scope,key);
-            const bool held=fieldInput && !flying && allowedKey(code) &&
+            const bool held=keyboardInput && !flying && allowedKey(code) &&
                 (keyHeld(code) || (keyDown && keyDown(code)) || (parent && heldKey(vk)));
             return latch.key(code,held);
         };
@@ -1109,7 +1117,7 @@ static void advance(){
     static int stickWidth=w,stickHeight=h;
     static bool resizingStick=false,usedController=false;
     resizingStick=(w!=stickWidth || h!=stickHeight) && (movement.held || (resizingStick && moving));
-    const bool cancelMovement=!focused || dashboard || w<=0 || h<=0 ||
+    const bool cancelMovement=(!focused && !backgroundPad) || dashboard || w<=0 || h<=0 ||
         resizingStick || (usedController && !padConnected && !keys.Any());
     stickWidth=w;stickHeight=h;
     usedController=padConnected && (analog.x || analog.y || (pad.wButtons &
@@ -1178,6 +1186,7 @@ static void touch(State &s,void *fn){
     invoke<void,int32_t,P>(s,fn);
 }
 template<int edge> static void key(State &s,void *fn){
+    if(tuning.background)advance();
     if(storyCovered){s.gpr.x0.qword=0;return;}
     if(s.gpr.x0.dword==27){
         advance();
@@ -1187,12 +1196,13 @@ template<int edge> static void key(State &s,void *fn){
         const int escape=escapeKey.report(edge,frameNumber,GetTickCount64());
         if(active || escape>=0){s.gpr.x0.qword=active || escape>0;return;}
     }
+    if(backgroundInput){s.gpr.x0.qword=0;return;}
     invoke<uint8_t,int32_t>(s,fn);
 }
 static void mouseButton(State &s,void *fn){
     // StandaloneInputModule also polls the physical buttons directly.
-    if(combat.state.wave || battleMouse.hidden || storyCovered || (mouseDown && mouseDown(0)))advance();
-    if(storyCovered || battleMouse.consumes(int(s.gpr.x0.dword))){s.gpr.x0.qword=0;return;}
+    if(tuning.background || combat.state.wave || battleMouse.hidden || storyCovered || (mouseDown && mouseDown(0)))advance();
+    if(backgroundInput || storyCovered || battleMouse.consumes(int(s.gpr.x0.dword))){s.gpr.x0.qword=0;return;}
     invoke<uint8_t,int32_t>(s,fn);
 }
 static Call bind(const char *keyName,void *fn){

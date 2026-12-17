@@ -1,0 +1,83 @@
+diff --git a/android_controller.py b/android_controller.py
+--- a/android_controller.py
++++ b/android_controller.py
+@@ -136,14 +136,16 @@
+ def parse_settings(lines):
+     """Read the supported choices from one snapshot of controller.conf."""
+-    settings = dict(DEFAULTS)
++    settings = dict(DEFAULTS, background_gamepad="off")
+     for line in lines:
+         key, _, value = line.partition("=")
+         key, value = key.strip(), value.strip()
+-        if key in OPTIONS and (value in dict(OPTIONS[key]) or (key == "ring_fade" and value == "hidden")):
++        if key == "background_gamepad" and value in ("off", "on"):
++            settings[key] = value
++        elif key in OPTIONS and (value in dict(OPTIONS[key]) or (key == "ring_fade" and value == "hidden")):
+             settings[key] = value
+     return settings
+ 
+ 
+-def write_settings(path=None, *, bindings=None, pointer=None, device="android", **choices):
++def write_settings(path=None, *, bindings=None, pointer=None, background_gamepad=None, device="android", **choices):
+     settings = dict(DEFAULTS)
+     desktop = device in ("windows", "linux")
+@@ -157,5 +159,12 @@
+     path = path or conf_path()
+     from tempfile import NamedTemporaryFile
+-    text = "".join(f"{key}={settings[key]}\n" for key in OPTIONS) + input_bindings.serialize(path, bindings, device)
++    text = "".join(f"{key}={settings[key]}\n" for key in OPTIONS)
++    if desktop:
++        if background_gamepad is None:
++            background_gamepad = read_settings(path)["background_gamepad"]
++        if background_gamepad not in ("off", "on"):
++            raise ValueError(bunker_text.t("pods.controller.unknown_setting"))
++        text += f"background_gamepad={background_gamepad}\n"
++    text += input_bindings.serialize(path, bindings, device)
+     if desktop:
+         text += desktop_cursor.serialize(path, pointer)
+@@ -238,8 +247,9 @@
+ @router.post("/controller")
+ def save(request: Request, pad: str = Form("xbox"), cursor_speed: str = Form("normal"), dead_zone: str = Form("normal"), direct_buttons: str = Form("on"),
+-         walk_toggle: str = Form("on"), touchpad: str = Form("on"), ring_fade: str = Form("on"), bindings: str | None = Form(None), pointer: str | None = Form(None)):
++         walk_toggle: str = Form("on"), touchpad: str = Form("on"), ring_fade: str = Form("on"), bindings: str | None = Form(None), pointer: str | None = Form(None),
++         background_gamepad: str | None = Form(None)):
+     desktop(request)
+     try:
+-        write_settings(bindings=bindings, pointer=pointer, device=device(request), cursor_speed=cursor_speed, dead_zone=dead_zone, direct_buttons=direct_buttons, walk_toggle=walk_toggle,
++        write_settings(bindings=bindings, pointer=pointer, background_gamepad=background_gamepad, device=device(request), cursor_speed=cursor_speed, dead_zone=dead_zone, direct_buttons=direct_buttons, walk_toggle=walk_toggle,
+                        touchpad=touchpad, ring_fade=ring_fade)
+     except Exception as exc:
+diff --git a/android_platforms.py b/android_platforms.py
+--- a/android_platforms.py
++++ b/android_platforms.py
+@@ -210,5 +210,6 @@
+ def controller_save(platform: str = Form(...), pad: str = Form("xbox"), cursor_speed: str = Form("normal"),
+                     dead_zone: str = Form("normal"), direct_buttons: str = Form("on"), walk_toggle: str = Form("on"),
+-                    touchpad: str = Form("on"), ring_fade: str = Form("on"), bindings: str | None = Form(None), pointer: str | None = Form(None)):
++                    touchpad: str = Form("on"), ring_fade: str = Form("on"), bindings: str | None = Form(None), pointer: str | None = Form(None),
++                    background_gamepad: str | None = Form(None)):
+     pad = pad if pad in android_controller.PADS else "xbox"
+     if platform not in PLATFORMS:
+@@ -216,5 +217,5 @@
+     try:
+         folder(platform).mkdir(parents=True, exist_ok=True)
+-        android_controller.write_settings(folder(platform) / "controller.conf", bindings=bindings, pointer=pointer, device=platform, cursor_speed=cursor_speed, dead_zone=dead_zone,
++        android_controller.write_settings(folder(platform) / "controller.conf", bindings=bindings, pointer=pointer, background_gamepad=background_gamepad, device=platform, cursor_speed=cursor_speed, dead_zone=dead_zone,
+                                           direct_buttons=direct_buttons, walk_toggle=walk_toggle, touchpad=touchpad, ring_fade=ring_fade)
+     except Exception as exc:
+diff --git a/web/templates/controller.html b/web/templates/controller.html
+--- a/web/templates/controller.html
++++ b/web/templates/controller.html
+@@ -163,4 +163,12 @@
+     </div>
+     {% endfor %}
++    {% if keys %}
++    <div class="setting">
++      <label for="background_gamepad">{{ t("pods.controller.setting.background_gamepad", "Background gamepad input") }}{{ info(t("pods.controller.setting.background_gamepad_info", "Keep playing with a gamepad while another window has focus. Keyboard and mouse input stay with the active window. Other games may also respond to the same gamepad.")) }}</label>
++      <select id="background_gamepad" name="background_gamepad">
++        {% for value in ("off", "on") %}<option value="{{ value }}"{% if settings.background_gamepad == value %} selected{% endif %}>{{ t("pods.controller.option." ~ value) }}</option>{% endfor %}
++      </select>
++    </div>
++    {% endif %}
+   </div>
+   {% if keys %}{% include "desktop-cursor.html" %}{% endif %}

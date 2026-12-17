@@ -13,17 +13,25 @@ enum { HostBack=0x40 };
 enum { RingPlace=0x100, CanConfirm=0x200, Popover=0x400 };
 enum Screen { Field, Battle, Menus };
 // tools/controller.conf as Pod Programs' Controller page writes it.
-struct Tuning { float cursor=1, dead=1; bool direct=true, walk=true, touchpad=true, fade=true, hidden=false; };
-// Older controller rules ignore "hidden" and keep their auto-fade timing.
-// The desktop overlay can suppress drawing without changing targeting.
-inline bool hiddenRing(std::string_view text) {
-    constexpr std::string_view setting="ring_fade=hidden";
+struct Tuning {
+    float cursor=1, dead=1;
+    bool direct=true, walk=true, touchpad=true, fade=true, hidden=false, background=false;
+};
+// These desktop extensions are independent of the six shared controller settings.
+inline std::string_view setting(std::string_view text,std::string_view key) {
+    std::string_view value;
     while (!text.empty()) {
         const auto end=text.find_first_of("\r\n");
-        if (text.substr(0,end)==setting) return true;
+        const auto line=text.substr(0,end);
+        if (line.substr(0,key.size())==key) value=line.substr(key.size());
         if (end==text.npos) break;
         text.remove_prefix(end+1);
     }
-    return false;
+    return value;
+}
+inline bool hiddenRing(std::string_view text) { return setting(text,"ring_fade=")=="hidden"; }
+inline Tuning settings(const float *values,std::string_view text) {
+    return {values[0],values[1],values[2]!=0,values[3]!=0,values[4]!=0,values[5]!=0,
+            hiddenRing(text),setting(text,"background_gamepad=")=="on"};
 }
 }

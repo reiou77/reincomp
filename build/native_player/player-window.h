@@ -284,6 +284,11 @@ extern "C" __declspec(dllexport) int QueryGamePage(const wchar_t *id,int query,w
     if(out&&capacity>int(value.size()))std::copy(value.c_str(),value.c_str()+value.size()+1,out);
     return static_cast<int>(value.size());
 }
+// Background gamepad input must use our Unity client, never another app's
+// foreground window. Leave web views alone so they cannot take focus.
+extern "C" __declspec(dllexport) HWND DesktopPadWindow(){
+    return bunker::windows::BunkerView::HasControllerArea() ? nullptr : player_window::attached.load();
+}
 extern "C" __declspec(dllexport) uint32_t DesktopWebTargetAt(HWND window,POINT at,uint32_t *dashboard){
     *dashboard=0;
     if(!bunker::windows::BunkerView::HasControllerArea())return 0;

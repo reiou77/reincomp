@@ -38,6 +38,7 @@ static IDirectInput8W *api;
 static IDirectInputDevice8W *device;
 static std::atomic<bool> devicesChanged{true};
 static HWND deviceWindow;
+static bool background=false;
 
 // The embedded Unity HWND is a child and its top-level launcher belongs
 // to another process. DirectInput needs a top-level HWND of its own process.
@@ -65,6 +66,13 @@ static void closeDevice(){
     touchpad.close();
     if(device){device->Unacquire();device->Release();device=nullptr;}
 }
+static void setBackground(bool enabled){
+    if(background==enabled)return;
+    background=enabled;
+    // Cooperative level is selected at acquisition. Reopen on a live settings change.
+    closeDevice();
+    devicesChanged.store(true);
+}
 static void shutdown(){
     closeDevice();
     if(api){api->Release();api=nullptr;}
@@ -80,9 +88,9 @@ static BOOL CALLBACK openController(const DIDEVICEINSTANCEW *info,void *context)
         default:return DIENUM_CONTINUE;
     }
     if(FAILED(api->CreateDevice(info->guidInstance,&device,nullptr)))return DIENUM_CONTINUE;
-    // readPlayStation is polled only while the game is foreground. The hidden
-    // owner itself cannot acquire a DISCL_FOREGROUND device.
-    const DWORD mode=context==deviceWindow?DISCL_BACKGROUND:DISCL_FOREGROUND;
+    // The embedded player's hidden owner cannot acquire a foreground device.
+    // The input sampler still gates reads for both kinds of window.
+    const DWORD mode=background || context==deviceWindow ? DISCL_BACKGROUND : DISCL_FOREGROUND;
     if(FAILED(device->SetDataFormat(&c_dfDIJoystick)) ||
        FAILED(device->SetCooperativeLevel(static_cast<HWND>(context),mode|DISCL_NONEXCLUSIVE))){
         closeDevice();return DIENUM_CONTINUE;
