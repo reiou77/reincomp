@@ -1,6 +1,7 @@
 #include "../../game/guest.h"
 // Driver for the native player's Windows threads, tied to the verified IL2CPP image.
 #include "guest-scope.h"
+#include "gc-suspension.h"
 extern "C" Memory *GAME_SUB(825aad50)(State &,addr_t,Memory *);
 extern "C" Memory *GAME_SUB(825aae3c)(State &,addr_t,Memory *);
 extern "C" Memory *GAME_SUB(825b25d0)(State &,addr_t,Memory *);
@@ -155,22 +156,19 @@ static Memory *stop(State &s,addr_t pc,Memory *m){
         const auto high=attr.stack_base+attr.stack_size;
         const auto scanHigh=(load<uint8_t>(r+0x20)&4)?load<addr_t>(GAME_PC(879a6ac0)):load<addr_t>(r+0x28);
         if(high!=scanHigh)fail("guest scanner high differs from registered stack");
-        // The collector uses guest memory, signal dispatch and stderr while
-        // workers are parked. Acquire those locks through suspension so a
-        // suspended Unity thread cannot strand the collector behind one.
-        recomp::WithGuestMemoryRead([&]{
-            auto signalLock=signals->LockForThreadSuspension();
-            _lock_file(stderr);
-            if(SuspendThread(t.handle)==DWORD(-1)){
+        // Workers must finish host calls before they can park. Never freeze
+        // an external thread halfway through a file operation or allocation.
+        const char *error=nullptr;
+        {
+            auto files=playerFiles->LockForThreadSuspension();
+            recomp::WithGuestMemoryRead([&]{
+                auto signalLock=signals->LockForThreadSuspension();
+                _lock_file(stderr);
+                error=suspendExternal(t.handle,t.context,t.suspended);
                 _unlock_file(stderr);
-                fail("cannot suspend external native thread");
-            }
-            t.suspended=true;
-            // Read the stopped context before releasing any locks. The
-            // SuspendThread request alone can still be pending.
-            captureSuspended(t);
-            _unlock_file(stderr);
-        });
+            });
+        }
+        if(error)fail(error);
         // The worker stays parked. Grow the snapshot outside the shared locks.
         copyStack(t,false);
         t.record=r;t.previousBlocked=load<uint8_t>(r+0x21);t.previousSp=load<addr_t>(r+0x18);t.guestHigh=high;

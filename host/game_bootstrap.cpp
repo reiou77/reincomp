@@ -102,7 +102,7 @@
 #include <pthread.h>
 #include <bcrypt.h>
 #ifdef REINCOMP_EMBEDDED_PLAYER
-extern "C" void RegisterPlayerJni(bunker::jni::Host *);
+extern "C" void RegisterPlayerJni(bunker::jni::Host *,bunker::windows::FileSystem *);
 extern "C" void PreparePlayerTraces(recomp::Runtime *,recomp::Trace *,size_t);
 #endif
 #if defined(BUNKER_GAME_COLLECTOR_DELIVERY) && BUNKER_GAME_COLLECTOR_DELIVERY
@@ -1271,7 +1271,7 @@ int main(int argc,char **argv){
     }catch(const std::exception &e){std::fprintf(stderr,"Game bootstrap: module bridge %s failed:%s\n",name,e.what());std::abort();}});}
     if(init_jni)InstallDiagnosticJni(java,runtime);else java.Install(runtime);
 #ifdef REINCOMP_EMBEDDED_PLAYER
-    RegisterPlayerJni(&java);
+    RegisterPlayerJni(&java,&files);
 #endif
     zlib.Install(runtime);
     AndroidChoreographer::Config choreographer_config;

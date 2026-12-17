@@ -5,6 +5,7 @@
 #include "../../host/signal_host.h"
 #include "../../host/game_frame_rate.h"
 #include "../../host/jni_host.h"
+#include "../../host/filesystem.h"
 #include <windows.h>
 #include <atomic>
 #include <cmath>
@@ -31,7 +32,9 @@ ModuleRegistry *modules;
 ModuleRegistry *awaitingJni;
 bool androidReady=false;
 bunker::jni::Host *playerJni=nullptr;
-extern "C" void RegisterPlayerJni(bunker::jni::Host *host){
+bunker::windows::FileSystem *playerFiles=nullptr;
+extern "C" void RegisterPlayerJni(bunker::jni::Host *host,bunker::windows::FileSystem *files){
+    playerFiles=files;
     playerJni=host;
     webview_jni::install(*host);
     native_gallery::install(*host);

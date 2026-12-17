@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <shared_mutex>
 #include <optional>
 #include <string>
 
@@ -63,6 +64,14 @@ class FileSystem {
   int Error();
   void SetError(int);
   std::shared_ptr<GuestDescriptors> DescriptorTable() const;
+
+  // A stopped Unity thread must not hold locks that other workers need
+  // to finish their file calls before they can acknowledge a GC pause.
+  struct SuspensionLock {
+    std::unique_lock<std::shared_mutex> names;
+    std::unique_lock<std::recursive_mutex> descriptors;
+  };
+  SuspensionLock LockForThreadSuspension();
   // Android's legacy __sF is three opaque 152-byte FILE objects. Their guest
   // addresses identify independently owned binary duplicates of host stdio.
   addr_t StandardStreamsAddress();

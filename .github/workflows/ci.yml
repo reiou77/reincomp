@@ -92,6 +92,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./field-step.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static -DADDRESS_SIZE_BITS=64 -Ithird_party/remill-include build/native_player/tests/gc-suspension.cpp host/filesystem.cpp host/growdown_memory.cpp runtime/runtime.cpp -latomic -lbcrypt -o gc-suspension.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./gc-suspension.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $compiler -std=c++17 -O2 -static build/native_player/tests/desktop-input.cpp -ldinput8 -ldxguid -lhid -o desktop-input.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./desktop-input.exe

@@ -526,6 +526,10 @@ addr_t FileSystem::ErrnoAddress() { std::lock_guard lock(impl_->mutex); return r
 int FileSystem::Error() {std::lock_guard lock(impl_->mutex);int32_t result;auto &slot=impl_->errors[ThreadKey()];recomp::ReadGuestMemory(&result,reinterpret_cast<addr_t>(&slot),sizeof(result));return result;}
 void FileSystem::SetError(int value){impl_->Error(value);}
 std::shared_ptr<GuestDescriptors> FileSystem::DescriptorTable()const{return impl_->descriptor_table;}
+FileSystem::SuspensionLock FileSystem::LockForThreadSuspension(){
+  // Match Rename and Open: acquire the namespace before the descriptor table.
+  return {std::unique_lock(impl_->namespace_mutex),std::unique_lock(impl_->mutex)};
+}
 addr_t FileSystem::StandardStreamsAddress() {
   std::lock_guard lock(impl_->mutex);
   auto base = reinterpret_cast<addr_t>(impl_->standard_objects.data());
