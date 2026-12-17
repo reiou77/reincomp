@@ -3,7 +3,7 @@
 What changed, newest first, by date and area. A release's heading comes
 above the dated sections it holds.
 
-## 1.1.1 (2026-12-17)
+## 1.2.0 (2026-12-17)
 
 ### Building from source
 
@@ -13,11 +13,11 @@ above the dated sections it holds.
 
 ### Shared servers and portable mods
 
-- Windows and Linux launchers can pair with a Bunker 2.1.2 multiplayer host. Use the address provided by the host, then sign in to your player account. Local play remains the default.
+- Windows and Linux launchers can pair with a Bunker 2.2.0 multiplayer host. Use the address provided by the host, then sign in to your player account. Local play remains the default.
 - Use **My player** for settings shared across installations and **This device** for overrides on one installation.
-- Mod authors can add portable WebAssembly controls and overlays to field scenes. See the [field controls example](https://github.com/veritr1x/reincomp/blob/v1.1.1/docs/game-hooks.md).
+- Mod authors can add portable WebAssembly controls and overlays to field scenes. See the [field controls example](https://github.com/veritr1x/reincomp/blob/v1.2.0/docs/game-hooks.md).
 
-### Bunker 2.1.2
+### Bunker 2.2.0
 
 - **Monthly Mama Medals.** Spend medals from July 2021 through December 2022
   in all 18 exchanges under **Everything open**. **Original calendar** opens
