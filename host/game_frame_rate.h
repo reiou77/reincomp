@@ -69,26 +69,39 @@ inline addr_t Statics(addr_t class_slot) {
   return statics;
 }
 
-inline void ApplyData(int32_t fps, bool repair_interval = true) {
+// Linux applies live Display edits without restarting the player. Remember
+// the exact field and value we wrote, so a later edit can update our cap
+// without taking ownership of an unrelated game preset.
+struct RenderRate {
+  addr_t statics = 0;
+  int32_t fps = 0;
+};
+inline void ApplyData(int32_t fps, bool repair_interval = true, RenderRate *owned = nullptr) {
   if (fps <= 30) return;
+  const auto statics = Statics(kConfigClassSlot);
+  int32_t render_rate = 0;
+  if (statics) recomp::ReadGuestMemory(&render_rate, statics + 4, 4);
+  const bool changing = owned && statics && owned->statics == statics &&
+                        render_rate == owned->fps && render_rate > 30 && render_rate != fps;
   // The preset uses integer division and may run before the host updates
   // Config. Repair the stored interval as well as the input to the preset.
   if (const auto demand = Statics(kOnDemandClassSlot)) {
     int32_t interval = 0;
     recomp::ReadGuestMemory(&interval, demand, sizeof(interval));
-    if (repair_interval && interval > 1 && interval == fps / 30) {
+    if (repair_interval && interval > 1 &&
+        (interval == fps / 30 || (changing && interval == fps / render_rate))) {
       const int32_t every_frame = 1;
       recomp::WriteGuestMemory(demand, &every_frame, sizeof(every_frame));
       std::fprintf(stderr, "Frame rate: render interval %d -> 1\n", interval);
     }
   }
-  const auto statics = Statics(kConfigClassSlot);
   if (!statics) return;
-  int32_t render_rate = 0;
-  recomp::ReadGuestMemory(&render_rate, statics + 4, 4);
-  if (render_rate == 30) {
+  if (render_rate == 30 || changing) {
     recomp::WriteGuestMemory(statics + 4, &fps, 4);
-    std::fprintf(stderr, "Frame rate: Config.UnSavePowerTargetRenderFrameRate 30 -> %d (draw every update)\n", fps);
+    if (owned) *owned = {statics, fps};
+    std::fprintf(stderr, "Frame rate: Config.UnSavePowerTargetRenderFrameRate %d -> %d (draw every update)\n", render_rate, fps);
+  } else if (owned && (owned->statics != statics || owned->fps != render_rate)) {
+    *owned = {};
   }
 }
 

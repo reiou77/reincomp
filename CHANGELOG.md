@@ -32,6 +32,7 @@ above the dated sections it holds.
 
 ### Controls and stability
 
+- **Steam Deck.** Frame pacing now adapts to refresh rate changes while you play. See the [display guide](https://github.com/veritr1x/reincomp/blob/v1.2.0/docs/playing.md) for frame rate settings and diagnostics.
 - **Keyboard and controller.** In **Pod Programs → Controller**, set different
   bindings for Field, Menus, Battle, Real-time and Camera. Test your changes
   before saving. Each platform keeps its own settings.

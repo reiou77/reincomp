@@ -84,6 +84,8 @@ def install(control, token):
     import bunker_text
 
     display.DEFAULTS.update(fps="144", idle="off", heat="off")
+    if (os.getenv("REINCOMP_DECK") or os.getenv("SteamDeck")) == "1":
+        display.DEFAULTS.update(fps="max", resolution="720")
     display.FPS = [(str(rate), f"{rate} FPS") for rate in (30, 60, 90, 120, 144, 165)] + [
         ("max", "pods.display.option.fps_max")]
     display.RESOLUTIONS = [

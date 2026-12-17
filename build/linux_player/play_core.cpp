@@ -19,6 +19,7 @@
 #include "../../host/mod_story.h"
 #include "../native_player/external-scenes.h"
 #include "../../host/fields/game_runtime.h"
+#include "../../host/desktop_pacing.h"
 static reincomp::stories::Player modStories;
 bool linuxStoryInput(const reincomp::stories::Input &input) {
     bool hit=reincomp::game::input(input);
@@ -182,16 +183,18 @@ void linuxPadFrame(bool covered) {
 #endif
     static const bool prepared=(bunker_pad_prepare(resolve),true);
     (void)prepared;
-    bunker_pad_frame(nullptr,covered);
+    desktop_pacing::controller([&]{bunker_pad_frame(nullptr,covered);},stderr);
     voiceFrame();
     linuxTitleFrame(resolve,say);
     freeCamFrame();
     battleScene.render(resolve,say,combatMs());
     static const ReincompSceneHost sceneHost{resolve,il2cpp_resolve_icall,say};
     external_scenes::frame(sceneHost);
-    PadState gamePadState{};
-    bunker_pad_state(&gamePadState);
-    reincomp::game::desktopFrame(sceneHost,modStories.opened || gamePadState.screen!=PAD_SCREEN_FIELD ||
-        gamePadState.popover || reincomp::field::desktop::runner.pending.load()!=0);
+    reincomp::game::desktopFrame(sceneHost,[]{
+        PadState state{};
+        bunker_pad_state(&state);
+        return modStories.opened || state.screen!=PAD_SCREEN_FIELD || state.popover ||
+               reincomp::field::desktop::runner.pending.load()!=0;
+    });
     modStories.render(resolve,say);
 }

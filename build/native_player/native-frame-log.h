@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <chrono>
+#include "../../host/desktop_pacing.h"
 #include <memory>
 #include <utility>
 #include <vector>
@@ -495,7 +496,8 @@ static void observePlayerFrame(){
     const bool autoRun=autoRunPressed && autoRunPressed();
     if(autoRun)desktop_skip::press(desktop_skip::Action::AutoRun,width(),height());
 #ifdef REINCOMP_BUNKER_MODULES
-    desktopPadFrame();
+    desktop_pacing::rate=requestedRate;
+    desktop_pacing::controller(desktopPadFrame,log);
     battle_hud::render();
     static const ReincompSceneHost sceneHost{bunkerApi, [](const char *name) -> void * {
         if (!name) return nullptr;
@@ -503,10 +505,12 @@ static void observePlayerFrame(){
         return it == registry.end() ? nullptr : it->second;
     }, bunkerLog};
     external_scenes::frame(sceneHost);
-    PadState gamePadState{};
-    bunker_pad_state(&gamePadState);
-    reincomp::game::desktopFrame(sceneHost,modStories.opened || gamePadState.screen!=PAD_SCREEN_FIELD ||
-        gamePadState.popover || reincomp::field::desktop::runner.pending.load()!=0);
+    reincomp::game::desktopFrame(sceneHost,[]{
+        PadState state{};
+        bunker_pad_state(&state);
+        return modStories.opened || state.screen!=PAD_SCREEN_FIELD || state.popover ||
+               reincomp::field::desktop::runner.pending.load()!=0;
+    });
     modStories.render(bunkerApi,bunkerLog);
     desktopVoiceFrame();
 #endif
@@ -555,7 +559,12 @@ static void observePlayerFrame(){
             if(pid==GetCurrentProcessId())desired=165;
         }
         if(desired && target()!=desired)setTarget(desired);
-        if(desired && vsync())setVsync(0);
+        static const auto desktop=[]()->desktop_pacing::Resolution {
+            auto it=registry.find("UnityEngine.Screen::get_currentResolution_Injected");
+            return it==registry.end()?nullptr:reinterpret_cast<desktop_pacing::Resolution>(it->second);
+        }();
+        const int sync=idleTarget?0:desktop_pacing::sync(desired,desktop);
+        if(desired && vsync()!=sync)setVsync(sync);
     }
     if(idleTarget!=previousIdleTarget && log){
         std::fprintf(log,"Idle pacing frame=%d idleTarget=%d targetFps=%d renderInterval=%d\n",

@@ -474,12 +474,43 @@ func zipNames(t *testing.T, archive []byte) (names, info string) {
 	return names, info
 }
 
+func TestDeckDisplay(t *testing.T) {
+	for text, want := range map[string]int{"59.94": 60, "89.91": 90, "119.88": 120, "120": 120, "40.01": 40} {
+		if _, _, hz := parseXrandr("   1280x800    144.00  " + text + "*+ 60.00"); hz != want {
+			t.Errorf("%s Hz resolved as %d", text, hz)
+		}
+	}
+	t.Setenv("SteamDeck", "1")
+	t.Setenv("REINCOMP_DECK", "")
+	for _, tc := range []struct {
+		hz              int
+		conf, fps, size string
+	}{
+		{60, "", "60", "1152x720"},
+		{90, "", "90", "1152x720"},
+		{120, "", "120", "1152x720"},
+		{0, "", "60", "1152x720"},
+		{60, "fps=120\nresolution=640", "120", "1024x640"},
+		{90, "fps=30\nresolution=default", "30", "1600x900"},
+	} {
+		d := desktopDisplay(tc.conf, "", "", func() (int, int, int) { return 1280, 800, tc.hz })
+		if d.fps != tc.fps || d.size != tc.size {
+			t.Errorf("%+v gave %s at %s", tc, d.size, d.fps)
+		}
+	}
+	t.Setenv("REINCOMP_DECK", "0")
+	d := desktopDisplay("", "", "", func() (int, int, int) { return 1280, 800, 60 })
+	if d.fps != "144" || d.size != "1600x900" {
+		t.Fatal("desktop defaults changed")
+	}
+}
+
 func TestLinuxDisplay(t *testing.T) {
 	t.Setenv("SDL_OPENGL_LIBRARY", "")
 	root, _ := linuxInstall(t)
 	data := at(root).data
 	listing := "Screen 0: minimum 320 x 200\nDP-1 connected primary 2560x1440+0+0\n   2560x1440    143.97*+ 120.00\n   1920x1080     60.00\n"
-	if w, h, hz := parseXrandr(listing); w != 2560 || h != 1440 || hz != 143 {
+	if w, h, hz := parseXrandr(listing); w != 2560 || h != 1440 || hz != 144 {
 		t.Fatalf("xrandr mode = %dx%d at %d", w, h, hz)
 	}
 	if w, h, hz := parseXrandr("no display"); w != 0 || h != 0 || hz != 0 {

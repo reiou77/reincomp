@@ -544,7 +544,7 @@ func writeLinuxDisplay(data string, display displaySettings) error {
 	return os.Rename(path+".part", path)
 }
 
-var xrandrMode = regexp.MustCompile(`(?m)^\s+(\d+)x(\d+)\s.*?(\d+)(?:\.\d+)?\*`)
+var xrandrMode = regexp.MustCompile(`(?m)^\s+(\d+)x(\d+)\s.*?(\d+(?:\.\d+)?)\*`)
 
 // parseXrandr finds the desktop's current mode in xrandr's listing, where the
 // mode in use carries a star: "   1920x1080     60.00*+  59.94".
@@ -555,8 +555,10 @@ func parseXrandr(listing string) (int, int, int) {
 	}
 	w, _ := strconv.Atoi(m[1])
 	h, _ := strconv.Atoi(m[2])
-	hz, _ := strconv.Atoi(m[3])
-	return w, h, hz
+	// Fractional modes such as 59.94 and 119.88 use nominal 60 and 120.
+	// Truncation otherwise causes a slow periodic missed refresh.
+	hz, _ := strconv.ParseFloat(m[3], 64)
+	return w, h, int(hz + 0.5)
 }
 
 func linuxDisplayMode() (int, int, int) {
