@@ -3,6 +3,32 @@
 What changed, newest first, by date and area. A release's heading comes
 above the dated sections it holds.
 
+## 1.1.1 (2026-12-17)
+
+### Bunker 2.1.1
+
+- **Monthly Mama Medals.** Spend medals from July 2021 through December 2022
+  in all 18 exchanges under **Everything open**. **Original calendar** opens
+  each exchange while its medals are valid. Mama Points keep their own shop.
+- **Fresh builds.** Overview shows the same **Everything open** banner and
+  counts as applying the preset by hand. On an existing installation, choose
+  **Content → Everything open → Apply everything** once to refresh the shops.
+- **Hard enemies.** In **Pod Programs → Mods → Challenges**, choose a multiplier
+  and enable **Include Subjugation bosses** to use it in Subjugation. This
+  setting starts off. Rewards still depend on your score.
+- **Language.** You can now choose Simplified Chinese in Bunker.
+
+### Controls and stability
+
+- **Keyboard and controller.** In **Pod Programs → Controller**, set different
+  bindings for Field, Menus, Battle, Real-time and Camera. Test your changes
+  before saving. Each platform keeps its own settings.
+- **Windows and Linux.** Hide the controller ring or keep it visible. Import
+  a PNG as your mouse cursor and choose its size and click point. Windows
+  also accepts CUR files.
+- **Windows.** Fixed a possible freeze when garbage collection interrupted
+  a thread holding a file or memory allocation lock.
+
 ## 1.1.0 (2026-12-16)
 
 ### Bunker 2.1
