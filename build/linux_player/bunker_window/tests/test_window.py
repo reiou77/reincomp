@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drives bunker-window as the launcher and the game library do, and checks what it answers and shows.
 
-    test_window.py <runtime folder> <fake_game program> <output folder>
+    test_window.py <runtime folder> <fake_game program> <output folder> [--renderer]
 
 Needs Xvfb, openbox, xdotool, xwininfo and ImageMagick. tests/run.sh runs it in Docker.
 The launcher, Pod Programs and the game's asset server are small HTTP servers here; the
@@ -16,6 +16,7 @@ from pathlib import Path
 import queue
 import re
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -255,6 +256,58 @@ def dialog(title, text, key="ctrl+l", folder=False):
     return True
 
 
+def renderer():
+    """Exercise both the accelerated and 2D paths on the build image's X server."""
+    OUT.mkdir(parents=True, exist_ok=True)
+    WORK.mkdir(exist_ok=True)
+    check("renderer: GLES and its dispatch table both come from the host",
+          not any((RUNTIME / "webkit/lib").glob("libGLES*.so*")) and not (RUNTIME / "webkit/lib/libGLdispatch.so.0").exists())
+
+    def probe(site, path, headers):
+        if path == "/tok/":
+            return 200, "text/html", f"""<body><script>
+                const gl = document.createElement('canvas').getContext('webgl2');
+                document.body.style.background = gl ? '{LAUNCHER}' : '{PODS}';
+                fetch('/tok/said?webgl=' + !!gl);
+                </script>""", {}
+        return launcher_site(site, path, headers)
+
+    for forced in (False, True):
+        site = Site(probe)
+        env = dict(os.environ, HOME=str(WORK))
+        if forced:
+            env["BUNKER_WINDOW_GPU"] = "0"
+        else:
+            env.pop("BUNKER_WINDOW_GPU", None)
+        window = subprocess.Popen([RUNTIME / "bunker-window", WORK, site.url + "/tok/"], env=env,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        out = Lines(window.stdout)
+        line = out.expect(r"^window\t\d+$")
+        xid = int(line.split("\t")[1])
+
+        def drawn(gl):
+            g = geometry(xid)
+            colour = LAUNCHER if gl == "true" else PODS
+            return site.saw(r"/tok/said\?webgl=" + gl) and pixel(g["x"] + 100, g["y"] + 100, "webgl-" + gl) == colour
+
+        def crash():
+            # Only the test launcher's own web child. Leave the network process running.
+            pid = int(sh("pgrep", "-P", str(window.pid), "-f", "/WebKitWebProcess "))
+            os.kill(pid, signal.SIGKILL)
+
+        if forced:
+            check("renderer: BUNKER_WINDOW_GPU=0 starts in 2D", wait(lambda: drawn("false")))
+        else:
+            check("renderer: Archive WebGL works by default", wait(lambda: drawn("true")))
+            crash()
+            check("renderer: a web process crash reloads the page in 2D", wait(lambda: drawn("false")))
+            crash()
+            check("renderer: a second crash goes to native setup instead of looping", out.expect("^setup-state$", 10))
+        window.stdin.close()
+        check("renderer: clean shutdown", wait(lambda: window.poll() == 0, 10))
+    return 1 if any(not ok for _, ok, _ in checks) else 0
+
+
 def main():
     shutil.rmtree(WORK, ignore_errors=True)
     for folder in ("root", "data", "files/extracted", "bin", "home/Downloads"):
@@ -264,7 +317,7 @@ def main():
         (WORK / "files" / name).write_bytes(b"x")
     # External links go to the desktop's browser: here, a script that writes down what it was given.
     opener = WORK / "bin" / "xdg-open"
-    opener.write_text(f"#!/bin/sh\necho \"$1 LD=$LD_LIBRARY_PATH SHM=$WEBKIT_DMABUF_RENDERER_FORCE_SHM\" >> {WORK}/opened\n")
+    opener.write_text(f"#!/bin/sh\necho \"$1 LD=$LD_LIBRARY_PATH SHM=$WEBKIT_DMABUF_RENDERER_FORCE_SHM DMA=$WEBKIT_DISABLE_DMABUF_RENDERER\" >> {WORK}/opened\n")
     opener.chmod(0o755)
     # A joystick device the test writes itself: events as <linux/joystick.h> lays them out.
     (WORK / "pads").mkdir()
@@ -399,7 +452,7 @@ def main():
     opened = wait(lambda: (WORK / "opened").exists() and (WORK / "opened").read_text(), 10) or ""
     check("launcher: an outside link goes to the desktop's browser, without the bundle's libraries",
           opened.startswith("https://example.invalid/out LD=") and "webkit" not in opened, opened)
-    check("launcher: desktop browser keeps the host's renderer settings", opened.rstrip().endswith(" SHM="), opened)
+    check("launcher: desktop browser keeps the host's renderer settings", opened.rstrip().endswith(" SHM= DMA="), opened)
     check("launcher: and the page stays", pixel(g["x"] + 600, g["y"] + 100) == LAUNCHER)
     state.write_text(json.dumps({"url": pods.url, "token": TOKEN, "theme": "dark"}))
     send("borderless")
@@ -682,4 +735,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if "--renderer" in sys.argv:
+        sys.exit(renderer())
     main()
