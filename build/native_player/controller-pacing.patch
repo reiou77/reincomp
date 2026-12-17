@@ -1,0 +1,79 @@
+--- a/controller_actions.c
++++ b/controller_actions.c
+@@ -672,7 +672,7 @@
+ // Which screen the game shows, and who is selected. Searching the scene costs time, so it is
+ // done four times a second at most, and only while a controller is asking.
+ static int confirmable(Touch *t);
+-static void look(uint64_t time, int direct) {
++static void look_screen(int direct) {
+     int screen = PAD_SCREEN_FIELD;
+     if (direct) {
+         if (any_active(HUD, "BattleSystemMenuPresenter", NULL)) screen = PAD_SCREEN_BATTLE;
+@@ -684,10 +684,39 @@
+     }
+     if (screen != PAD_SCREEN_FIELD) now.walking = 0;
+     now.screen = screen;
+-    Touch t = {0};
+-    now.confirm = confirmable(event_system && touch(&t, event_system) ? &t : NULL) != 0;
+-    now.popover = popover() != NULL;
+-    now.scanned_at = time;
++}
++// Keep each background check at four Hz. Spread the two prompt searches
++// and two popover searches across separate frames in a steady field.
++// Publish all three together on initial attach, a long gap, the first key,
++// or a change of screen. Battle and menu selection retain the old cadence.
++static unsigned phase;
++static int look_due(uint64_t time) {
++    const unsigned delay = now.screen != PAD_SCREEN_FIELD || phase == 2 ? 250 :
++                           phase == 1 ? 166 : 83;
++    return !now.scanned_at || time - now.scanned_at >= delay;
++}
++static void look(uint64_t time, int direct, int key_changed) {
++    uint64_t age = time - now.scanned_at;
++    if (key_changed || !now.scanned_at || age >= 250) {
++        int previous = now.screen;
++        look_screen(direct);
++        int refresh = key_changed || !now.scanned_at || age >= 500 ||
++                      previous != now.screen || now.screen != PAD_SCREEN_FIELD || phase < 2;
++        now.scanned_at = time;
++        phase = 0;
++        if (refresh) {
++            Touch t = {0};
++            now.confirm = confirmable(event_system && touch(&t, event_system) ? &t : NULL) != 0;
++            now.popover = popover() != NULL;
++        }
++    } else if (phase == 0) {
++        Touch t = {0};
++        now.confirm = confirmable(event_system && touch(&t, event_system) ? &t : NULL) != 0;
++        phase = 1;
++    } else {
++        now.popover = popover() != NULL;
++        phase = 2;
++    }
+     publish();
+ }
+ static void select_ally(int step) {
+@@ -1037,7 +1066,11 @@
+     }
+     if (end - at > QUEUE) at = end - QUEUE;
+     int watching = time - atomic_load(&asked_at) < 2000;
+-    if (!watching && at == end && !scrolled && !lifting.waiting && !menu_wait.waiting) return;
++    static int keys_seen;
++    int keys = atomic_load(&keys_used);
++    int due = keys != keys_seen || look_due(time);
++    // Avoid even resolving the EventSystem on quiet frames between checks.
++    if ((!watching || !due) && at == end && !scrolled && !lifting.waiting && !menu_wait.waiting) return;
+     // A host that calls bunker_pad_frame may leave the EventSystem to be found here.
+     if (!self) {
+         static void *systems;
+@@ -1051,9 +1084,7 @@
+     menu_after_in();
+     // Keys act on the screen that is really showing, so once one is used the screen is watched either way.
+     // The first key looks at once: until then, with "direct buttons" off, the screen was not being told apart.
+-    static int keys_seen;
+-    int keys = atomic_load(&keys_used);
+-    if (time - now.scanned_at >= 250 || keys != keys_seen) look(time, direct || keys);
++    if (due) look(time, direct || keys, keys != keys_seen);
+     keys_seen = keys;
+     Touch t = {0};
+     if (scrolled && touch(&t, self)) {

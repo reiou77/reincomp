@@ -3,6 +3,7 @@
 // Config's statics where the game keeps them.
 //   tests/run.sh BUNKER    (Linux)
 #include "../frame_rate.h"
+#include "../../../host/desktop_pacing.h"
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -37,6 +38,34 @@ int main() {
     // Display at 60: the preset's interval of 60/30 and the 30 Hz render rate are repaired, so every update is drawn.
     game(2,30); linux_frame_rate::apply(60);
     CHECK(get<int32_t>(onDemand)==1); CHECK(get<int32_t>(config+4)==60);
+    // Live change from 60 to 120. A preset may already have divided by 60.
+    put<int32_t>(onDemand,2); linux_frame_rate::apply(120);
+    CHECK(get<int32_t>(onDemand)==1); CHECK(get<int32_t>(config+4)==120);
+    linux_frame_rate::apply(90); CHECK(get<int32_t>(config+4)==90);
+    // Respect another owner's explicit rate and a different render interval.
+    game(2,45); linux_frame_rate::apply(120);
+    CHECK(get<int32_t>(onDemand)==2); CHECK(get<int32_t>(config+4)==45);
+    game(4,30); linux_frame_rate::apply(120);
+    CHECK(get<int32_t>(onDemand)==1); CHECK(get<int32_t>(config+4)==120);
+    using namespace desktop_pacing;
+    for(int rate: {60,90,120}) {
+        CHECK(syncCount(true,rate,rate)==1);
+        CHECK(syncCount(false,rate,rate)==0);
+        CHECK(syncCount(true,rate,0)==0);
+        Samples stats;
+        stats.add(0,0,rate,nullptr);
+        for(int i=0;i<599;++i)stats.add(1000./rate,0.1,rate,nullptr);
+        CHECK(stats.late==0 && stats.count==599);
+        stats.add(2000./rate,1.25,rate,nullptr);
+        CHECK(stats.count==0);
+        stats.add(2000./rate,1.25,rate,nullptr);
+        CHECK(stats.late==1 && stats.peakPad==1.25);
+        stats.add(1200,0,rate,nullptr);
+        CHECK(!stats.count && !stats.late);
+    }
+    CHECK(syncCount(true,120,60)==0);
+    CHECK(syncCount(true,60,90)==0);
+    CHECK(syncCount(true,30,30)==0);
     // At 144 the preset drew every 4th update.
     game(4,30); linux_frame_rate::apply(144);
     CHECK(get<int32_t>(onDemand)==1); CHECK(get<int32_t>(config+4)==144);

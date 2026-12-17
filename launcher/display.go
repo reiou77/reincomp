@@ -32,6 +32,14 @@ type displaySettings struct {
 
 func desktopDisplay(conf, fps, size string, mode func() (int, int, int)) displaySettings {
 	settings := make(map[string]string)
+	deck := os.Getenv("REINCOMP_DECK")
+	if deck == "" {
+		deck = os.Getenv("SteamDeck")
+	}
+	// The display file and explicit command-line overrides still win.
+	if deck == "1" {
+		settings["fps"], settings["resolution"] = "max", "720"
+	}
 	for _, line := range strings.Split(conf, "\n") {
 		if k, v, ok := strings.Cut(line, "="); ok {
 			settings[strings.TrimSpace(k)] = strings.TrimSpace(v)
@@ -57,10 +65,16 @@ func desktopDisplay(conf, fps, size string, mode func() (int, int, int)) display
 		}
 		if fps == "" {
 			fps = "144"
+			if deck == "1" {
+				fps = "60"
+			}
 		}
 	}
 	if size == "" {
 		size = "1600x900"
+		if deck == "1" && settings["resolution"] == "720" {
+			size = "1280x720"
+		}
 		if width > 0 && height > 0 {
 			switch value := settings["resolution"]; value {
 			case "native":

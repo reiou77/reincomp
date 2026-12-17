@@ -110,6 +110,15 @@ class RendererPage(unittest.TestCase):
         client.post("/display", data=self.form(idle="on"))
         self.assertIn("idle=on\nheat=off\n", self.conf.read_text())
 
+    @mock.patch.dict("os.environ", {"SteamDeck": "1", "REINCOMP_DECK": ""})
+    def test_deck_defaults_respect_saved_choices(self):
+        html = self.page().get("/display").text
+        self.assertIn('<option value="max" selected>', html)
+        self.assertIn('<option value="720" selected>', html)
+        html = self.page("fps=120\nresolution=640\n").get("/display").text
+        self.assertIn('<option value="120" selected>', html)
+        self.assertIn('<option value="640" selected>', html)
+
     def test_gpu_is_the_default(self):
         html = self.page().get("/display").text
         self.assertIn('<option value="gpu" selected>GPU</option>', html)

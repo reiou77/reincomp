@@ -13,6 +13,7 @@
 
 namespace linux_frame_rate {
 inline void apply(int fps) {
-    if (fps > 30) bunker::windows::frame_rate::ApplyData(fps);
+    static bunker::windows::frame_rate::RenderRate owned;
+    if (fps > 30) bunker::windows::frame_rate::ApplyData(fps,true,&owned);
 }
 }

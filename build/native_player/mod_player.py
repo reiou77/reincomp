@@ -26,9 +26,11 @@ def add_player_support(folder):
 
 def stage_desktop(mobile, work):
     from header_button import adapted_source
-    from startup_backport import stage_controller
+    from startup_backport import apply, stage_controller
     work.mkdir(parents=True, exist_ok=True)
-    stage_controller(mobile, work)
+    controller = stage_controller(mobile, work)
+    if "static void look_screen(" not in controller.read_text(encoding="utf-8"):
+        apply(work, "--include=controller_actions.c", SOURCE/"controller-pacing.patch")
     for name in ('free_cam.c', 'free_cam.h', 'free_cam_pose.c', 'free_cam_pose.h', 'free_cam_ui.c',
                  'battle_mods.c', 'battle_mods_ui.c'):
         (work/name).write_text((mobile/name).read_text(encoding='utf-8'), encoding='utf-8', newline='\n')

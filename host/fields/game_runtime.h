@@ -91,7 +91,9 @@ template<class Keys> inline bool input(const Keys &keys) {
     float factor=scale(keys.width,keys.height);
     return r.program.hit((keys.x-keys.width*.5f)/factor,(keys.y-keys.height*.5f)/factor)!=0;
 }
-inline void desktopFrame(const ReincompSceneHost &h,bool blocked) {
+// Reading pad state keeps Unity scene polling alive for two seconds. Ask
+// for it only when an installed program actually needs to run.
+template<class Blocked> inline void desktopFrame(const ReincompSceneHost &h,Blocked blocked) {
     auto &r=runtime();
     static const auto directory=[]()->field::Path{
 #ifdef _WIN32
@@ -106,7 +108,7 @@ inline void desktopFrame(const ReincompSceneHost &h,bool blocked) {
         if(std::getenv("REINCOMP_PLAY_REMOTE"))return dir/"shared-mods";
         return std::getenv("REINCOMP_LOCAL_STORIES")?dir:field::Path{};
     }();
-    if(!directory.empty() && r.refresh(directory,h))r.frame(h,blocked);
+    if(!directory.empty() && r.refresh(directory,h))r.frame(h,blocked());
 }
 #else
 // The platform UI thread publishes a logical controller snapshot. No Unity

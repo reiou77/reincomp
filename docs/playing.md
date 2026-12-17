@@ -123,6 +123,16 @@ The mouse cursor applies to the game area. Bunker menus and window borders use t
 
 Open **Bunker → Display → Window mode** and choose **Windowed** or **Borderless fullscreen**. Select **Save** to apply it now and use it on your next launch.
 
+### Steam Deck frame pacing
+
+On a Steam Deck, a fresh desktop profile uses the display refresh rate and a 720p render height. Saved Display settings take priority. The built-in [LCD screen](https://www.steamdeck.com/en/tech/deck) displays up to 60 Hz. The [OLED screen](https://www.steamdeck.com/en/tech) displays up to 90 Hz. Select **60 FPS** or **90 FPS** to match the active panel mode. The player requests VSync when the selected rate matches the reported refresh rate from 31 through 120 Hz.
+
+For **120 FPS**, use an external display running at 120 Hz. Start at **640p** in **Bunker → Display**, with supersampling off and the GPU renderer enabled. Use a Steam frame limit that permits 120 FPS. At 120 Hz each frame has 8.33 ms. Test the same route twice after loading, then try **720p** if frame times stay consistent. A 120 FPS target can still miss deadlines in busy scenes.
+
+Steam launches that set `SteamDeck=1` select the Deck defaults automatically. If the profile is missing, use `REINCOMP_DECK=1 %command%` in Steam launch options. Use `REINCOMP_DECK=0` to test ordinary desktop pacing without changing the saved settings.
+
+For diagnostics use `REINCOMP_DECK=1 REINCOMP_FRAME_STATS=1 %command%`. Compare the Steam frame-time graph with the `Frame stats` lines in `.reincomp/game.log` on native Linux (`.reincomp-jp/game.log` for JP), or `game/frame-state.log` in the Windows player folder under Proton. Each line covers 600 main-thread updates. `p99` is the 99th percentile interval, `over1.5x` counts intervals longer than 1.5 times the frame budget, and `padMax` is the longest controller update. These measurements include time spent waiting between updates. The Steam graph shows whether displayed frames also arrived evenly.
+
 ### 3D shadows and scene color
 
 Open **Bunker → Display** on Windows or Linux. Save changes during exploration or a battle to see them in SDR or HDR.

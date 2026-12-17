@@ -21,6 +21,7 @@
 #include <sys/stat.h>
 
 #include "frame_rate.h"
+#include "../../host/desktop_pacing.h"
 #include "hdr_linux.h"
 #include "../native_player/scene-shadows.h"
 
@@ -186,6 +187,8 @@ void applyLinuxDisplay() {
     static Clock::time_point checked{};
     static timespec modified{};
     static bool first=true;
+    static int displaySync=0;
+    static const auto desktop=engine<desktop_pacing::Resolution>("UnityEngine.Screen::get_currentResolution_Injected");
     static const auto target=engine<int(*)()>("UnityEngine.Application::get_targetFrameRate");
     static const auto setTarget=engine<void(*)(int)>("UnityEngine.Application::set_targetFrameRate");
     static const auto vsync=engine<int(*)()>("UnityEngine.QualitySettings::get_vSyncCount");
@@ -204,7 +207,6 @@ void applyLinuxDisplay() {
                 // The launcher's arguments sized the first window; only a change is applied here.
                 if (!first && current.valid && (next.width!=current.width || next.height!=current.height || next.mode!=current.mode)) {
                     static const auto setSize=engine<void(*)(int,int,int,int)>("UnityEngine.Screen::SetResolution");
-                    static const auto desktop=engine<void(*)(int *)>("UnityEngine.Screen::get_currentResolution_Injected");
                     int width=next.width,height=next.height;
                     if ((!width || !height) && desktop) { int size[3]{}; desktop(size); width=size[0]; height=size[1]; }
                     if (setSize && width>0 && height>0) setSize(width,height,next.mode,0);
@@ -213,10 +215,14 @@ void applyLinuxDisplay() {
                 current=next; first=false;
             }
         }
+        if(current.valid) {
+            displaySync=desktop_pacing::sync(current.fps,desktop);
+            desktop_pacing::rate=current.fps;
+        }
     }
     // The game sets its own rate as scenes change, so the chosen one is kept each frame.
     if (current.valid && current.fps && target && setTarget) {
-        if (vsync && setVsync && vsync()) setVsync(0);
+        if (vsync && setVsync && vsync()!=displaySync) setVsync(displaySync);
         if (target()!=current.fps) setTarget(current.fps);
         linux_frame_rate::apply(current.fps);
     }
