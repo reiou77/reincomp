@@ -1,7 +1,6 @@
 --- a/server.go
 +++ b/server.go
-@@ -37,4 +37,5 @@
- 	"lunar-tear/server/migrations"
+@@ -38,3 +38,4 @@
  
 +	"github.com/klauspost/compress/gzhttp"
  	"golang.org/x/net/http2"
