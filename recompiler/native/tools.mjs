@@ -8,6 +8,16 @@ import os from "node:os";
 import path from "node:path";
 import {spawn} from "node:child_process";
 import {pathToFileURL} from "node:url";
+import {orderSpringSlots} from "../web/player-methods.mjs";
+
+// The Global Unity vector trace has the same lifter-dependent scratch slot
+// ordering as spring. Change references in this trace only, before COFF.
+export const unityVectorTrace = 0x707f44cc;
+export function orderUnitySlots(ir) {
+  const trace = new RegExp("^(define [^\\n]+@sub_" + unityVectorTrace.toString(16) +
+    "\\([^\\n]+\\{)([\\s\\S]*?)(?=\\n\\})", "m");
+  return ir.replace(trace, (_, header, body) => header + orderSpringSlots(body));
+}
 
 const exe = process.platform === "win32" ? ".exe" : "";
 
@@ -84,13 +94,17 @@ export class NativeTools {
 
   // One shard, as WindowsToolchain.shard, reading the image, the semantics
   // and the trace boundaries in place. Returns the object file's path.
-  async shard({image, address, entries, heads, semanticsDir, pollFlags, optimization = "-O1", work}) {
+  async shard({image, address, entries, heads, semanticsDir, pollFlags, optimization = "-O1", work, orderSlots = false}) {
     const lifted = path.join(work, "lifted.bc"), instrumented = path.join(work, "instrumented.ll");
     const object = path.join(work, "shard.o"), targets = path.join(work, "targets.txt");
     await execute(this.program("lift"), ["--arch", "aarch64", "--os", "linux", "--semantics_dir", semanticsDir,
       "--bytes_file", image, "--address", String(address), "--entry_addresses_file", entries,
       "--trace_heads_file", heads, "--guest_call_transfer=true", "--bc_out", lifted], work);
     await execute(this.program("poll"), [...pollFlags, lifted, instrumented], work);
+    if (orderSlots) {
+      const ir = await fs.promises.readFile(instrumented, "utf8");
+      await fs.promises.writeFile(instrumented, orderUnitySlots(ir));
+    }
     const compile = level => execute(this.program("coff"), [level, instrumented, object, targets], work);
     try {
       await compile(optimization);

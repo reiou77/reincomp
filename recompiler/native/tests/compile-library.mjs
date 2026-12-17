@@ -9,6 +9,17 @@ import os from "node:os";
 import path from "node:path";
 import {compileLibrary as browserCompile} from "../../web/compile-library.mjs";
 import {compileLibrary as nativeCompile, ShardCache} from "../compile.mjs";
+import {orderUnitySlots} from "../tools.mjs";
+
+// The two lifts of the Unity vector trace can use different alloca numbers.
+// Keep other traces, declarations and non-slot values untouched.
+const slots = (pc, first, second) => 'define ptr @sub_' + pc + '(ptr %state) {\n' +
+  '  %1 = alloca [16 x i8], align 16\n  %2 = alloca [16 x i8], align 16\n' +
+  '  store i32 7, ptr %' + first + '\n  %3 = load i32, ptr %' + first +
+  '\n  store i32 %3, ptr %' + second + '\n  ret ptr %state\n}\n';
+const other = slots("707f44c0", 2, 1);
+assert.equal(orderUnitySlots(other + slots("707f44cc", 2, 1) + other),
+  other + slots("707f44cc", 1, 2) + other);
 
 // Traces call two further traces each, some outside the library: three rounds.
 const lo = 0x70001000, hi = 0x70100000;
@@ -87,3 +98,37 @@ for (const name of ["unity", "il2cpp"]) {
   assert.deepEqual(byFirst(native.shards), byFirst(browser.shards));
 }
 console.log("native compileLibrary: the browser's shards");
+
+// A warm pre-fix cache must refresh only the affected group once.
+{
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "unity-slots-"));
+  try {
+    const heads = Array.from({length:129}, (_, i) => 0x707f44cc - 512 + 4 * i);
+    const cacheDir = path.join(scratch, "cache");
+    const old = new ShardCache(cacheDir);
+    const putOld = async (key, entries) => {
+      const file = path.join(scratch, "old.o");
+      fs.writeFileSync(file, "old");
+      await old.put(key, file, entries.map(n => "defined " + n.toString(16)).join("\n"));
+    };
+    await putOld("unity-00000", heads.slice(0, 128));
+    await putOld("unity-00001", heads.slice(128));
+    for (const expected of [1, 0]) {
+      const cache = new ShardCache(cacheDir);
+      const tools = {async shard({orderSlots, work}) {
+        assert.equal(orderSlots, true);
+        const object = path.join(work, "new.o");
+        fs.writeFileSync(object, "new");
+        return {object, targets:"defined 707f44cc"};
+      }};
+      const keys = await nativeCompile({name:"unity", image:scratch, address:0x70000000, valid:() => true,
+        heads, semanticsDir:scratch, tools, cache, workers:2, scratch});
+      assert.deepEqual(keys, ["unity-00000", "unity-00001"]);
+      assert.equal(cache.compiled, expected);
+      assert.equal(fs.readFileSync((await cache.get(keys[0])).object, "utf8"), "old");
+      assert.equal(fs.readFileSync((await cache.get(keys[1])).object, "utf8"), "new");
+    }
+  } finally {
+    fs.rmSync(scratch, {recursive:true, force:true});
+  }
+}

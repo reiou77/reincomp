@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {compileLibrary, kitModules, readNumbers, ShardCache, POLL_FLAGS} from "./compile.mjs";
-import {DiskFile, NativeTools, WasmTools} from "./tools.mjs";
+import {DiskFile, NativeTools, WasmTools, orderUnitySlots, unityVectorTrace} from "./tools.mjs";
 
 const [site, apk, buildWork, toolsDir, key, out] = process.argv.slice(2);
 if (!out) throw Error("usage: diff-shard.mjs SITE APK BUILD_WORK TOOLS KEY OUT");
@@ -18,7 +18,8 @@ const k = await kitModules(kit);
 const plan = JSON.parse(fs.readFileSync(path.join(kit, "game-plan.json"), "utf8"));
 const lib = plan.libraries.find(l => l.name === name);
 const shardsRoot = path.join(buildWork, "shards");
-const generation = fs.readdirSync(shardsRoot).find(g => fs.existsSync(path.join(shardsRoot, g, key + ".targets")));
+const generation = fs.readdirSync(shardsRoot).find(g =>
+  ["", ".slots1"].some(suffix => fs.existsSync(path.join(shardsRoot, g, key + suffix + ".targets"))));
 if (!generation) throw Error("No cached " + key + " under " + shardsRoot);
 fs.mkdirSync(out, {recursive:true});
 const scratch = path.resolve(out, "scratch");
@@ -66,7 +67,10 @@ same("poll on the browser's lifted.bc (ModuleID line aside)", result.native.ll, 
 for (const [tag, tools] of [["native", native], ["browser", wasm]])
   result[tag].o = await save(tag + ".shard.o", await coff(tools, new Blob([result.browser.ll])));
 same("coff on the browser's instrumented.ll", result.native.o, result.browser.o);
-const nativeChain = await save("native-chain.shard.o", await coff(native, new Blob([strip(Buffer.from(await (await poll(native, new Blob([result.native.lifted]))).arrayBuffer()))])));
+const nativeIR = await poll(native, new Blob([result.native.lifted]));
+const ordered = name === "unity" && found.entries.includes(unityVectorTrace)
+  ? new Blob([orderUnitySlots(await nativeIR.text())]) : nativeIR;
+const nativeChain = await save("native-chain.shard.o", await coff(native, ordered));
 same("native lift+poll+coff against the browser's", nativeChain, result.browser.o);
 fs.writeFileSync(path.join(out, "report.txt"), report.join("\n") + "\n");
 console.log(report.join("\n"));

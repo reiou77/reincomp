@@ -11,7 +11,7 @@ import path from "node:path";
 import {Readable} from "node:stream";
 import {pipeline} from "node:stream/promises";
 import {fileURLToPath, pathToFileURL} from "node:url";
-import {DiskFile, NativeTools, WasmTools} from "./tools.mjs";
+import {DiskFile, NativeTools, WasmTools, unityVectorTrace} from "./tools.mjs";
 import {profiles, verifyDigests} from "../web/build-objects.mjs";
 import {hasLivenessCall} from "../web/liveness-edge.mjs";
 
@@ -50,11 +50,13 @@ const shardKey = (name, index) => name + "-" + String(index).padStart(5, "0");
 export class ShardCache {
   constructor(dir) {
     this.dir = dir;
+    this.revisions = new Map();
     this.reused = 0;
     this.compiled = 0;
     fs.mkdirSync(dir, {recursive:true});
   }
   async get(key, count = false) {
+    key += this.revisions.get(key) ?? "";
     try {
       const targets = await fs.promises.readFile(path.join(this.dir, key + ".targets"), "utf8");
       if (count) ++this.reused;
@@ -65,6 +67,7 @@ export class ShardCache {
     }
   }
   async put(key, object, targets) {
+    key += this.revisions.get(key) ?? "";
     ++this.compiled;
     try {
       await fs.promises.rename(object, path.join(this.dir, key + ".o"));
@@ -104,6 +107,9 @@ export async function compileLibrary({name, image, address, valid, heads, semant
         const index = next++;
         const key = shardKey(name, index + offset);
         const entries = pending.slice(index * 128, index * 128 + 128);
+        // Keep the original linker name and reuse every unaffected cache entry.
+        const orderSlots = name === "unity" && entries.includes(unityVectorTrace);
+        if (orderSlots) cache.revisions.set(key, ".slots1");
         let result = await cache.get(key, true);
         if (!result) {
           const work = await fs.promises.mkdtemp(path.join(scratch, key + "-"));
@@ -115,7 +121,7 @@ export async function compileLibrary({name, image, address, valid, heads, semant
             let shard;
             try {
               shard = await tools.shard({image, address, entries:list, heads:headsFile, semanticsDir,
-                pollFlags:POLL_FLAGS, optimization, work});
+                pollFlags:POLL_FLAGS, optimization, work, orderSlots});
             } catch (error) {
               throw new Error("Compiling " + key + ": " + error.message, {cause:error});
             }
@@ -192,7 +198,8 @@ async function kitFile(kit, name, expected) {
 // tools and the kit's inputs, the shard recipe: how this driver compiles a
 // shard. Recipe 1 is named by the SHA-256 of compile.mjs and tools.mjs as they
 // were when it was first used, so caches made then keep their key; change it
-// whenever a change here or in tools.mjs changes a shard's object.
+// for changes that affect all shards. A trace-specific change can use
+// a revision suffix on just the affected cache entry.
 const SHARD_RECIPE = ["465a23a02e53831a773529767a7c203215b7d87ac0688619e3237e534a746ac1",
   "a4fa15b36e11d42f7c662b313d5e14ca41f9d320d323d17ca69ee65468161c54"];
 // The same files checked out with CRLF line endings, as a Windows checkout may
