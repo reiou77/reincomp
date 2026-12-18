@@ -1,5 +1,7 @@
 # Original Variation summons in calendar mode
 
+The [audit of the other 32 Variation runs](variation-audit.md) covers later events and all three reruns, with ticket prices, prize comparisons and links to the recordings.
+
 The 2021 and 2022 client masters identify the prize IDs in each level. The server supplied the draw quantities, remaining stock, promotion flags and probabilities. These corrections use first-run footage, supplemented by contemporary notices and player reports. The later reruns have different summon IDs and keep their existing settings.
 
 ## Puppets Parrah-Noya
