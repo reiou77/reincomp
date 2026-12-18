@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -448,6 +449,62 @@ def calendar_overlay(source, work, replacements):
         replacements[target] = patched_go_file(original, NATIVE/'event-notices.patch', work/'event-notices')
 
 
+# Bunker's fixes for re[in]comp 1.2 reports (pieces, repeat costumes, Zenith
+# drops, hard explores, Lost Items piles): new files by package, and the
+# changes to existing files as Bunker's overlays/ and patches/ hold them.
+REPORTED = NATIVE/'reported'
+REPORTED_FILES = {
+    'store': ('bunker_pieces.go', 'bunker_pieces_test.go'),
+    'masterdata': ('bunker_dup_awaken.go', 'bunker_dup_awaken_test.go'),
+    'gacha': ('bunker_dup_grade.go', 'bunker_dup_grade_test.go'),
+    'questflow': ('bunker_rare_drops.go', 'bunker_rare_drops_test.go'),
+    'service': ('bunker_lost_items.go', 'bunker_reported_fixes_test.go'),
+}
+
+
+def changed_files(patch, prefix):
+    """The files a git patch changes, relative to prefix."""
+    names = re.findall(r'^\+\+\+ b/(\S+)$', patch.read_text(encoding='utf-8'), re.M)
+    return [name.removeprefix(prefix) for name in names if name.startswith(prefix)]
+
+
+def reported_fixes_overlay(source, work, replacements):
+    """Backport Bunker's fixes for the 1.2 reports onto a prepared server."""
+    internal = (source/'internal').resolve()
+    if (internal/'store/bunker_pieces.go').is_file():
+        return
+    for package, names in REPORTED_FILES.items():
+        for name in names:
+            replacements[internal/package/name] = REPORTED/name
+    scratch = (work/'reported-fixes').resolve()
+    scratch.mkdir(parents=True, exist_ok=True)
+    for patch, prefix in ((REPORTED/'overlays.patch', 'overlays/server/'), (REPORTED/'hooks.patch', 'server/')):
+        for name in changed_files(patch, prefix):
+            target = (source/name).resolve()
+            staged = scratch/name
+            staged.parent.mkdir(parents=True, exist_ok=True)
+            staged.write_text(replacements.get(target, target).read_text(encoding='utf-8'), encoding='utf-8', newline='\n')
+            replacements[target] = staged
+        run('git', '-c', 'core.autocrlf=false', 'apply', '--no-index', '-p'+str(1+prefix.count('/')), patch,
+            cwd=scratch, env={**os.environ, 'GIT_CEILING_DIRECTORIES': str(scratch.parent)})
+
+
+def stage_reported_fixes(bunker):
+    """Put the same fixes in a Bunker build tree's overlays and patches.
+    Returns whether prepare.py must regenerate the server."""
+    overlays = bunker/'overlays/server/internal'
+    if (overlays/'store/bunker_pieces.go').is_file():
+        return False
+    run('git', '-c', 'core.autocrlf=false', 'apply', '--no-index', REPORTED/'overlays.patch', cwd=bunker,
+        env={**os.environ, 'GIT_CEILING_DIRECTORIES': str(bunker.parent)})
+    for package, names in REPORTED_FILES.items():
+        for name in names:
+            (overlays/package).mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(REPORTED/name, overlays/package/name)
+    shutil.copyfile(REPORTED/'hooks.patch', bunker/'patches/zzzzz-reported-fixes.patch')
+    return True
+
+
 def server_overlay(source, work):
     """Shared desktop changes to the pinned Bunker server."""
     replacements = quest_overlay(source, work)
@@ -473,6 +530,7 @@ def server_overlay(source, work):
     master = (source/'internal/masterdata').resolve()
     if (master/'bunker_japanese.go').is_file():
         calendar_overlay(source, work, replacements)
+        reported_fixes_overlay(source, work, replacements)
         return replacements
     summons = NATIVE/'summons'
     originals = [master/name for name in ('gacha.go', 'bunker_content_summons.go',
@@ -487,6 +545,7 @@ def server_overlay(source, work):
                                         'bunker_gacha_page.go', 'bunker_notices.go', 'shop.go')]
     replacements.update(patched_sources(draws, summons/'draw.patch', work/'draw-overlay'))
     calendar_overlay(source, work, replacements)
+    reported_fixes_overlay(source, work, replacements)
     replacements[service/'desktop_regional_details.go'] = summons/'details.go'
     replacements[service/'desktop_summons_test.go'] = summons/'service_test.go'
     for name in ('reruns.go', 'reruns_test.go', 'japanese.go', 'japanese.json', 'japanese_test.go'):
@@ -498,14 +557,15 @@ def windows_server_overlay(source, work):
     # Bunker 2.0.5 handles Windows master snapshots, replaceable asset
     # handles, and notice pack paths in the shared server.
     web = (source/'internal/service/bunker_panel_web.go').resolve()
-    pages = web.read_text(encoding='utf-8')
+    shared = server_overlay(source, work)
+    # Starts from the shared overlay's page, which keeps its header on top.
+    pages = shared.get(web, web).read_text(encoding='utf-8')
     category = 'panel_mission|thumbnail|banner|character|weapon'
     if pages.count(category) != 1:
         raise ValueError('The pinned Bunker notice image routes changed')
     portraits = (work/'windows-notice-images.go').resolve()
     portraits.write_text(pages.replace(category, category+'|companion'), encoding='utf-8')
     details = web.with_name('bunker_gacha_details.go')
-    shared = server_overlay(source, work)
     # Bunker 2.1 ships the regional summon details directly. Older releases
     # supply the same file through the desktop backport in server_overlay.
     summon_details = patched_go_file(shared.get(details, details), NATIVE/'desktop-consumables.patch',

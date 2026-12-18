@@ -9,7 +9,7 @@ import tempfile
 
 from native_release import (NATIVE, ROOT, add_mod_pages, calendar_overlay, external_gameplay_overlay, overview_overlay,
                             prepare_calendar_bonuses, prepare_challenge_tests, prepare_content, prepare_input_bindings,
-                            prepare_mod_library)
+                            prepare_mod_library, stage_reported_fixes)
 from native_player.mod_player import add_player_support
 
 
@@ -76,8 +76,10 @@ def prepare(bunker):
         calendar_overlay(bunker / "overlays/server", Path(scratch), updates)
         for target, source in updates.items():
             shutil.copyfile(source, target)
+    # The 1.2 report fixes go in the same overlays, plus their hook patch.
+    staged = stage_reported_fixes(bunker)
     service = bunker / "server/internal/service/bunker_notices.go"
-    if updates or not (bunker / "server/internal/masterdata/bunker_variation_boxes.go").is_file() or (
+    if updates or staged or not (bunker / "server/internal/masterdata/bunker_variation_boxes.go").is_file() or (
             "func correctEventRewards(" not in service.read_text(encoding="utf-8")):
         subprocess.run([sys.executable, "-X", "utf8", "scripts/prepare.py"], cwd=bunker, check=True)
 

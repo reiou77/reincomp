@@ -1,0 +1,110 @@
+diff --git a/overlays/server/internal/questflow/bunker_listed_drops.go b/overlays/server/internal/questflow/bunker_listed_drops.go
+--- a/overlays/server/internal/questflow/bunker_listed_drops.go
++++ b/overlays/server/internal/questflow/bunker_listed_drops.go
+@@ -11,9 +11,8 @@ import (
+ // Listed drops (masterdata/bunker_listed_drops.go): what a clear adds from
+ // what the game lists for the quest but its screen doesn't show. The live
+ // game's rates were never published; these are estimates. Displayed drops
+-// still drop on every clear (Zenith's Brilliance on every Dark Memory run),
+-// so even the rarest listed material at 1 in 10 stays below the live game's
+-// ratio to it (nierrein.guide: Polycrystal half as often as Zenith).
++// still drop on every clear, except the rare ones bunker_rare_drops.go rolls
++// (Zenith's Brilliance); a shown drop is never rolled again here.
+ 
+ type listedOdds struct {
+ 	OneIn    int64
+diff --git a/overlays/server/internal/questflow/bunker_story_rewards.go b/overlays/server/internal/questflow/bunker_story_rewards.go
+--- a/overlays/server/internal/questflow/bunker_story_rewards.go
++++ b/overlays/server/internal/questflow/bunker_story_rewards.go
+@@ -46,10 +46,12 @@ func (h *QuestHandler) ReturnFirstClearRewardsFromGiftBox(user *store.UserState,
+ }
+ 
+ // RepairOnGameStart fixes saves made by older versions: story weapons in the
+-// gift box, the default deck's empty slot, memoirs without a sub-status.
++// gift box, the default deck's empty slot, memoirs without a sub-status,
++// ten or more of a piece not yet combined into its item.
+ func (h *QuestHandler) RepairOnGameStart(user *store.UserState, nowMillis int64) {
+ 	h.ReturnFirstClearRewardsFromGiftBox(user, nowMillis)
+ 	h.Granter.RepairMemoirSubStatuses(user, nowMillis)
++	store.CombineAllPieces(user)
+ }
+ 
+ func (h *QuestHandler) moveFirstClearWeaponGifts(user *store.UserState, nowMillis int64) int {
+diff --git a/overlays/server/internal/service/bunker_explore.go b/overlays/server/internal/service/bunker_explore.go
+--- a/overlays/server/internal/service/bunker_explore.go
++++ b/overlays/server/internal/service/bunker_explore.go
+@@ -34,6 +34,13 @@ func exploreGradeRank(catalog *masterdata.ExploreCatalog, exploreId, score int32
+ // exploreStamina is the stamina a finish adds.
+ func exploreStamina(rank int) int32 { return 5 + 5*int32(rank) }
+ 
++// exploreRunStamina is the stamina a finish of explore adds: hard mode costs
++// ten Explorer's Tickets (ConsumeItemCount) and pays ten times the stamina,
++// as it pays its 11 reward draws.
++func exploreRunStamina(explore masterdata.EntityMExplore, rank int) int32 {
++	return exploreStamina(rank) * max(explore.ConsumeItemCount, 1)
++}
++
+ // exploreDraws makes the run's reward draws and grants them; intn is rand.Intn.
+ func exploreDraws(user *store.UserState, goldItemId int32, rank int, draws int32, intn func(int) int) []*pb.ExploreReward {
+ 	type key struct{ kind, id int32 }
+diff --git a/overlays/server/internal/service/bunker_explore_test.go b/overlays/server/internal/service/bunker_explore_test.go
+--- a/overlays/server/internal/service/bunker_explore_test.go
++++ b/overlays/server/internal/service/bunker_explore_test.go
+@@ -38,7 +38,8 @@ func TestExploreRewardsFollowTheGrade(t *testing.T) {
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+-	if low.AcquireStaminaCount != 5 || high.AcquireStaminaCount != 30 || low.AssetGradeIconId == high.AssetGradeIconId {
++	// Hard pays ten times the stamina of a normal run.
++	if low.AcquireStaminaCount != 50 || high.AcquireStaminaCount != 300 || low.AssetGradeIconId == high.AssetGradeIconId {
+ 		t.Fatalf("stamina %d/%d, grades %d/%d", low.AcquireStaminaCount, high.AcquireStaminaCount, low.AssetGradeIconId, high.AssetGradeIconId)
+ 	}
+ 	draws := int32(0)
+diff --git a/overlays/server/internal/service/bunker_panel_web.go b/overlays/server/internal/service/bunker_panel_web.go
+--- a/overlays/server/internal/service/bunker_panel_web.go
++++ b/overlays/server/internal/service/bunker_panel_web.go
+@@ -120,7 +120,26 @@ func (s *Notices) WebPage() ([]byte, bool) {
+ 	}
+ 	defer rc.Close()
+ 	b, err := io.ReadAll(rc)
+-	return b, err == nil
++	if err != nil {
++		return nil, false
++	}
++	return withHeaderOnTop(b), true
++}
++
++// headerOnTop keeps the page's header above its panels. From 1280px wide
++// (a full-screen window) the page pulls the panels up 99px, under the fixed
++// header, and they come after it: they took the clicks meant for its back
++// arrow, guide and page buttons. The header's empty middle lets clicks
++// through to the panels beneath it.
++const headerOnTop = `<style>.panel_mission-ui{z-index:10;pointer-events:none}` +
++	`.panel_mission-ui .header-left_content,.panel_mission-ui .header-right_content{pointer-events:auto}</style>`
++
++func withHeaderOnTop(page []byte) []byte {
++	s := string(page)
++	if i := strings.Index(s, "</head>"); i >= 0 {
++		return []byte(s[:i] + headerOnTop + s[i:])
++	}
++	return []byte(s + headerOnTop)
+ }
+ 
+ // The app's other page the game opens: a sub-quest type's guide
+diff --git a/overlays/server/internal/service/bunker_panel_web_test.go b/overlays/server/internal/service/bunker_panel_web_test.go
+--- a/overlays/server/internal/service/bunker_panel_web_test.go
++++ b/overlays/server/internal/service/bunker_panel_web_test.go
+@@ -72,6 +72,13 @@ func TestNoticePackServesTheWebApp(t *testing.T) {
+ 	if !ok || !strings.Contains(string(page), "NieR Re[in]carnation") {
+ 		t.Fatalf("web app page: %q %v", page, ok)
+ 	}
++	// Full screen, the header stays above the panels so its back arrow works.
++	if !strings.Contains(string(page), ".panel_mission-ui{z-index:10") {
++		t.Fatalf("page lacks the header fix: %q", page)
++	}
++	if got := string(withHeaderOnTop([]byte("<html><head><title>x</title></head><body></body></html>"))); !strings.HasPrefix(got, "<html><head><title>x</title><style>") || !strings.HasSuffix(got, "</style></head><body></body></html>") {
++		t.Fatalf("header fix placed at %q", got)
++	}
+ 	// A pack without the web app: nothing.
+ 	plain := NewNotices(writeNoticePack(t), func() int64 { return 10 })
+ 	if _, ok := plain.WebPage(); ok || plain.HasWebFile("/main/main.bundle.js") {
