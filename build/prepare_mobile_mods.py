@@ -3,10 +3,13 @@ import argparse
 import json
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 
-from native_release import (NATIVE, ROOT, add_mod_pages, external_gameplay_overlay, overview_overlay,
-                            prepare_challenge_tests, prepare_content, prepare_input_bindings, prepare_mod_library)
+from native_release import (NATIVE, ROOT, add_mod_pages, calendar_overlay, external_gameplay_overlay, overview_overlay,
+                            prepare_calendar_bonuses, prepare_challenge_tests, prepare_content, prepare_input_bindings,
+                            prepare_mod_library)
 from native_player.mod_player import add_player_support
 
 
@@ -66,9 +69,21 @@ def prepare(bunker):
     if not (app / "web/templates/base.html").is_file():
         raise ValueError("Run Bunker's scripts/prepare.py before adding External Mods")
 
-    # A checkout with the integrated manager owns these sources. Replacing
-    # generated files would invalidate the next Bunker preparation.
+    # Let Bunker regenerate the service from its overlay. Editing the generated
+    # file directly would break prepare.py's digest check on the next build.
+    with tempfile.TemporaryDirectory() as scratch:
+        updates = {}
+        calendar_overlay(bunker / "overlays/server", Path(scratch), updates)
+        for target, source in updates.items():
+            shutil.copyfile(source, target)
+    service = bunker / "server/internal/service/bunker_notices.go"
+    if updates or not (bunker / "server/internal/masterdata/bunker_variation_boxes.go").is_file() or (
+            "func correctEventRewards(" not in service.read_text(encoding="utf-8")):
+        subprocess.run([sys.executable, "-X", "utf8", "scripts/prepare.py"], cwd=bunker, check=True)
+
+    # Integrated trees already have the other player changes.
     if (bunker / "overlays/server/mobile/multiplayer.go").is_file() and (cpp / "external-program.h").is_file():
+        prepare_calendar_bonuses(app)
         return
 
     # iOS packages the same Python tree, then overlays ios/python. Install

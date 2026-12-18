@@ -68,7 +68,7 @@ def check_calendar_medals(master, region, base):
 
     original = windows(dict(tables(master)), "EntityMConsumableItemTerm", "ConsumableItemTermId")
     for offset in (0, 280 * calendar.WEEK):
-        output = base / "calendar.bin.e"
+        output = base / ("calendar.bin.e" if offset else "calendar-view.bin.e")
         calendar.build_master(master, output, offset, view=offset == 0)
         data = dict(tables(output))
         shops = windows(data, "EntityMShop", "ShopId")
@@ -79,6 +79,7 @@ def check_calendar_medals(master, region, base):
             require(shops[shop] == terms[medal] == expected, f"{region} calendar window for medal {medal}")
         if region == "global":
             require(shops[110] == (calendar.NEVER, calendar.NEVER), "duplicate April exchange in calendar")
+        yield output
 
 
 def check_everything(data, region, tickets):
@@ -113,6 +114,8 @@ def verify(args, work):
     mods = native_release.server_overlay(source, work)
     mods.update(native_release.overview_overlay(source, work))
     mods[source / "internal/service/reincomp_content_test.go"] = HERE / "everything_test.go"
+    mods[source / "internal/questflow/reincomp_calendar_test.go"] = HERE / "calendar_test.go"
+    mods[source / "internal/gacha/bunker_variation_test.go"] = HERE / "bunker_variation_test.go"
     mods[source / "mobile/overview/reincomp_content_test.go"] = HERE / "overview_test.go"
     overlay.write_text(json.dumps({"Replace": {str(k): str(v) for k, v in mods.items()}}), encoding="utf-8")
     app = work / "app"
@@ -193,7 +196,12 @@ def verify(args, work):
         path.write_text(json.dumps(cfg), encoding="utf-8")
         preset = patch(region + "-preset", master, patcher.arguments("Clear", cfg))
         check_mama_medals(dict(tables(preset)), region)
-        check_calendar_medals(master, region, base)
+        view, calendar_master = check_calendar_medals(master, region, base)
+        for calendar_file in (view, calendar_master):
+            subprocess.run([args.go, "test", "-overlay=" + str(overlay), "-count=1", "-run",
+                            "^TestCalendar(AutomataMedals|EventRewards|VariationBoxes)$", "./internal/questflow", "./internal/gacha"],
+                           cwd=source, check=True, env=dict(env, REINCOMP_TEST_CALENDAR=str(calendar_file),
+                                                          REINCOMP_CALENDAR_REGION=region))
         arguments = content.arguments(content.everything(), cfg)
         generated[region] = {k[2:].replace("-", "_"): v.replace(" ", "") for k, v in zip(arguments[::2], arguments[1::2])}
         everything = patch(region + "-everything", master, arguments)
@@ -258,7 +266,7 @@ def verify(args, work):
             # their original IDs, rather than using the last replay catalogue.
             banners = config.MASTERDATA_DIR / "EntityMMomBannerTable.json"
             saved_banners = banners.read_bytes()
-            replay = dict(tables(base / "calendar.bin.e"))["EntityMMomBanner"]
+            replay = dict(tables(calendar_master))["EntityMMomBanner"]
             banners.write_text(json.dumps(replay), encoding="utf-8")
             early = patch(region + "-early", master, content.arguments(content.everything(), cfg))
             require(early.read_bytes() == built.read_bytes(), f"{region} early preset changed banners")

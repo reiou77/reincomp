@@ -217,6 +217,17 @@ def prepare_input_bindings(app, mobile=None):
             shutil.copyfile(NATIVE/'control_bindings.h', cpp/'control_bindings.h')
 
 
+def prepare_calendar_bonuses(app):
+    """Backport the historical quest drops and box routes to Bunker 2.2.0."""
+    calendar = app/'android_calendar.py'
+    if 'def add_run_bonuses(' not in calendar.read_text(encoding='utf-8'):
+        with tempfile.TemporaryDirectory() as scratch:
+            patched = patched_sources([calendar], NATIVE/'calendar-bonuses.patch', Path(scratch))
+            shutil.copyfile(patched[calendar], calendar)
+    if not (app/'variation_runs.json').exists():
+        shutil.copyfile(NATIVE/'summons/variation_runs.json', app/'variation_runs.json')
+
+
 def prepare_content(app):
     """Stage the picker, calendar and standalone builder from the same preset."""
     from game_regions import PROFILES
@@ -226,6 +237,7 @@ def prepare_content(app):
         with tempfile.TemporaryDirectory() as scratch:
             for original, patched in patched_sources(files, NATIVE/'content.patch', Path(scratch)).items():
                 shutil.copyfile(patched, original)
+    prepare_calendar_bonuses(app)
     if 'def register_builder(' not in files[0].read_text(encoding='utf-8'):
         with tempfile.TemporaryDirectory() as scratch:
             startup = [files[0], app/'android_runtime.py']
@@ -421,6 +433,21 @@ def external_gameplay_overlay(source, work):
     return overlay
 
 
+def calendar_overlay(source, work, replacements):
+    """Backport the calendar's event boxes and reconstructed notice corrections."""
+    internal = (source/'internal').resolve()
+    boxes = internal/'masterdata/bunker_variation_boxes.go'
+    if not boxes.is_file():
+        files = [internal/name for name in ('gacha/bunker_eventbox.go', 'masterdata/bunker_event_summons.go',
+                                             'service/bunker_prize_details.go')]
+        replacements.update(patched_sources(files, NATIVE/'variation-boxes.patch', work/'variation-boxes'))
+        replacements[boxes] = NATIVE/'summons/bunker_variation_boxes.go'
+    target = (source/'internal/service/bunker_notices.go').resolve()
+    original = replacements.get(target, target)
+    if 'func correctEventRewards(' not in original.read_text(encoding='utf-8'):
+        replacements[target] = patched_go_file(original, NATIVE/'event-notices.patch', work/'event-notices')
+
+
 def server_overlay(source, work):
     """Shared desktop changes to the pinned Bunker server."""
     replacements = quest_overlay(source, work)
@@ -445,6 +472,7 @@ def server_overlay(source, work):
     # Newer shared servers already include the regional catalogue and draw rules.
     master = (source/'internal/masterdata').resolve()
     if (master/'bunker_japanese.go').is_file():
+        calendar_overlay(source, work, replacements)
         return replacements
     summons = NATIVE/'summons'
     originals = [master/name for name in ('gacha.go', 'bunker_content_summons.go',
@@ -458,6 +486,7 @@ def server_overlay(source, work):
     draws = [service/name for name in ('gacha.go', 'bunker_gacha_details.go',
                                         'bunker_gacha_page.go', 'bunker_notices.go', 'shop.go')]
     replacements.update(patched_sources(draws, summons/'draw.patch', work/'draw-overlay'))
+    calendar_overlay(source, work, replacements)
     replacements[service/'desktop_regional_details.go'] = summons/'details.go'
     replacements[service/'desktop_summons_test.go'] = summons/'service_test.go'
     for name in ('reruns.go', 'reruns_test.go', 'japanese.go', 'japanese.json', 'japanese_test.go'):
