@@ -1,0 +1,412 @@
+diff --git a/android_language.py b/android_language.py
+index be905f5..76fb830 100644
+--- a/android_language.py
++++ b/android_language.py
+@@ -30,8 +30,18 @@ def languages() -> Languages:
+ 
+ 
+-def supported() -> bool:
+-    """The game files have English text (the global client; the Japanese one has none)."""
++def text_languages() -> set[str]:
+     revision = config.REVISIONS_DIR / "0"
+-    return any((revision / tree / "assetbundle" / "text" / "en").is_dir() for tree in ("", "android", "ios"))
++    return {lang for tree in ("", "android", "ios") for lang in ("en", "ja")
++            if (revision / tree / "assetbundle" / "text" / lang).is_dir()}
++
++
++def japanese(status: dict) -> bool:
++    # A shared multilingual dump serves both clients. The server identifies
++    # the active region from its master even when the pack is off.
++    return status.get("sourceLanguage") == "ja" or text_languages() == {"ja"}
++
++
++def supported() -> bool:
++    return bool(text_languages())
+ 
+ 
+@@ -51,5 +61,12 @@ def describes(status: dict, current: str, packs) -> bool:
+         return False  # a pack was chosen since the server last started
+     pack = next((p for p in packs if f"{p.source}:{p.language}" == current), None)
+-    return pack is not None and status.get("language") == pack.language and (status.get("version") or "") == (pack.version or "")
++    if pack is None or status.get("language") != pack.language or (status.get("version") or "") != (pack.version or ""):
++        return False
++    # Different files can share a language and version, especially during review.
++    if status.get("packHash"):
++        import pod_file_cache
++        digest = pod_file_cache.read(pack.path, pod_file_cache.sha256)
++        return digest is not None and digest.hex() == status["packHash"]
++    return True
+ 
+ 
+@@ -66,6 +83,13 @@ def status_line(status: dict, current: str = "", packs=()) -> str:
+         files = t_count("pods.language.text_files", bundles, count=number(bundles))
+         if kept:
+-            return t("pods.language.ready_kept", name=name, files=files, kept=number(kept))
+-        return t("pods.language.ready", name=name, files=files)
++            if japanese(status):
++                message = t("pods.language.kept_original", name=name, files=files, kept=number(kept))
++            else:
++                message = t("pods.language.ready_kept", name=name, files=files, kept=number(kept))
++        else:
++            message = t("pods.language.ready", name=name, files=files)
++        if status.get("pendingList"):
++            message += " " + t("pods.language.next_list")
++        return message
+     error = status["error"] if "error" in status else t("pods.language.unknown_error")
+     if state == "failed" and not name:
+@@ -86,5 +110,5 @@ def view(request: Request, message: str = "", error: str = ""):
+         "english_texts": ENGLISH_TEXTS, "max_pack_bytes": MAX_PACK_BYTES,
+         "active": "language", "packs": packs, "current": current, "status": status,
+-        "status_line": status_line(status, current, packs),
++        "status_line": status_line(status, current, packs), "japanese": japanese(status),
+         "status_state": status.get("state") if describes(status, current, packs) else "waiting", "supported": supported(), "texts": texts,
+         "message": message, "error": error})
+@@ -115,6 +139,6 @@ def choose(choice: str = Form("")):
+     if not choice:
+         return unchanged(redirect(error=t("pods.language.choose_first")))
+-    if choice != "en" and not supported():  # English stays possible, to clear a pack left from other game files
+-        return redirect(error=t("pods.language.unsupported"))
++    if choice != "en" and not supported():  # Restoring the original stays possible, to clear a pack left from other game files
++        return redirect(error=t("pods.language.no_text"))
+     langs = languages()
+     import android_challenges as challenges
+@@ -141,4 +165,6 @@ def choose(choice: str = Form("")):
+     import android_runtime
+     if choice == "en":
++        if japanese(langs.status()):
++            return redirect(message=t("pods.language.chose_original", next=android_runtime.next_step()))
+         return redirect(message=t("pods.language.chose_english", next=android_runtime.next_step()))
+     return redirect(message=t("pods.language.pack_set", next=android_runtime.next_step()))
+@@ -184,4 +210,7 @@ def remove(language: str = Form(...)):
+             return redirect(error=t("pods.language.apply_failed", error=str(exc)))
+         import android_runtime
++        if japanese(langs.status()):
++            message = t("pods.language.removed", language=language) + " " + t("pods.language.chose_original", next=android_runtime.next_step())
++            return redirect(message=message)
+         return redirect(message=t("pods.language.removed_in_use", language=language, next=android_runtime.next_step()))
+     return unchanged(redirect(message=t("pods.language.removed", language=language)))
+diff --git a/archive/content.py b/archive/content.py
+index e14f2b0..570d186 100644
+--- a/archive/content.py
++++ b/archive/content.py
+@@ -19,8 +19,8 @@ from .search_index import find_rows
+ from pathlib import Path
+ 
+-from bunker_text import revision as text_revision, t, t_count
++from bunker_text import game_texts, revision as text_revision, t, t_count
+ 
+ from .schedule import Schedule, Stored, month_short
+-from .words import said
++from .words import clean, said
+ 
+ # The stories outside the main one: Dark Memories (end contents), Recollections of Dusk (limit contents),
+@@ -148,9 +148,22 @@ class Archive:
+ 
+     @contextlib.contextmanager
+-    def db(self):
++    def db(self, *, localized=False):
+         """A read-only connection, closed when the block ends."""
+         db = sqlite3.connect(database_uri(self.db_path, "mode=ro"), uri=True)
+         db.row_factory = sqlite3.Row
+         try:
++            # Shadow the original tables only on this read connection. Previews, length
++            # filters and search must all see the same text as the scene itself.
++            game = game_texts() if localized else None
++            if game:
++                def translated(key, original):
++                    value = game.get(key)
++                    return clean(value) if value else original
++
++                db.create_function("translated", 2, translated)
++                db.execute("CREATE TEMP VIEW line AS SELECT rowid AS rowid, scene, seq, "
++                           "translated(key, text) AS text, voice, key, speaker FROM main.line")
++                db.execute("CREATE TEMP VIEW text AS SELECT rowid AS rowid, key, "
++                           "translated(key, value) AS value, folder FROM main.text")
+             yield db
+         finally:
+@@ -164,10 +177,10 @@ class Archive:
+ 
+     def text(self, key: str, default: str = "") -> str:
+-        with self.db() as db:
++        with self.db(localized=True) as db:
+             row = db.execute("SELECT value FROM text WHERE key=?", (key,)).fetchone()
+         return row[0] if row else default
+ 
+     def texts(self, prefix: str) -> dict[str, str]:
+-        with self.db() as db:
++        with self.db(localized=True) as db:
+             return dict(db.execute("SELECT key, value FROM text WHERE key >= ? AND key < ?", (prefix, prefix + "￿")).fetchall())
+ 
+@@ -203,5 +216,5 @@ class Archive:
+ 
+     def main_chapters(self) -> list[dict]:
+-        with self.db() as db:
++        with self.db(localized=True) as db:
+             rows = db.execute("""
+                 WITH chapters AS (
+@@ -227,5 +240,5 @@ class Archive:
+ 
+     def sub_groups(self, kind: str) -> list[dict]:
+-        with self.db() as db:
++        with self.db(localized=True) as db:
+             rows = db.execute("""
+                 WITH groups AS (
+@@ -251,5 +264,5 @@ class Archive:
+             if value is not None:
+                 where.append(column + "=?"); args.append(value)
+-        with self.db() as db:
++        with self.db(localized=True) as db:
+             rows = db.execute("SELECT scene.*, (SELECT text FROM line WHERE line.scene=scene.id AND length(text)>3 "
+                               "ORDER BY seq LIMIT 1) preview FROM scene WHERE " + " AND ".join(where) +
+@@ -258,5 +271,5 @@ class Archive:
+ 
+     def scene(self, scene_id: int) -> dict | None:
+-        with self.db() as db:
++        with self.db(localized=True) as db:
+             row = db.execute("SELECT * FROM scene WHERE id=?", (scene_id,)).fetchone()
+             if not row:
+@@ -431,5 +444,5 @@ class Archive:
+         return out
+ 
+-    @memo(version=_index_version)
++    @memo(version=localized_index_version)
+     def _record_texts(self, prefix):
+         return self.texts(prefix)
+@@ -612,5 +625,5 @@ class Archive:
+         if len(query) < 2:
+             return {"lines": [], "records": []}
+-        with self.db() as db:
++        with self.db(localized=True) as db:
+             lines, records = find_rows(db, query, limit)
+         return {"lines": [{**dict(r), "title": said(r["title"])} for r in lines], "records": [dict(r) for r in records]}
+@@ -764,5 +777,5 @@ class Archive:
+ 
+     # ---- Companions ---------------------------------------------------------------
+-    @memo(version=_index_version)
++    @memo(version=localized_index_version)
+     def _companion_catalog(self) -> dict[str, dict]:
+         order = {r["CompanionId"]: r["SortOrder"] for r in self.master("m_catalog_companion")}
+diff --git a/archive/index.py b/archive/index.py
+index e8bd10f..f0af83e 100644
+--- a/archive/index.py
++++ b/archive/index.py
+@@ -27,5 +27,5 @@ import bunker_text
+ from . import schedule
+ from .search_index import build_search_index
+-from .words import t
++from .words import clean, t
+ from .regions import language_root
+ import extract_names  # lunar-base: a pure-Python reader for Unity text bundles
+@@ -34,5 +34,5 @@ FORMAT = 21  # Updated banner titles and event difficulties in the cached Schedu
+ SCENE_AREAS = ("main", "sub", "side")
+ # Languages besides English whose names the server's pages can show (the
+-# Anecdotes' panel sheets in the game's language). Story lines stay English.
++# Anecdotes' panel sheets in the game's language). Story lines use their original keys at read time.
+ LOCAL_LANGUAGES = ("ja", "ko")
+ MASTER_TABLES = ("m_report", "m_cage_memory", "m_library_movie", "m_library_movie_category", "m_movie",
+@@ -53,5 +53,4 @@ GALLERY = (
+     ("photos", "ui/photo_gallery", "*/*.assetbundle", lambda rel: rel.parts[0]),
+ )
+-_MARKER = re.compile(r":<[A-Z_]+>$")
+ _VOICE_CODE = re.compile(r"_\d{5}_(\d{5})_\d+$")  # MID_b010_0020g_00100_01060_1: 01060 is who voices it
+ _MAP_GROUP = re.compile(r"(?:mid|pid)_([a-z]\d{3})", re.I)
+@@ -98,9 +97,4 @@ def read_text_bundle(bundle: Path, assetbundle_root: Path) -> list[tuple[str, st
+ 
+ 
+-def clean(value: str) -> str:
+-    """Game text to plain lines: escaped newlines become real ones, tap markers go."""
+-    return _MARKER.sub("", value).replace("\\n", "\n").replace("<br>", "\n").strip("\n")
+-
+-
+ def line_number(key: str, name: str) -> tuple[int, str]:
+     """Order lines by the number after the scene name, e.g. MID_b020_0220_00100_... -> 100."""
+diff --git a/archive/search_index.py b/archive/search_index.py
+index 7f59fb4..90fbf78 100644
+--- a/archive/search_index.py
++++ b/archive/search_index.py
+@@ -45,5 +45,7 @@ def find_rows(db, query, limit):
+     phrase = '"' + (_bigrams(prefix) or "all") + '"'
+     like = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+-    if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'line_search'").fetchone():
++    # The on-disk full-text index only contains the original regional text.
++    if (db.execute("SELECT 1 FROM sqlite_temp_master WHERE name = 'line'").fetchone()
++            or not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'line_search'").fetchone()):
+         return _scan_rows(db, like, limit)
+     params = (phrase, like, limit)
+diff --git a/archive/words.py b/archive/words.py
+index 90f3484..3738173 100644
+--- a/archive/words.py
++++ b/archive/words.py
+@@ -14,4 +14,12 @@ from functools import lru_cache
+ import bunker_text
+ 
++_MARKER = re.compile(r":<[A-Z_]+>$")
++
++
++def clean(value: str) -> str:
++    """Game text to plain lines: escaped newlines become real ones, tap markers go."""
++    return _MARKER.sub("", value).replace("\\n", "\n").replace("<br>", "\n").strip("\n")
++
++
+ _START, _END = "\x1f", "\x1e"
+ _REFERENCE = re.compile(_START + "(.*?)" + _END, re.S)
+diff --git a/bunker_text.py b/bunker_text.py
+index c0d2ebe..e86e302 100644
+--- a/bunker_text.py
++++ b/bunker_text.py
+@@ -21,4 +21,5 @@ _english: dict[str, str] | None = None
+ _extra: dict[str, str] = {}
+ _translation: dict[str, str] = {}
++_game: dict[str, str] = {}
+ _language = "en"
+ _loaded: tuple | None = None
+@@ -39,8 +40,16 @@ def english() -> dict[str, str]:
+ 
+ 
+-def use(texts: dict | None, language: str | None = None) -> None:
++def game_texts() -> dict[str, str]:
++    """Active game keys for Archive reads. Each pack change replaces the mapping."""
++    return _game
++
++
++def use(texts: dict | None, language: str | None = None, *, game: dict | None = None) -> None:
+     """Translate with these texts, in this language (its plural forms), from now on (None: English only).
+     Non-text values are ignored."""
+-    global _translation, _language, _loaded, _revision
++    global _translation, _game, _language, _loaded, _revision
++    # The same exact keys and single-line values as the server's translation.LoadPack.
++    _game = {key: value for key, value in (game or {}).items()
++             if isinstance(key, str) and isinstance(value, str) and value and "\r" not in value and "\n" not in value}
+     _revision += 1
+     _translation = {key: value for key, value in (texts or {}).items()
+@@ -213,5 +222,5 @@ def install_everywhere() -> None:
+ 
+ def reload(active: Path | None = None) -> None:
+-    """Use the "bunker" texts of the pack the server applies (its translation/active.json); English when
++    """Use the "bunker" and "game" texts of the pack the server applies (its translation/active.json); English when
+     there is none or it cannot be read. Cheap when the file has not changed."""
+     global _loaded
+@@ -227,12 +236,15 @@ def reload(active: Path | None = None) -> None:
+     if stamp == _loaded:
+         return
+-    texts, language_tag = None, None
++    texts, game, language_tag = None, None, None
+     if stamp[1] is not None:
+         try:
+             pack = json.loads(active.read_text(encoding="utf-8"))
+-            if isinstance(pack, dict) and isinstance(pack.get("bunker"), dict):
+-                texts, language_tag = pack["bunker"], pack.get("language")
++            if isinstance(pack, dict):
++                if isinstance(pack.get("bunker"), dict):
++                    texts, language_tag = pack["bunker"], pack.get("language")
++                if isinstance(pack.get("game"), dict):
++                    game = pack["game"]
+         except (OSError, UnicodeDecodeError, ValueError):
+             texts = None
+-    use(texts, language_tag)
++    use(texts, language_tag, game=game)
+     _loaded = stamp
+diff --git a/web/static/js/language.js b/web/static/js/language.js
+index 0edbcff..073a3be 100644
+--- a/web/static/js/language.js
++++ b/web/static/js/language.js
+@@ -6,5 +6,5 @@
+   if(!V?.programs)return;
+   const {main,$,$$,make,box,button,icon,title,context,tabs,selected,animate,keyRows,
+-    count,metric,review,w}=V;
++    count,metric,review}=V;
+   const sub=text=>make("small","lg-sub",text);
+   const bold=text=>make("strong","",text);
+@@ -20,9 +20,18 @@
+     const choose=$("form[action='/language']",main),save=choose&&$("button[type=submit]",choose);
+     const blocked=$("[data-pack-blocked]",main),status=$("[data-pack-status]",main);
++    // "en" remains the form value for removing a pack on both clients.
++    // Read the base language from this visit, including after a profile switch.
++    const w={...V.w},original=$('input[data-original="ja"]',main);
++    if(original){
++      w.keeps=original.dataset.keep;
++      w.baseLanguage=$("strong",original.closest("label")).textContent.trim();
++      w.removeSwitch=w.activeRemove=original.dataset.restore;
++    }
++    if(blocked)w.global=blocked.textContent.trim().replace(/^>\s*/,"");
+     const rows=$$("label.choice",main).map(label=>{
+       const radio=$("input",label);
+       const [source,code]=radio.value.split(":");
+       const builtin=radio.value==="en";
+-      return {key:radio.value,source,language:code||"en",name:$("strong",label).textContent.trim(),
++      return {key:radio.value,source,language:code||radio.dataset.original||"en",name:$("strong",label).textContent.trim(),
+         texts:builtin?max:+label.dataset.texts,percent:builtin?100:+label.dataset.percent,
+         version:label.dataset.version,radio};
+@@ -94,5 +103,5 @@
+       if(r.version)facts.append(metric(w.version,r.version));
+       if(r.source==="loaded")facts.append(metric(w.file,r.language+".json"));
+-      if(r.language!=="en"||r.source==="loaded")facts.append(metric(w.fallback,w.baseLanguage));
++      if(r.key!=="en")facts.append(metric(w.fallback,w.baseLanguage));
+       const pct=Math.max(0,Math.min(100,Number(r.percent)||0));
+       const coverage=box("lg-coverage",box("lg-caption",sub(w.translations),bold(count(r.texts)+" / "+count(max))),
+diff --git a/web/templates/language.html b/web/templates/language.html
+index e3e58f9..a7df8f1 100644
+--- a/web/templates/language.html
++++ b/web/templates/language.html
+@@ -3,8 +3,8 @@
+ {% block title %}{{ t("pods.language.title") }}{% endblock %}
+ {% block content %}
+-<h1 data-side data-language="{{ current }}" data-supported="{{ 1 if supported else 0 }}" data-texts="{{ english_texts }}" data-pack-limit="{{ max_pack_bytes }}">{{ t("pods.language.title") }}{{ info(t("pods.language.info")) }}</h1>
++<h1 data-side data-language="{{ current }}" data-supported="{{ 1 if supported else 0 }}" data-texts="{{ english_texts }}" data-pack-limit="{{ max_pack_bytes }}">{{ t("pods.language.title") }}{{ info(t("pods.language.jp_info") if japanese else t("pods.language.info")) }}</h1>
+ {% if not supported %}
+-<div class="banner error" data-pack-blocked>&gt; {{ t("pods.language.needs_global") }}{{ info(t("pods.language.needs_global_info")) }}</div>
+-{% if current != "en" %}<form action="/language" method="post"><input type="hidden" name="choice" value="en"><div class="actions"><button type="submit">{{ t("pods.language.back_to_english") }}</button></div></form>{% endif %}
++<div class="banner error" data-pack-blocked>&gt; {{ t("pods.language.no_text") }}</div>
++{% if current != "en" %}<form action="/language" method="post"><input type="hidden" name="choice" value="en"><div class="actions"><button type="submit">{{ t("pods.language.restore_original") }}</button></div></form>{% endif %}
+ {% else %}
+ {% if status_line %}<div data-pack-status class="banner{% if status_state == 'failed' %} error{% endif %}"{% if status_state == 'failed' %} data-notice="error"{% endif %}>&gt; {{ status_line }}</div>{% endif %}
+@@ -12,5 +12,5 @@
+   <h2 class="bracket-header" data-toc>{{ t("pods.language.title") }}</h2>
+   <div class="panel">
+-    <label class="choice"><input type="radio" name="choice" value="en" required{% if current == "en" %} checked{% endif %}><span><strong>{{ t("pods.language.english") }}</strong></span></label>
++    <label class="choice"><input type="radio" name="choice" value="en" required{% if japanese %} data-original="ja" data-keep="{{ t("pods.language.jp_info") }}" data-restore="{{ t("pods.language.restore_original") }}"{% endif %}{% if current == "en" %} checked{% endif %}><span><strong>{{ t("pods.language.original_jp") if japanese else t("pods.language.english") }}</strong></span></label>
+     {% for pack in packs %}
+     <label class="choice" data-texts="{{ pack.texts }}" data-version="{{ pack.version }}" data-percent="{{ pack.percent }}"><input type="radio" name="choice" required value="{{ pack.source }}:{{ pack.language }}"{% if current == pack.source ~ ":" ~ pack.language %} checked{% endif %}><span><strong>{{ pack.name }}</strong><span class="note">{{ pack.language }}{% if pack.version %} · {{ t("pods.language.version", version=pack.version) }}{% endif %} · {{ t("pods.language.size", texts=texts(pack.texts), percent=pack.percent) }}</span></span></label>
+diff --git a/bunker_en.json b/bunker_en.json
+index 843a517..252fc68 100644
+--- a/bunker_en.json
++++ b/bunker_en.json
+@@ -1843,20 +1845,23 @@
+   "pods.items.tab_materials": "Materials",
+   "pods.language.apply_failed": "The game data couldn't take the language: {error}",
+-  "pods.language.back_to_english": "Back to English",
+   "pods.language.building": "Building {name}…",
+   "pods.language.choose_first": "Choose a language first.",
+   "pods.language.chose_english": "English. {next}",
++  "pods.language.chose_original": "Original game text restored. {next}",
+   "pods.language.english": "English",
+   "pods.language.in_use": "That language is already in use.",
+   "pods.language.info": "Keep the game set to English: a pack replaces its English text. Untranslated text stays English.",
++  "pods.language.jp_info": "Packs replace Japanese game text. Missing translations keep their original text.",
++  "pods.language.kept_original": "{name} is ready. {files} translated, {kept} unchanged.",
+   "pods.language.load_info": "A .json pack from a translator or a Bunker release. It replaces a loaded pack of the same language.",
+   "pods.language.load_pack": "Load a pack",
+   "pods.language.loaded": "Loaded {name} ({texts}). Choose it below to use it.",
+   "pods.language.loaded_packs": "Loaded packs",
+-  "pods.language.needs_global": "Language packs need the global game files.",
+-  "pods.language.needs_global_info": "These are the Japanese client's files, which have no English text.",
++  "pods.language.next_list": "Return to the title screen or restart the game to load the translated files.",
+   "pods.language.no_loaded_pack": "There is no loaded pack for {language}.",
+   "pods.language.no_shipped_pack": "There is no shipped pack for {language}.",
++  "pods.language.no_text": "Import game files with English or Japanese text to use language packs.",
+   "pods.language.not_applied": "{name} could not be applied: {error}.",
++  "pods.language.original_jp": "Japanese (original)",
+   "pods.language.pack_bad_code": "This pack's language code is not valid.",
+   "pods.language.pack_bunker_not_keys": "Not a language pack: its \"bunker\" texts are not a list of keys.",
+@@ -1873,4 +1878,5 @@
+   "pods.language.removed": "Removed the {language} pack.",
+   "pods.language.removed_in_use": "Removed the {language} pack; back to English. {next}",
++  "pods.language.restore_original": "Restore original text",
+   "pods.language.size": "{texts} ({percent}%)",
+   "pods.language.text_files.one": "{count} text file",
+@@ -1883,5 +1889,4 @@
+   "pods.language.unlisted": "The game uses an unlisted pack. Choose one to replace it.",
+   "pods.language.unreadable": "The chosen pack could not be read: {error}.",
+-  "pods.language.unsupported": "Language packs need the global game files: these have no English text.",
+   "pods.language.version": "version {version}",
+   "pods.language.waiting": "Saved. It applies the next time Lunar Tear starts.",

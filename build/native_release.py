@@ -254,6 +254,10 @@ def prepare_desktop_app(app):
         shutil.copyfile(NATIVE/'pod_static.py', app/'pod_static.py')
     prepare_input_bindings(app)
     prepare_desktop_cursor(app)
+    if 'def game_texts(' not in (app/'bunker_text.py').read_text(encoding='utf-8'):
+        run('git', '-c', 'core.autocrlf=false', 'apply', '--no-index', '--ignore-space-change',
+            NATIVE/'archive-language.patch', cwd=app,
+            env={**os.environ, 'GIT_CEILING_DIRECTORIES': str(app.resolve().parent)})
     prepare_story_challenges(app)
     prepare_content(app)
     summons = NATIVE/'summons'
@@ -425,6 +429,13 @@ def server_overlay(source, work):
                           ('mods', 'external_progress_test.go'), ('mods', 'external_server_test.go')]:
         replacements[(source/'internal'/package/name).resolve()] = NATIVE/'tests'/name
     replacements[(source/'mobile/external_saves_test.go').resolve()] = NATIVE/'tests/external_saves_test.go'
+    # Backport regional language bundles and report when the client needs a fresh list.
+    translation = (source/'internal/translation').resolve()
+    if 'UseJapaneseText(' not in (translation/'translator.go').read_text(encoding='utf-8'):
+        files = [translation/name for name in ('build.go', 'listcache.go', 'pack.go', 'status.go',
+                                                'translator.go', 'translator_test.go')]
+        files.append((source/'mobile/platforms.go').resolve())
+        replacements.update(patched_sources(files, NATIVE/'regional-text.patch', work/'translation-overlay'))
     # The Japanese Map announcement references an image absent from the 3.7.1 library.
     banners = (source/'internal/translation/banners.go').resolve()
     if 'mapNewsPath' not in banners.read_text(encoding='utf-8'):

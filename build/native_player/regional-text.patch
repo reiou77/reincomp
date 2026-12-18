@@ -1,0 +1,320 @@
+diff --git a/build.go b/build.go
+index 6297ad2..527fc4d 100644
+--- a/build.go
++++ b/build.go
+@@ -13,5 +13,24 @@ import (
+ )
+ 
+-const englishTextPrefix = "text)en)"
++const (
++	englishTextPrefix  = "text)en)"
++	japaneseTextPrefix = "text)ja)"
++)
++
++func (p *Pack) textPrefix() string {
++	if p.japanese {
++		return japaneseTextPrefix
++	}
++	return englishTextPrefix
++}
++
++// The same list.bin can serve both clients. Keep existing Global builds
++// reusable, while giving JP its own cache and served revision.
++func (p *Pack) buildID(listMD5 string) string {
++	if p.japanese {
++		return BuildID(p.Hash, listMD5+":ja")
++	}
++	return BuildID(p.Hash, listMD5)
++}
+ 
+ // Manifest is a finished build: the list entries of the translated bundles
+@@ -54,16 +73,16 @@ func safeRebuild(rebuild Rebuilder, raw []byte, name string, values map[string]s
+ }
+ 
+-// Build translates every English text bundle of list with the pack into dir:
++// Build translates each regional text bundle of list with the pack into dir:
+ // <objectID>.assetbundle for each bundle that changed, then manifest.json
+ // (written last: a build without it is unfinished). assetsRevision is the
+ // folder holding assetbundle/. A bundle that is missing or fails keeps its
+-// English and is listed in Skipped.
++// original text and is listed in Skipped.
+ func Build(assetsRevision string, list []Entry, listMD5 string, pack *Pack, dir string, rebuild Rebuilder) (*Manifest, error) {
+ 	if err := os.MkdirAll(dir, 0755); err != nil {
+ 		return nil, err
+ 	}
+-	m := &Manifest{ID: BuildID(pack.Hash, listMD5), PackHash: pack.Hash, ListMD5: listMD5, Entries: map[string]Entry{}, Skipped: []string{}}
++	m := &Manifest{ID: pack.buildID(listMD5), PackHash: pack.Hash, ListMD5: listMD5, Entries: map[string]Entry{}, Skipped: []string{}}
+ 	for _, e := range list {
+-		if !strings.HasPrefix(e.Path, englishTextPrefix) {
++		if !strings.HasPrefix(e.Path, pack.textPrefix()) {
+ 			continue
+ 		}
+@@ -77,5 +96,5 @@ func Build(assetsRevision string, list []Entry, listMD5 string, pack *Pack, dir
+ 		}
+ 		if err != nil {
+-			log.Printf("[Translation] %s keeps its English: %v", e.Path, err)
++			log.Printf("[Translation] %s keeps its original text: %v", e.Path, err)
+ 			m.Skipped = append(m.Skipped, e.Path)
+ 			continue
+diff --git a/listcache.go b/listcache.go
+index 78a97dd..bcda1fa 100644
+--- a/listcache.go
++++ b/listcache.go
+@@ -10,5 +10,5 @@ import (
+ 
+ // listInfo is what the translator needs from list.bin: its md5, its revision
+-// and the English text entries. Reading and hashing the 26 MB file on every
++// and the regional text entries. Reading and hashing the 26 MB file on every
+ // start is avoided by keeping these beside the builds, keyed by the file's
+ // size and modification time (a new import of the game files changes both).
+@@ -21,5 +21,5 @@ type listInfo struct {
+ }
+ 
+-func readListInfo(listPath, cachePath string) (*listInfo, error) {
++func readListInfo(listPath, cachePath, prefix string) (*listInfo, error) {
+ 	st, err := os.Stat(listPath)
+ 	if err != nil {
+@@ -43,5 +43,5 @@ func readListInfo(listPath, cachePath string) (*listInfo, error) {
+ 	info := &listInfo{Size: st.Size(), ModTime: st.ModTime().UnixNano(), MD5: hex.EncodeToString(sum[:]), Revision: revision}
+ 	for _, e := range entries { // only these are ever translated: about 6,600 of 200,000
+-		if strings.HasPrefix(e.Path, englishTextPrefix) {
++		if strings.HasPrefix(e.Path, prefix) {
+ 			info.Entries = append(info.Entries, e)
+ 		}
+diff --git a/pack.go b/pack.go
+index 28b25ce..6587677 100644
+--- a/pack.go
++++ b/pack.go
+@@ -21,5 +21,6 @@ type Pack struct {
+ 	Hash                    string // hex sha256 of the file
+ 	Game                    map[string]string
+-	Dropped                 int // values left out: empty, not text, or with a line break
++	japanese                bool // set by the server from the installed master, never the pack file
++	Dropped                 int  // values left out: empty, not text, or with a line break
+ }
+ 
+diff --git a/status.go b/status.go
+index c3ec55c..7c1eb54 100644
+--- a/status.go
++++ b/status.go
+@@ -9,14 +9,17 @@ import (
+ // <assetRoot>/translation/status.json for Pod Programs to show.
+ type Status struct {
+-	State    string   `json:"state"` // off, building, ready or failed
+-	Language string   `json:"language,omitempty"`
+-	Name     string   `json:"name,omitempty"`
+-	Version  string   `json:"version,omitempty"`
+-	Texts    int      `json:"texts,omitempty"`   // translated texts the pack gives
+-	Dropped  int      `json:"dropped,omitempty"` // texts left out (empty, not text, a line break)
+-	Bundles  int      `json:"bundles,omitempty"` // bundles translated
+-	Skipped  []string `json:"skipped,omitempty"` // bundles that keep their English
+-	Attempts int      `json:"attempts,omitempty"`
+-	Error    string   `json:"error,omitempty"`
++	PackHash       string   `json:"packHash,omitempty"`
++	SourceLanguage string   `json:"sourceLanguage,omitempty"`
++	PendingList    bool     `json:"pendingList,omitempty"` // built, waiting for the next list request
++	State          string   `json:"state"`                 // off, building, ready or failed
++	Language       string   `json:"language,omitempty"`
++	Name           string   `json:"name,omitempty"`
++	Version        string   `json:"version,omitempty"`
++	Texts          int      `json:"texts,omitempty"`   // translated texts the pack gives
++	Dropped        int      `json:"dropped,omitempty"` // texts left out (empty, not text, a line break)
++	Bundles        int      `json:"bundles,omitempty"` // bundles translated
++	Skipped        []string `json:"skipped,omitempty"` // bundles that keep their original text
++	Attempts       int      `json:"attempts,omitempty"`
++	Error          string   `json:"error,omitempty"`
+ }
+ 
+@@ -24,4 +27,5 @@ func packStatus(state string, pack *Pack) Status {
+ 	s := Status{State: state}
+ 	if pack != nil {
++		s.PackHash = pack.Hash
+ 		s.Language, s.Name, s.Version, s.Texts, s.Dropped = pack.Language, pack.Name, pack.Version, len(pack.Game), pack.Dropped
+ 	}
+@@ -30,4 +34,7 @@ func packStatus(state string, pack *Pack) Status {
+ 
+ func (t *Translator) setStatus(s Status) {
++	if t.japanese {
++		s.SourceLanguage = "ja"
++	}
+ 	data, err := json.Marshal(s)
+ 	if err == nil {
+diff --git a/translator.go b/translator.go
+index e86a3a9..e9da5ec 100644
+--- a/translator.go
++++ b/translator.go
+@@ -20,4 +20,5 @@ import (
+ // everything while no pack was ever used, passes through untouched.
+ type Translator struct {
++	japanese                                   bool
+ 	packPath, buildsDir, statePath, statusPath string
+ 	assetsRevision, listPath                   string
+@@ -38,4 +39,5 @@ type Translator struct {
+ 	active   bool      // a pack is active
+ 	target   *Manifest // the active pack's finished build
++	pending  *Status   // ready, but the game still has the previous list
+ 	served   *Manifest // the build named by the last list served (nil: the originals)
+ 	done     chan struct{}
+@@ -109,8 +111,20 @@ func NewApart(assetRoot, dataRoot, platform string) *Translator {
+ type buildFunc func(assetsRevision string, list []Entry, listMD5 string, pack *Pack, dir string, rebuild Rebuilder) (*Manifest, error)
+ 
++// UseJapaneseText selects JP's text entries in a shared resource dump before Start.
++func (t *Translator) UseJapaneseText() { t.japanese = true }
++
+ // Start reads list.bin and the active pack. A pack whose build is not on disk
+ // yet is built in the background; until then the last served list stays.
+ func (t *Translator) Start() {
+-	info, err := readListInfo(t.listPath, filepath.Join(filepath.Dir(t.buildsDir), "list-cache.json"))
++	cache, prefix := "list-cache.json", englishTextPrefix
++	if _, err := os.Stat(filepath.Join(t.assetsRevision, "assetbundle", "text", "en")); errors.Is(err, os.ErrNotExist) {
++		if ja, err := os.Stat(filepath.Join(t.assetsRevision, "assetbundle", "text", "ja")); err == nil && ja.IsDir() {
++			t.japanese = true
++		}
++	}
++	if t.japanese {
++		cache, prefix = "list-cache-ja.json", japaneseTextPrefix
++	}
++	info, err := readListInfo(t.listPath, filepath.Join(filepath.Dir(t.buildsDir), cache), prefix)
+ 	if err != nil {
+ 		log.Printf("[Translation] off: %v", err)
+@@ -161,8 +175,8 @@ func (t *Translator) Start() {
+ 	}
+ 	t.active = true
+-	id := BuildID(pack.Hash, t.listMD5)
++	pack.japanese = t.japanese
++	id := pack.buildID(t.listMD5)
+ 	if m, err := LoadManifest(filepath.Join(t.buildsDir, id)); err == nil {
+-		t.target = m
+-		t.setStatus(readyStatus(pack, m, 0))
++		t.markReady(pack, m, 0)
+ 		t.cleanup()
+ 		close(t.done)
+@@ -176,9 +190,8 @@ func (t *Translator) Start() {
+ 			m, err := t.build(t.assetsRevision, t.entries, t.listMD5, pack, filepath.Join(t.buildsDir, id), t.rebuild)
+ 			if err == nil {
+-				log.Printf("[Translation] %s ready: %d bundles, %d kept in English", pack.Language, len(m.Entries), len(m.Skipped))
++				log.Printf("[Translation] %s ready: %d bundles, %d kept in the original language", pack.Language, len(m.Entries), len(m.Skipped))
+ 				t.mu.Lock()
+-				t.target = m
++				t.markReady(pack, m, attempt)
+ 				t.mu.Unlock()
+-				t.setStatus(readyStatus(pack, m, attempt))
+ 				t.cleanup()
+ 				return
+@@ -198,4 +211,16 @@ func (t *Translator) Start() {
+ }
+ 
++// Before serving starts, or under mu. A finished build only takes effect
++// when the game requests its list. Asset requests must follow the old list until then.
++func (t *Translator) markReady(pack *Pack, m *Manifest, attempts int) {
++	t.target = m
++	s := readyStatus(pack, m, attempts)
++	if t.served == nil || t.served.ID != m.ID {
++		s.PendingList = true
++		t.pending = &s
++	}
++	t.setStatus(s)
++}
++
+ func readyStatus(pack *Pack, m *Manifest, attempts int) Status {
+ 	s := packStatus("ready", pack)
+@@ -454,4 +479,9 @@ func (t *Translator) serveList(w http.ResponseWriter, r *http.Request, next http
+ 				changed = t.served != m
+ 				t.served = m
++				if t.pending != nil && m == t.target {
++					t.pending.PendingList = false
++					t.setStatus(*t.pending)
++					t.pending = nil
++				}
+ 				t.motionsServed = t.motions != nil
+ 				t.texturesServed = t.textures != nil
+diff --git a/translator_test.go b/translator_test.go
+index 3080a85..77098a0 100644
+--- a/translator_test.go
++++ b/translator_test.go
+@@ -325,4 +325,50 @@ func TestIOSLayout(t *testing.T) {
+ }
+ 
++func TestRegionalTextAndPackHandoff(t *testing.T) {
++	for _, platform := range []string{"android", "ios"} {
++		t.Run(platform, func(t *testing.T) {
++			r := newRoots(t)
++			list, _ := sampleList()
++			list = append(list, listItem("jj0000", "text)ja)ui", 10, 1, "00000000000000000000000000000000")...)
++			root := filepath.Join(r.asset, "assets/revisions/0")
++			if err := writeFileAtomic(filepath.Join(root, "list.bin"), list, 0644); err != nil {
++				t.Fatal(err)
++			}
++			if err := writeFileAtomic(filepath.Join(root, "assetbundle/text/ja/ui.assetbundle"), []byte("ja"), 0644); err != nil {
++				t.Fatal(err)
++			}
++			r.setPack(t, "mot")
++			global := startOn(t, r, platform, translateUI)
++			global.wait()
++			rev, _ := listOf(t, get(t, global.Wrap(next(r)), listURL))
++
++			jp := New(r.asset, r.data, platform)
++			jp.UseJapaneseText()
++			jp.rebuild = func(raw []byte, name string, values map[string]string) ([]byte, uint32, bool, error) {
++				return []byte(string(raw) + ":" + values["k"]), 42, true, nil
++			}
++			jp.Start()
++			jp.wait()
++			h := jp.Wrap(next(r))
++			if jp.target == nil || jp.target.ID == global.target.ID || jp.pending == nil || !jp.pending.PendingList {
++				t.Fatal("JP reused the Global build or reported the new list too soon")
++			}
++			if body := get(t, h, uiURL); string(body) != "UI:mot" {
++				t.Fatalf("lost the previously served list: %q", body)
++			}
++			nextRev, entries := listOf(t, get(t, h, listURL))
++			if nextRev <= rev || jp.pending != nil || entries["jj0000"].CRC != 42 || entries[uiID].CRC == 42 {
++				t.Fatal("incorrect regional list", nextRev, entries)
++			}
++			if body := get(t, h, "/rrrrr/unso-1-assetbundle/jj0000"); string(body) != "ja:mot" {
++				t.Fatalf("JP asset %q", body)
++			}
++			if _, _, ok := jp.File(uiID); ok {
++				t.Fatal("Global cache link active on JP")
++			}
++		})
++	}
++}
++
+ func TestStartKeepsOnlyEnglishTextEntries(t *testing.T) {
+ 	r := newRoots(t)
+diff --git a/platforms.go b/platforms.go
+index c209646..f0264af 100644
+--- a/platforms.go
++++ b/platforms.go
+@@ -10,4 +10,6 @@ import (
+ 	"strings"
+ 
++	"lunar-tear/server/internal/masterdata"
++	"lunar-tear/server/internal/masterdata/memorydb"
+ 	"lunar-tear/server/internal/service"
+ 	"lunar-tear/server/internal/translation"
+@@ -198,5 +200,22 @@ func (t translators) File(objectID string) (path, md5 string, ok bool) {
+ // apart beside Android's: translation.NewApart). The first is the phone's, or Android's.
+ func newTranslators(assetRoot, dataRoot, phone string, setup func(*translation.Translator)) (map[string]*translation.Translator, *translation.Translator) {
+-	start := func(t *translation.Translator) *translation.Translator { setup(t); t.Start(); return t }
++	// Both clients can use the same multilingual dump and the installed
++	// master always has the same file name. Only JP has Japanese-only notices.
++	rows, _ := memorydb.ReadTable[masterdata.EntityMDokanText]("m_dokan_text")
++	japanese := len(rows) != 0
++	for _, row := range rows {
++		if row.LanguageType != 1 {
++			japanese = false
++			break
++		}
++	}
++	start := func(t *translation.Translator) *translation.Translator {
++		setup(t)
++		if japanese {
++			t.UseJapaneseText()
++		}
++		t.Start()
++		return t
++	}
+ 	if phone != "" {
+ 		t := start(translation.New(assetRoot, dataRoot, phone))

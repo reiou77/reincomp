@@ -25,6 +25,8 @@ class DesktopAssets(unittest.TestCase):
             overlay = native_release.windows_server_overlay(server, Path(temp))
             files = json.loads(overlay.read_bytes())["Replace"]
             source = Path(files[str(details)]).read_text(encoding="utf-8")
+            regional = (server / "internal/translation/translator.go").resolve()
+            self.assertIn("UseJapaneseText(", Path(files.get(str(regional), regional)).read_text(encoding="utf-8"))
             self.assertIn("desktopConsumableName(key)", source)
             self.assertIn("masterdata.JapaneseTerms(*entry)", source)
 
@@ -59,6 +61,9 @@ class DesktopAssets(unittest.TestCase):
                 self.assertLess(template.index("background:#22231f"), template.index("js/appearance.js"))
                 self.assertIn('rel="preload" as="font"', template)
             self.assertEqual(base.count('class="mod-sources"'), 1)
+            self.assertIn("def game_texts(", (app / "bunker_text.py").read_text(encoding="utf-8"))
+            self.assertIn("pendingList", (app / "android_language.py").read_text(encoding="utf-8"))
+            self.assertIn("CREATE TEMP VIEW line", (app / "archive/content.py").read_text(encoding="utf-8"))
             self.assertEqual(base.count('/static/external-mods.css'), 1)
             self.assertIn('/static/external-mods.css', base.partition('</head>')[0])
             self.assertNotIn('<a href="/external-mods"', base)
