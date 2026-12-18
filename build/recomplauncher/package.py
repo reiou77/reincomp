@@ -67,7 +67,7 @@ def windows(folder, kit, cache, site, release):
         raise ValueError("Incomplete guest runtime")
 
 
-def linux(folder, profile, cache, runtime_archive, pin):
+def linux(folder, cache, runtime_archive, pin):
     if sys.platform != "linux":
         raise ValueError("Package the native runtime on Linux to preserve executable permissions.")
     name = pin["asset"]
@@ -81,7 +81,10 @@ def linux(folder, profile, cache, runtime_archive, pin):
         wheel = download(cache, (name, sha), "https://files.pythonhosted.org/packages/" + url + "/")
         with ZipFile(wheel) as files:
             files.extractall(folder / runtime / "python/lib/python3.12/site-packages")
-    python = runtime + "/python/bin/python3"
+
+
+def linux_profile(profile):
+    python = f"runtime/{VERSION}/python/bin/python3"
     profile["prepare"]["program"] = [python]
     profile["prepare"]["done"] = ["{data}/ready", "{data}/.reincomp/player-" + VERSION + "/Reincarnation_Data/globalgamemanagers",
                                   "{data}/.reincomp/resources/assets/release/20240404193219.bin.e"]
@@ -100,9 +103,16 @@ def linux(folder, profile, cache, runtime_archive, pin):
 
 def japanese_profile(profile):
     game = PROFILES["jp"]
-    profile["name"] += " JP"
-    for field, kind, label in zip(profile["inputs"][:2], ("apk", "master"),
-                                  ("Japanese 3.7.1 ARM64 APK", "Japanese master data (" + game["masterName"] + ")")):
+    profile["name"] = "NieR Re[in]carnation (Japanese, JP)"
+    profile["prepare"]["label"] = "Prepare the Japanese edition"
+    # Easy Setup remembers paths by input ID. Only the resource dump can cross regions.
+    inputs = {field["id"]: field for field in profile["inputs"]}
+    args = profile["prepare"]["args"]
+    for key, kind, label in (("game", "apk", "Japanese 3.7.1 ARM64 APK"),
+                             ("master", "master", f"Japanese master data ({game['masterName']})")):
+        field = inputs[key + "-global"]
+        args[args.index("{input:" + field["id"] + "}")] = "{input:" + key + "-jp}"
+        field["id"] = key + "-jp"
         field["label"] = label
         field["dumps"] = [{"name": label, "size": game[kind + "Size"], "crc32": game[kind + "CRC32"]}]
     # RecompLauncher can reuse its data directory across installations.
@@ -113,8 +123,32 @@ def japanese_profile(profile):
         entry["path"] = entry["path"].replace("{data}/.reincomp", "{data}/jp/.reincomp-jp")
 
 
+def launcher_profile(platform, region):
+    profile = json.loads((HERE / "recomplauncher.json").read_bytes())
+    if platform == "linux":
+        linux_profile(profile)
+    if region == "jp":
+        japanese_profile(profile)
+    return profile
+
+
+def archive_name(platform, region):
+    suffix = "zip" if platform == "windows" else "tar.gz"
+    return f"reincomp{'-jp' if region == 'jp' else ''}-{VERSION}-{platform}-x64.{suffix}"
+
+
+def setup_recipe(platform, region, plan):
+    game = PROFILES[region]
+    other = "global" if region == "jp" else "jp"
+    # The bundled script runs in isolation. Include the other fingerprints for diagnostics only.
+    return {"version": VERSION, "region": region, "apkSHA256": plan["apkSHA256"],
+            "masterSHA256": game["masterSHA256"], "masterName": game["masterName"], "metadata": plan["metadata"],
+            "alternative": {"archive": archive_name(platform, other), "apkSHA256": PROFILES[other]["apkSHA256"],
+                            "masterSHA256": PROFILES[other]["masterSHA256"]}}
+
+
 def package(args):
-    region, game = args.region, PROFILES[args.region]
+    region = args.region
     release = desktop_release(region, args.jp_lock)
     args.cache.mkdir(parents=True, exist_ok=True)
     args.out.mkdir(parents=True, exist_ok=True)
@@ -126,27 +160,22 @@ def package(args):
         setup = folder / "setup"
         setup.mkdir(parents=True)
         _, plan = check_region(kit, region)
-        recipe = {"version": VERSION, "region": region, "apkSHA256": plan["apkSHA256"],
-                  "masterSHA256": game["masterSHA256"], "masterName": game["masterName"], "metadata": plan["metadata"]}
+        recipe = setup_recipe(args.platform, region, plan)
         (setup / "recipe.json").write_text(json.dumps(recipe))
         (setup / "patch_masterdata.py").write_bytes(kit.read("patch_masterdata.py"))
         shutil.copyfile(HERE / "prepare.py", setup / "prepare.py")
-        profile = json.loads((HERE / "recomplauncher.json").read_bytes())
+        profile = launcher_profile(args.platform, region)
         if args.platform == "windows":
             windows(folder, kit, args.cache, args.site, release)
             bootstrapper(folder / "pods", args.cache)
             if args.offline_webview2:
                 bundle_webview2(folder, args.cache)
             shutil.copyfile(notices, folder / "game/notices.zip")
-            suffix = "zip"
         else:
-            linux(folder, profile, args.cache, args.linux_runtime, release["linux"])
+            linux(folder, args.cache, args.linux_runtime, release["linux"])
             shutil.copyfile(notices, folder / "notices.zip")
-            suffix = "tar.gz"
-        if region == "jp":
-            japanese_profile(profile)
         (folder / "recomplauncher.json").write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
-        name = f"reincomp{'-jp' if region == 'jp' else ''}-{VERSION}-{args.platform}-x64.{suffix}"
+        name = archive_name(args.platform, region)
         result = work / name
         if args.platform == "windows":
             with ZipFile(result, "w", compression=ZIP_DEFLATED, compresslevel=4) as out:

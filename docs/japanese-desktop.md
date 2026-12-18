@@ -65,9 +65,10 @@ Chrome or Chromium installed, run the following from the extracted folder.
 ./reincomp-builder --apk game.apk --master 20240405123139.bin.e --platform linux
 ```
 
-For RecompLauncher, use `reincomp-jp-<version>-windows-x64.zip` or
+For [RecompLauncher](setup.md#recomplauncher), use `reincomp-jp-<version>-windows-x64.zip` or
 `reincomp-jp-<version>-linux-x64.tar.gz`. Extract the package in its own
-directory, add the build and select the JP files in **Easy Setup**.
+directory, add the build and select the Japanese 3.7.1 ARM64 APK and
+`20240405123139.bin.e` in **Easy Setup**.
 
 ## Saves and updates
 

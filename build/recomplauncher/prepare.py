@@ -81,15 +81,40 @@ def prepare_linux(apk, original, patched, metadata, work, runtime, state):
     prepare_player(root, state)
 
 
-def prepare(apk, master, dump):
-    recipe = json.loads((SETUP / "recipe.json").read_bytes())
+def check_inputs(recipe, apk, master):
     jp = recipe.get("region") == "jp"
     master_name = recipe.get("masterName", MASTER)
     if master_name != ("20240405123139.bin.e" if jp else MASTER):
         raise ValueError("The master data recipe does not match the game region.")
+    apk_hash, master_hash = digest(apk), digest(master)
+    if apk_hash == recipe["apkSHA256"] and master_hash == recipe["masterSHA256"]:
+        return master_name
+
+    edition, other = ("Japanese (JP)", "Global") if jp else ("Global", "Japanese (JP)")
+    alternative = recipe.get("alternative", {})
+    other_apk = apk_hash == alternative.get("apkSHA256")
+    other_master = master_hash == alternative.get("masterSHA256")
+    message = f"This is the {edition} package. "
+    if other_apk and other_master:
+        raise ValueError(message + f"Both files are {other}. Extract {alternative['archive']} "
+                         "into a separate folder and select it with Add a build in RecompLauncher.")
+    if other_apk:
+        message += f"The APK is {other}. "
+    if other_master:
+        message += f"The master data is {other}. "
+    expected = []
+    if apk_hash != recipe["apkSHA256"]:
+        expected.append(f"the original {edition} 3.7.1 ARM64 APK")
+    if master_hash != recipe["masterSHA256"]:
+        expected.append(master_name)
+    raise ValueError(message + "Choose " + " and ".join(expected) + ".")
+
+
+def prepare(apk, master, dump):
+    recipe = json.loads((SETUP / "recipe.json").read_bytes())
+    jp = recipe.get("region") == "jp"
     print("progress 0.02 Checking the APK and master data", flush=True)
-    if digest(apk) != recipe["apkSHA256"] or digest(master) != recipe["masterSHA256"]:
-        raise ValueError(f"Choose the original {'Japanese' if jp else 'Global'} 3.7.1 ARM64 APK and {master_name}.")
+    master_name = check_inputs(recipe, apk, master)
     info = dump.stat()
     receipt = {"version": recipe["version"], "dump": [str(dump), info.st_size, info.st_mtime_ns]}
     DATA.mkdir(parents=True, exist_ok=True)

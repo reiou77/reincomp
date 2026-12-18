@@ -76,15 +76,26 @@ Android and iOS use the [web builder](https://veritr1x.github.io/bunker/).
 
 ## RecompLauncher
 
-1. Download `reincomp-<version>-windows-x64.zip` or `reincomp-<version>-linux-x64.tar.gz`
-   from the [reincomp release](https://github.com/veritr1x/reincomp/releases/latest).
-   Extract it into a writable folder. Linux requires the libraries listed in
+Choose the [release archive](https://github.com/veritr1x/reincomp/releases/latest)
+that matches your original 3.7.1 ARM64 APK. The toolchain ZIP contains developer tools.
+
+| APK | Windows x64 | Linux x64 | Original master data |
+| --- | --- | --- | --- |
+| Global | `reincomp-<version>-windows-x64.zip` | `reincomp-<version>-linux-x64.tar.gz` | `20240404193219.bin.e` |
+| Japanese (JP) | `reincomp-jp-<version>-windows-x64.zip` | `reincomp-jp-<version>-linux-x64.tar.gz` | `20240405123139.bin.e` |
+
+1. Extract each edition into its own writable folder. Linux requires the libraries listed in
    [Native Linux setup](linux-web-builder.md).
 2. In RecompLauncher, enable developer tools under **Settings → Developers**.
    Choose **Add a build** and select the extracted folder containing `recomplauncher.json`.
-3. In **Easy Setup**, select the APK and master data for your package and
-   your Android resource dump (7z or ZIP). JP uses the `reincomp-jp-<version>-…`
-   packages. Once setup finishes, select **Play**.
+3. In **Easy Setup**, check the edition on the APK and master data prompts.
+   Select the matching files and your Android resource dump (7z or ZIP).
+   Once setup finishes, select **Play**.
+
+If Easy Setup asks for the other edition, add the matching archive using the steps above.
+Keep your existing installation and saves. Older builds shared the **Used last time**
+selections between editions. You may need to select the APK and master data once more
+for each edition. Both can use the same Android resource dump.
 
 Setup runs locally. RecompLauncher can back up and restore the Bunker save.
 Its game settings include frame rate and sound on Windows and window mode on Linux.
