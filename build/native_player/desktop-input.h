@@ -217,7 +217,8 @@ static void loadTuning(){
     cb_parse(&bindings,text.c_str());
     padLink.settings(text.c_str(),values);
     tuning=desktop_pad::settings(values,text);
-    desktop_gamepad::setBackground(tuning.background);
+    desktop_gamepad::setBackground(tuning.enabled && tuning.background);
+    if(!tuning.enabled)desktop_gamepad::shutdown();
 }
 static bool skipRequested, autoRunRequested;
 // A button held while focus returns or a controller reconnects is not a new press.
@@ -457,11 +458,6 @@ static void samplePointer(bool down,bool held,bool up,bool cancel,Point position
 }
 
 // Someone is using this controller: a button, a trigger or a stick away from its centre.
-static bool padInUse(const XINPUT_GAMEPAD &pad){
-    const auto away=[](SHORT x,SHORT y,int zone){return std::abs(int(x))>zone || std::abs(int(y))>zone;};
-    return pad.wButtons || pad.bLeftTrigger>XINPUT_GAMEPAD_TRIGGER_THRESHOLD || pad.bRightTrigger>XINPUT_GAMEPAD_TRIGGER_THRESHOLD ||
-           away(pad.sThumbLX,pad.sThumbLY,XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE) || away(pad.sThumbRX,pad.sThumbRY,XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE);
-}
 // A trigger counts as pulled once past half travel and as let go only below a quarter, as on the phones
 // (Bunker's pad_trigger): one that rests near the middle does not fire again and again.
 static bool triggerPulled(bool &pulled,BYTE value){
@@ -470,43 +466,30 @@ static bool triggerPulled(bool &pulled,BYTE value){
     return pulled;
 }
 static bool controller(HWND window,XINPUT_GAMEPAD &result,POINT &swipe,bool &touchpadClick){
-    static DWORD index=XUSER_MAX_COUNT;
+    static desktop_gamepad::Selector<XUSER_MAX_COUNT+1> selector;
     static unsigned present=0;
     static ULONGLONG nextSearch=0;
-    XINPUT_STATE state{};
-    XINPUT_GAMEPAD sony{};
-    const bool playStation=desktop_gamepad::readPlayStation(window,sony,swipe,touchpadClick);
-    // Asking after an empty slot is slow, so the slots are counted once a second.
+    desktop_gamepad::Sample samples[XUSER_MAX_COUNT+1]{};
+    auto &sony=samples[XUSER_MAX_COUNT];
+    sony.connected=desktop_gamepad::readPlayStation(window,sony.pad,sony.swipe,sony.click);
+    // Asking after an empty slot is slow. Probe missing slots once a second.
     const auto now=GetTickCount64();
-    if(now>=nextSearch){
-        nextSearch=now+1000;
-        present=0;
-        for(DWORD i=0;i<XUSER_MAX_COUNT;++i)if(XInputGetState(i,&state)==ERROR_SUCCESS)present|=1u<<i;
-    }
-    const bool reading=index<XUSER_MAX_COUNT && XInputGetState(index,&state)==ERROR_SUCCESS;
-    if(reading)result=state.Gamepad;
-    else index=XUSER_MAX_COUNT;
-    // With several controllers connected, the one in use is read. Another takes over when it is picked up
-    // (it goes from rest to use, or its buttons change), so one with a drifting stick does not hold the others out.
-    static XINPUT_GAMEPAD seen[XUSER_MAX_COUNT]{};
-    DWORD chosen=index;
+    const bool scan=now>=nextSearch;
+    if(scan)nextSearch=now+1000;
     for(DWORD i=0;i<XUSER_MAX_COUNT;++i){
-        if(i==index || !(present&(1u<<i)))continue;
-        XINPUT_STATE other{};
-        if(XInputGetState(i,&other)!=ERROR_SUCCESS){present&=~(1u<<i);seen[i]={};continue;}
-        const bool used=padInUse(other.Gamepad);
-        const bool pickedUp=used && (!padInUse(seen[i]) || other.Gamepad.wButtons!=seen[i].wButtons);
-        seen[i]=other.Gamepad;
-        if(chosen==index && (index>=XUSER_MAX_COUNT || pickedUp || (used && !padInUse(result)))){chosen=i;state=other;}
+        if(!scan && !(present&(1u<<i)))continue;
+        XINPUT_STATE state{};
+        if(XInputGetState(i,&state)!=ERROR_SUCCESS){present&=~(1u<<i);continue;}
+        present|=1u<<i;
+        samples[i].pad=state.Gamepad;
+        samples[i].connected=true;
     }
-    if(chosen!=index){
-        if(index<XUSER_MAX_COUNT)seen[index]=result;
-        index=chosen;result=state.Gamepad;
-    }
-    // The same holds between an Xbox controller and a PlayStation one read on its own.
-    if(index<XUSER_MAX_COUNT && !(playStation && !padInUse(result) && padInUse(sony)))return true;
-    if(playStation)result=sony;
-    return playStation;
+    const int chosen=selector.choose(samples);
+    if(chosen<0)return false;
+    result=samples[chosen].pad;
+    swipe=samples[chosen].swipe;
+    touchpadClick=samples[chosen].click;
+    return true;
 }
 // The controller owns a position in the game client. Never feed it back into
 // Windows mouse input: Unity and WebView2 already handle the physical mouse.
@@ -695,7 +678,7 @@ static void advance(){
     loadTuning();
     HWND window=inputWindow(GetForegroundWindow(),parent);
     const bool focused=window!=nullptr;
-    backgroundInput=!focused && tuning.background;
+    backgroundInput=!focused && tuning.enabled && tuning.background;
     if(backgroundInput && padLink.window)window=padLink.window();
     realCount=backgroundInput?0:physicalCount();
     if(!realCount || physicalTouch)sampleFingers(physicalTouch);
@@ -710,8 +693,8 @@ static void advance(){
     XINPUT_GAMEPAD pad{};
     POINT swipe{};
     bool touchpadClick=false;
-    if(!window)desktop_gamepad::touchpad.lastPoll=0;
-    bool padConnected=window && controller(window,pad,swipe,touchpadClick);
+    if(!window)desktop_gamepad::pauseTouchpads();
+    bool padConnected=tuning.enabled && window && controller(window,pad,swipe,touchpadClick);
     const bool backgroundPad=backgroundInput && padConnected;
     static auto story=reinterpret_cast<bool (*)(const reincomp::stories::Input *)>(
         GetProcAddress(GetModuleHandleW(L"GameAssembly.dll"),"ModStoryInput"));

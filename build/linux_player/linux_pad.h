@@ -1,19 +1,9 @@
 #pragma once
-// The controller during play on Linux: the first joystick device, read
-// directly (Unity's own joystick input names no button the game uses).
-// The events are parsed as bunker-window parses them for its pane
-// (bunker_window/pad.h); this only says which number is which button.
-//
-// REINCOMP_PAD_DIR names another folder holding js0, for the tests: a pipe
-// fed js_event records stands in for the device. REINCOMP_PAD_NAME gives the
-// name a device would report (a pipe reports none), to choose the layout.
-#include "bunker_window/pad.h"
-#include <cerrno>
+// Linux gameplay and the Bunker pane use the same validated joydev devices.
+#include "bunker_window/pad_devices.h"
 #include <cstdlib>
 #include <string>
-#include <fcntl.h>
-#include <sys/ioctl.h>
-#include <unistd.h>
+#include <utility>
 
 namespace linux_pad {
 
@@ -41,73 +31,43 @@ struct State {
     bool up=false,down=false,left=false,right=false;
 };
 
-inline std::string devicePath() {
-    const char *folder=std::getenv("REINCOMP_PAD_DIR");
-    return std::string(folder && *folder ? folder : "/dev/input")+"/js0";
-}
-
 class Joystick {
+    PadPool pool{};
     std::string path,forcedName;
-    int fd=-1,axes=0,buttons=0;
-    Pad pad{};
-    Layout map{};
-    double nextLook=0;
-
-    void open(double now) {
-        if (now<nextLook) return;
-        nextLook=now+1;  // A controller plugged in later is found within a second.
-        fd=::open(path.c_str(),O_RDONLY|O_NONBLOCK|O_CLOEXEC);
-        if (fd<0) return;
-        char name[128]{};
-        if (ioctl(fd,JSIOCGNAME(sizeof name-1),name)<0) name[0]=0;
-        unsigned char count=0;
-        axes=ioctl(fd,JSIOCGAXES,&count)<0 ? 8 : count;
-        count=0;
-        buttons=ioctl(fd,JSIOCGBUTTONS,&count)<0 ? 16 : count;
-        const char *chosen=!forcedName.empty() ? forcedName.c_str() : name;
-        pad_open(&pad,chosen);
-        map=layout(chosen);
-        // Until a trigger reports, it is at rest (a joystick axis rests at -32767).
-        pad.axis[2]=pad.axis[5]=-32767;
-    }
+    bool playStation=false;
 public:
-    explicit Joystick(std::string device=devicePath(),std::string name={}) : path(std::move(device)),forcedName(std::move(name)) {
+    explicit Joystick(std::string device={},std::string name={}) : path(std::move(device)),forcedName(std::move(name)) {
         if (forcedName.empty()) if (const char *value=std::getenv("REINCOMP_PAD_NAME")) forcedName=value;
     }
     Joystick(const Joystick &)=delete;
     Joystick &operator=(const Joystick &)=delete;
-    ~Joystick() { if (fd>=0) ::close(fd); }
-    bool sony() const { return map.sony; }
+    ~Joystick() { pad_pool_close(&pool); }
+    bool sony() const { return playStation; }
+    // Only use Unity's first-pad shortcut if the same device passed validation.
+    int launcherButton() const {
+        if (!pool.started || pool.active!=0) return -1;
+        const auto &device=pool.devices[0];
+        for (int i=0;i<32;++i) if (device.buttons[i]==6) return i;
+        return -1;
+    }
 
-    // NOW is seconds on any steady clock.
-    State read(double now) {
+    State read(double now,bool enabled=true) {
         State s;
-        if (fd<0) open(now);
-        if (fd<0) return s;
-        js_event event;
-        ssize_t count;
-        while ((count=::read(fd,&event,sizeof event))==sizeof event) pad_event(&pad,&event);
-        if (count<0 && errno!=EAGAIN && errno!=EINTR) {
-            // Unplugged: what it held is let go.
-            ::close(fd);
-            fd=-1;
-            nextLook=now+1;
-            return s;
-        }
+        if (!enabled) { pad_pool_close(&pool); return s; }
+        const char *dir=std::getenv("REINCOMP_PAD_DIR");
+        const auto *device=pad_pool_read(&pool,now,dir && *dir ? dir : "/dev/input",
+            path.empty() ? nullptr : path.c_str(),dir || !path.empty() ? forcedName.c_str() : nullptr);
+        if (!device) return s;
+        playStation=device->sony;
+        const Pad &pad=device->state;
         s.connected=true;
-        for (int i=0; i<Count; ++i) s.held[i]=map.number[i]<16 && pad.held[map.number[i]];
+        const auto map=layout("");
+        for (int i=0; i<Count; ++i) s.held[i]=pad.held[map.number[i]];
         s.lx=pad.axis[0]; s.ly=pad.axis[1]; s.rx=pad.axis[3]; s.ry=pad.axis[4];
-        if (axes>=6) {
-            s.lt=float((pad.axis[2]+32767)/65534.0);
-            s.rt=float((pad.axis[5]+32767)/65534.0);
-        }
-        if (axes>=8) {
-            s.left=pad.axis[6]<0; s.right=pad.axis[6]>0;
-            s.up=pad.axis[7]<0; s.down=pad.axis[7]>0;
-        } else if (!map.sony && buttons>=15) {
-            // xpad's dpad_to_buttons: left, right, up, down after the eleven buttons.
-            s.left=pad.held[11]; s.right=pad.held[12]; s.up=pad.held[13]; s.down=pad.held[14];
-        }
+        s.lt=pad.held[8] ? 1.f : float((pad.axis[2]+32767)/65534.0);
+        s.rt=pad.held[15] ? 1.f : float((pad.axis[5]+32767)/65534.0);
+        s.left=pad.axis[6]<0 || pad.held[11]; s.right=pad.axis[6]>0 || pad.held[12];
+        s.up=pad.axis[7]<0 || pad.held[13]; s.down=pad.axis[7]>0 || pad.held[14];
         return s;
     }
 };

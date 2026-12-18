@@ -11,7 +11,6 @@ bool mouse=false,press=false,release=false,right=false,left=false,focused=true;
 bool rightButton=false;
 float mouseY=250;
 bool control=false,letter=false,view=false,options=false;
-int pad=-1;
 bool tapped=false;
 using bunker::desktop_touch::Touch;
 }
@@ -24,6 +23,10 @@ int main() {
     const int writer=open(device.c_str(),O_RDWR|O_NONBLOCK);
     assert(writer>=0 && setenv("REINCOMP_PAD_DIR",folder,1)==0);
     assert(setenv("REINCOMP_PAD_NAME","Xbox",1)==0);
+    const auto send=[&](uint8_t type,uint8_t index,short value){
+        js_event event{0,value,type,index};
+        assert(write(writer,&event,sizeof event)==sizeof event);
+    };
     LinuxDesktopInput input;
     auto reg=[&](const char *name,auto f){return input.bind(name,reinterpret_cast<void *>(+f));};
     reg("UnityEngine.Time::get_frameCount",[]{return number;});
@@ -62,7 +65,7 @@ int main() {
         bool send(std::string_view line) override { sent.emplace_back(line); return true; }
         bool poll() override { return open; }
     } pane;
-    input.attach(&pane); input.padSource=[]{return pad;};
+    input.attach(&pane);
     int handoffs=0;
     input.onBunkerOpen=[&]{++handoffs;};
     ++number; mouse=false; assert(touches()==0 && pane.sent==std::vector<std::string>({"screen 960 540","cursor 0 local auto"}));
@@ -72,14 +75,16 @@ int main() {
     ++number; control=letter=false; pane.open=true; press=mouse=true; assert(touches()==0 && !pane.sent.empty());
     ++number; press=false; right=true; assert(touches()==0 && touches(true)==0 && input.bunkerCovers());
     assert(handoffs==1);
-    ++number; pane.open=false; mouse=false; right=false; pad=6; view=true; pane.sent.clear();
+    ++number; pane.open=false; mouse=false; right=false; touches(); ++number; touches(); view=true; pane.sent.clear();
     for (int i=0;i<301;++i) { ++number; touches(); }
     assert(std::count(pane.sent.begin(),pane.sent.end(),"toggle")==1);
-    ++number; view=false; touches(); ++number; pad=9; options=true;
+    ++number; view=false; touches(); ++number; options=true;
+    touches();assert(std::count(pane.sent.begin(),pane.sent.end(),"toggle")==1);
+    send(JS_EVENT_BUTTON,6,1);
     for (int i=0;i<301;++i) { ++number; touches(); }
     assert(std::count(pane.sent.begin(),pane.sent.end(),"toggle")==2);
     // A tap shorter than a frame still opens it, and Unity's own mouse reads see nothing under the pane.
-    options=false; ++number; touches(); pane.sent.clear();
+    send(JS_EVENT_BUTTON,6,0); options=false; ++number; touches(); pane.sent.clear();
     ++number; tapped=true; touches(); ++number; tapped=false; touches();
     assert(std::count(pane.sent.begin(),pane.sent.end(),"toggle")==1);
     // Closing the pane with the keys still down does not open it again.
@@ -127,10 +132,6 @@ int main() {
     // and Bunker shortcut active on a different window.
     input.play.combat=nullptr;
     pane.open=rightButton=focused=false; ++number; touches(); pane.sent.clear();
-    const auto send=[&](uint8_t type,uint8_t index,short value){
-        js_event event{0,value,type,index};
-        assert(write(writer,&event,sizeof event)==sizeof event);
-    };
     send(JS_EVENT_AXIS,0,32767);
     send(JS_EVENT_BUTTON,6,1);
     ++number;assert(!touches(true));

@@ -10,7 +10,7 @@
 // hands it back too.
 #include "game.h"
 #include "json.h"
-#include "pad.h"
+#include "pad_devices.h"
 #include "../../native_player/desktop-cursor.h"
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
@@ -851,87 +851,60 @@ static void show_ring(int x, int y) {
     gtk_widget_show(g.ring);
 }
 
-// The controllers are read only while the pane shows: the game has them the
-// rest of the time, and opens the pane itself. PAD_DEVICES is at most four
-// joystick devices; a pad plugged in later is found on the next look.
-enum { PAD_DEVICES = 4 };
+// The GTK pane owns gamepads only while it is visible.
 static struct {
-    int fd[PAD_DEVICES], number[PAD_DEVICES];
-    Pad pad[PAD_DEVICES];
+    PadPool pool;
     PadCursor cursor;
     guint timer;
-    gint64 last, looked;
-} pads = {.fd = {-1, -1, -1, -1}};
+    gint64 last;
+    gboolean disabled;
+} pads;
 
-static void pads_look(void) {
-    const char *folder = g_getenv("BUNKER_WINDOW_PAD_DIR");  // for the tests: a folder of pipes
-    for (int number = 0; number < 16; ++number) {
-        int slot = -1;
-        for (int i = 0; i < PAD_DEVICES; ++i) {
-            if (pads.fd[i] >= 0 && pads.number[i] == number) slot = -2;
-            else if (pads.fd[i] < 0 && slot == -1) slot = i;
-        }
-        if (slot < 0) continue;
-        char path[512], name[128] = "";
-        g_snprintf(path, sizeof path, "%s/js%d", folder ? folder : "/dev/input", number);
-        const int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-        if (fd < 0) continue;
-        if (ioctl(fd, JSIOCGNAME(sizeof name - 1), name) < 0) name[0] = 0;
-        pads.fd[slot] = fd;
-        pads.number[slot] = number;
-        pad_open(&pads.pad[slot], name);
-    }
-}
-
-static void pads_close(void) {
-    for (int i = 0; i < PAD_DEVICES; ++i) {
-        if (pads.fd[i] >= 0) close(pads.fd[i]);
-        pads.fd[i] = -1;
-    }
-    if (pads.timer) g_source_remove(pads.timer);
-    pads.timer = 0;
+static void pads_reset(void) {
+    if (pads.pool.started && pads.pool.active >= 0 &&
+        pads.pool.devices[pads.pool.active].state.touching && g.pane)
+        view_pointer(g.pane, VIEW_CANCEL, 0, 0, 0);
+    pad_pool_close(&pads.pool);
     pads.cursor = (PadCursor){0};
     if (g.ring) gtk_widget_hide(g.ring);
     g.play_ring = FALSE;
+}
+
+static void pads_close(void) {
+    pads_reset();
+    if (pads.timer) g_source_remove(pads.timer);
+    pads.timer = 0;
 }
 
 static gboolean pads_tick(gpointer unused) {
     const gint64 now = g_get_monotonic_time();
     const double dt = (now - pads.last) / 1e6;
     pads.last = now;
-    if (now - pads.looked > 2 * G_USEC_PER_SEC) {
-        pads.looked = now;
-        pads_look();
+    if (pads.disabled) return G_SOURCE_CONTINUE;
+    const char *folder = g_getenv("BUNKER_WINDOW_PAD_DIR");
+    int previous = pads.pool.started ? pads.pool.active : -1;
+    PadDevice *device = pad_pool_read(&pads.pool, now / 1e6, folder ? folder : "/dev/input",
+                                      NULL, folder ? "" : NULL);
+    if (previous >= 0 && previous != pads.pool.active) {
+        Pad *old = &pads.pool.devices[previous].state;
+        if (old->touching) view_pointer(g.pane, VIEW_CANCEL, 0, 0, 0);
+        old->touching = false;
+        if (g.ring) gtk_widget_hide(g.ring);
     }
+    if (!device) return G_SOURCE_CONTINUE;
     const int s = scale();
     const double width = MAX(1, g.gw / s), height = MAX(1, g.gh / s);
     int px = 0, py = 0;
     GdkWindow *window = gtk_widget_get_window(g.overlay);
     gdk_window_get_device_position(window, gdk_seat_get_pointer(gdk_display_get_default_seat(gdk_window_get_display(window))), &px, &py, NULL);
-    gboolean ring = FALSE, close_pane = FALSE;
-    for (int i = 0; i < PAD_DEVICES && !close_pane; ++i) {
-        if (pads.fd[i] < 0) continue;
-        struct js_event event;
-        ssize_t count;
-        while ((count = read(pads.fd[i], &event, sizeof event)) == sizeof event) pad_event(&pads.pad[i], &event);
-        if (count < 0 && errno != EAGAIN && errno != EINTR) {
-            // Unplugged. What it held is let go.
-            close(pads.fd[i]);
-            pads.fd[i] = -1;
-            if (pads.pad[i].touching) view_pointer(g.pane, VIEW_CANCEL, 0, 0, 0);
-            continue;
-        }
-        const PadStep step = pad_step(&pads.pad[i], &pads.cursor, dt, width, height, px / width, py / height);
-        if (step.press) view_pointer(g.pane, VIEW_PRESS, step.x, step.y, 0);
-        if (step.move) view_pointer(g.pane, VIEW_MOVE, step.x, step.y, 0);
-        if (step.release) view_pointer(g.pane, VIEW_RELEASE, step.x, step.y, 0);
-        if (step.scroll) view_pointer(g.pane, VIEW_SCROLL, step.x, step.y, step.scroll);
-        const gboolean show = !g.hide_ring && (step.ring || (g.keep_ring && pads.cursor.placed));
-        ring |= show;
-        close_pane = step.close;
-        if (show) show_ring((int)step.x, (int)step.y);
-    }
-    if (close_pane) {
+    const PadStep step = pad_step(&device->state, &pads.cursor, dt, width, height, px / width, py / height);
+    if (step.press) view_pointer(g.pane, VIEW_PRESS, step.x, step.y, 0);
+    if (step.move) view_pointer(g.pane, VIEW_MOVE, step.x, step.y, 0);
+    if (step.release) view_pointer(g.pane, VIEW_RELEASE, step.x, step.y, 0);
+    if (step.scroll) view_pointer(g.pane, VIEW_SCROLL, step.x, step.y, step.scroll);
+    const gboolean ring = !g.hide_ring && (step.ring || (g.keep_ring && pads.cursor.placed));
+    if (ring) show_ring((int)step.x, (int)step.y);
+    if (step.close) {
         view_show(g.pane, FALSE);  // closes the devices and removes this timer
         return G_SOURCE_REMOVE;
     }
@@ -964,8 +937,7 @@ static void pads_open(void) {
         gtk_widget_set_opacity(g.ring, 1);
     }
     if (pads.timer) return;
-    pads.last = pads.looked = g_get_monotonic_time();
-    pads_look();
+    pads.last = g_get_monotonic_time();
     pads.timer = g_timeout_add(16, pads_tick, NULL);
 }
 
@@ -978,9 +950,13 @@ static void game_line(const char *line) {
         if (sscanf(line + 7, "%d %d", &w, &h) == 2 && w > 0 && h > 0) {g.screen_w = w; g.screen_h = h;}
     } else if (g_str_has_prefix(line, "cursor ")) {
         unsigned revision;
-        char profile[8], mode[8];
-        if (sscanf(line + 7, "%u %7s %7s", &revision, profile, mode) == 3)
+        char profile[8], mode[8], flag[9] = "";
+        if (sscanf(line + 7, "%u %7s %7s %8s", &revision, profile, mode, flag) >= 3) {
+            gboolean disabled = !strcmp(flag, "disabled");
+            if (disabled && !pads.disabled) pads_reset();
+            pads.disabled = disabled;
             cursor_settings(revision, !strcmp(profile, "remote"), !strcmp(mode, "hidden"), !strcmp(mode, "always"));
+        }
     } else if (g_str_has_prefix(line, "page ")) page_command(line + 5);
     else if (g_str_has_prefix(line, "ring ")) {
         int x = 0, y = 0, alpha = 0;

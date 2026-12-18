@@ -15,7 +15,7 @@ enum Screen { Field, Battle, Menus };
 // tools/controller.conf as Pod Programs' Controller page writes it.
 struct Tuning {
     float cursor=1, dead=1;
-    bool direct=true, walk=true, touchpad=true, fade=true, hidden=false, background=false;
+    bool direct=true, walk=true, touchpad=true, fade=true, hidden=false, background=false, enabled=true;
 };
 // These desktop extensions are independent of the six shared controller settings.
 inline std::string_view setting(std::string_view text,std::string_view key) {
@@ -32,6 +32,6 @@ inline std::string_view setting(std::string_view text,std::string_view key) {
 inline bool hiddenRing(std::string_view text) { return setting(text,"ring_fade=")=="hidden"; }
 inline Tuning settings(const float *values,std::string_view text) {
     return {values[0],values[1],values[2]!=0,values[3]!=0,values[4]!=0,values[5]!=0,
-            hiddenRing(text),setting(text,"background_gamepad=")=="on"};
+            hiddenRing(text),setting(text,"background_gamepad=")=="on",setting(text,"gamepad=")!="off"};
 }
 }

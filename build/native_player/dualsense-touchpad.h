@@ -154,5 +154,4 @@ struct DualSenseTouchpad {
         return true;
     }
 };
-static DualSenseTouchpad touchpad;
 }

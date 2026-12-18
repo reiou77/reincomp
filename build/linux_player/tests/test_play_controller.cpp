@@ -130,6 +130,64 @@ void joystick() {
         send(JS_EVENT_AXIS,3,0); send(JS_EVENT_AXIS,4,0); send(JS_EVENT_AXIS,5,-32767); send(JS_EVENT_AXIS,6,0); send(JS_EVENT_AXIS,7,0);
         stick.read(3);
     }
+    // A sensor's unipolar axes can be parked at -32767 at startup. It
+    // must not impersonate a controller. Validate button and axis codes.
+    PadDevice d{};
+    unsigned char axes[]={ABS_RY,ABS_X,ABS_HAT0Y,ABS_Z,ABS_Y,ABS_RX,ABS_RZ,ABS_HAT0X};
+    unsigned short codes[]={BTN_SOUTH,BTN_EAST,BTN_START,BTN_SELECT,BTN_DPAD_UP};
+    CHECK(!pad_layout(&d, axes,8,codes,0));
+    CHECK(!pad_layout(&d, axes,3,codes,5));
+    CHECK(pad_layout(&d,axes,8,codes,5));
+    CHECK(d.axes[0]==4 && d.axes[4]==1 && d.axes[5]==3 && d.axes[7]==6);
+    CHECK(d.buttons[3]==6 && d.buttons[4]==13);
+    unsigned short analog[]={BTN_SOUTH,BTN_EAST,BTN_TL2,BTN_TR2};
+    CHECK(pad_layout(&d,axes,8,analog,4) && d.buttons[2]<0 && d.buttons[3]<0);
+    unsigned char minimal[]={ABS_X,ABS_Y};
+    CHECK(pad_layout(&d,minimal,2,analog,4) && d.buttons[2]==8 && d.buttons[3]==15);
+    CHECK(!pad_device_event(&d,{0,6100,JS_EVENT_AXIS,0}));
+    CHECK(pad_device_event(&d,{0,9000,JS_EVENT_AXIS,0}));
+    {
+        Joystick stick(path,"Xbox");
+        for (int axis:{0,1,3,4}) send(JS_EVENT_INIT|JS_EVENT_AXIS,axis,-32767);
+        auto neutral=stick.read(0);
+        CHECK(neutral.connected && !neutral.lx && !neutral.ly && !neutral.rx && !neutral.ry);
+        // Closing Ctrl+B, restoring focus and changing screens must not
+        // turn a hardware snapshot into a walk, ring motion or scrolling.
+        Rig rig;
+        shown={}; shown.screen=desktop_pad::Field;
+        rig.pad=neutral;
+        scrolls.clear();
+        for (int step=0; step<6; ++step) {
+            rig.f.covered=step==1;
+            rig.f.focused=step!=3;
+            if (step==5) shown.screen=desktop_pad::Menus;
+            auto out=rig.step();
+            CHECK(!out.stick.x && !out.stick.y && !out.ringAlpha);
+        }
+        CHECK(scrolls.empty());
+        shown={};
+        send(JS_EVENT_AXIS,0,-32000); CHECK(!stick.read(1).lx);
+        send(JS_EVENT_AXIS,0,0); send(JS_EVENT_AXIS,0,32000); CHECK(stick.read(2).lx==32000);
+        CHECK(!stick.read(3,false).connected && !stick.read(4).lx);
+    }
+    {
+        const std::string other=std::string(folder)+"/js2";
+        CHECK(mkfifo(other.c_str(),0600)==0);
+        int extra=open(other.c_str(),O_RDWR|O_NONBLOCK);
+        CHECK(extra>=0);
+        setenv("REINCOMP_PAD_DIR",folder,1);
+        Joystick many;
+        CHECK(many.read(0).connected);
+        send(JS_EVENT_AXIS,0,27000); CHECK(many.read(1).lx==27000);
+        js_event e{0,1,JS_EVENT_BUTTON,0};
+        CHECK(write(extra,&e,sizeof e)==sizeof e);
+        auto s=many.read(2);
+        CHECK(s.held[A] && !s.lx);
+        send(JS_EVENT_BUTTON,1,1); s=many.read(3);
+        CHECK(s.held[B] && !s.held[A] && s.lx==27000);
+        close(extra); unlink(other.c_str());
+        unsetenv("REINCOMP_PAD_DIR");
+    }
     Joystick missing(std::string(folder)+"/js9");
     CHECK(!missing.read(0).connected);
     close(writer);
@@ -275,6 +333,8 @@ void backgroundGamepad() {
     CHECK(out.coreCovered && out.cancelTap && !out.back && !out.tap && !out.ringAlpha);
     r.f.covered=false; r.pad.connected=false; CHECK(r.step().coreCovered);
     r.pad.connected=true; shown={}; CHECK(!r.step().coreCovered);
+    out=save("gamepad=off\nbackground_gamepad=on\n");
+    CHECK(!r.c.settings().enabled && out.coreCovered && out.cancelTap && !out.stick.x);
     out=save("background_gamepad=off\r\n");
     CHECK(out.coreCovered && out.cancelTap && !out.tap && !out.stick.x && !out.ringAlpha);
     CHECK(unlink(r.c.settingsPath.c_str())==0 && rmdir(folder)==0);

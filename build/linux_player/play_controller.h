@@ -249,7 +249,7 @@ public:
     // The input shim also needs this snapshot for stories and the camera before frame().
     bool backgroundInput(double now,bool focused) {
         loadSettings(now);
-        return !focused && tuning.background;
+        return !focused && tuning.enabled && tuning.background;
     }
     // What the game is told of Escape for edge (0 held, 1 pressed, 2 released): 0 or 1, or -1 for Unity's own answer.
     int escape(int edge,int frame,double now) { return escapeKey.report(core,edge,frame,now); }
@@ -258,7 +258,7 @@ public:
         using namespace linux_pad;
         Output out;
         const bool background=backgroundInput(f.now,f.focused);
-        const bool connected=pad.connected && (f.focused || background);
+        const bool connected=tuning.enabled && pad.connected && (f.focused || background);
         const bool game=(f.focused || connected) && !f.covered;
         out.coreCovered=!game;
         CoreState state;

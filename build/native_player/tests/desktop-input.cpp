@@ -230,7 +230,28 @@ static void checkBrowserController(){
     sample(0);assert(sample(XINPUT_GAMEPAD_A)==XINPUT_GAMEPAD_A);
     clockMs=100;
 }
+static void multipleControllers(){
+    using namespace desktop_gamepad;
+    Selector<2> selector;
+    Sample pads[2]{};
+    assert(selector.choose(pads)==-1);
+    pads[0].connected=pads[1].connected=true;
+    pads[0].pad.sThumbLX=-21000;
+    assert(selector.choose(pads)==0);
+    pads[1].pad.wButtons=XINPUT_GAMEPAD_A;
+    assert(selector.choose(pads)==1);
+    assert(selector.choose(pads)==1);
+    pads[0].swipe={4,3};
+    assert(selector.choose(pads)==0);
+    pads[0].swipe={};
+    pads[1].click=true;
+    assert(selector.choose(pads)==1);
+    pads[1]={};
+    assert(selector.choose(pads)==0);
+}
+
 int main(){
+    multipleControllers();
     _wputenv_s(L"REINCOMP_WINDOW_PARENT",L"2");
     checkBrowserController();
     checkDualSenseReports();
@@ -888,9 +909,13 @@ int main(){
     sony.lX=sony.lY=sony.lZ=sony.lRz=32768;sony.rgdwPOV[0]=0xffffffff;
     sony.rgbButtons[1]=0x80;
     assert(next()==1 && padPointer.held);
-    tuning.background=false;next();assert(!padPointer.held && padPointer.touch.phase==Canceled);
+    tuning=desktop_pad::settings(defaults,"gamepad=off\nbackground_gamepad=on\n");
+    assert(!tuning.enabled);
+    next();assert(!padPointer.held && padPointer.touch.phase==Canceled);
     assert(next()==0 && !controller_cursor::alpha);
-    focus=true;sonyConnected=false;held=down=sideDown=sideHeld=false;keys.fill(false);windowsKey=0;
+    focus=true;held=down=sideDown=sideHeld=false;keys.fill(false);windowsKey=0;
+    keys['d']=true;next();assert(movement.held && !padPointer.held);
+    keys.fill(false);sonyConnected=false;
     next();assert(launcherToggles==before);
     std::puts("Native input passed: WASD/arrows, walk hold/toggle, auto-run shortcuts, mouse Back, touch, controller, focus, web pages, resize, triggers, A and Enter, B and Escape with the pop-up, lists.");
     return 0;

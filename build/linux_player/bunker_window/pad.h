@@ -1,8 +1,8 @@
 // What a controller does in the Bunker pane, as on Windows (ControllerCursor
 // and BrowserPad in build/native_player/desktop-input.h): the right stick moves
 // a cursor, A presses under it, the left stick or the d-pad scrolls, and B or
-// the Bunker button closes the pane. The device is a Linux joystick
-// (/dev/input/js*), whose numbering is the one Unity gives the game.
+// the Bunker button closes the pane. pad_devices.h maps Linux joystick
+// capabilities to the same slots for the game and the pane.
 // Nothing here touches a device or a window: game.c reads the events and acts
 // on the result, and tests/test_pad.c feeds it events of its own.
 #pragma once
@@ -34,7 +34,7 @@ typedef struct {
 } PadStep;
 
 // Xbox View is button 6. Sony pads report Options as 9, where an Xbox pad has
-// its left stick click, so the name decides: bunkerPadButton() in ../desktop_input.h.
+// its left stick click. Use the name to recognise Sony's centre buttons.
 static inline int pad_bunker_button(const char *name) {
     static const char *const sony[] = {"Sony", "DualSense", "DualShock", "Wireless Controller"};
     for (unsigned i = 0; i < sizeof sony / sizeof *sony; ++i)
@@ -80,8 +80,8 @@ static inline PadStep pad_step(Pad *pad, PadCursor *cursor, double dt, double wi
     pad_thumb(pad->axis[PAD_LEFT_X], pad->axis[PAD_LEFT_Y], 7849, &left_x, &left_y);
     const bool aiming = aim_x || aim_y;
     double scroll = left_y;
-    if (pad->axis[PAD_HAT_Y] < 0) scroll = 1;
-    if (pad->axis[PAD_HAT_Y] > 0) scroll = -1;
+    if (pad->axis[PAD_HAT_Y] < 0 || pad->held[13]) scroll = 1;
+    if (pad->axis[PAD_HAT_Y] > 0 || pad->held[14]) scroll = -1;
     if (!cursor->placed && (aiming || a || scroll)) {
         const bool inside = start_x >= 0 && start_y >= 0 && start_x < 1 && start_y < 1;
         cursor->x = inside ? start_x : .5;

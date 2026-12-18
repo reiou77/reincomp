@@ -37,7 +37,7 @@ diff --git a/android_controller.py b/android_controller.py
          text += desktop_cursor.serialize(path, pointer)
 @@ -238,8 +247,9 @@
  @router.post("/controller")
- def save(request: Request, pad: str = Form("xbox"), cursor_speed: str = Form("normal"), dead_zone: str = Form("normal"), direct_buttons: str = Form("on"),
+ def save(request: Request, pad: str = Form("xbox"), gamepad: str | None = Form(None), cursor_speed: str = Form("normal"), dead_zone: str = Form("normal"), direct_buttons: str = Form("on"),
 -         walk_toggle: str = Form("on"), touchpad: str = Form("on"), ring_fade: str = Form("on"), bindings: str | None = Form(None), pointer: str | None = Form(None)):
 +         walk_toggle: str = Form("on"), touchpad: str = Form("on"), ring_fade: str = Form("on"), bindings: str | None = Form(None), pointer: str | None = Form(None),
 +         background_gamepad: str | None = Form(None)):
@@ -45,13 +45,13 @@ diff --git a/android_controller.py b/android_controller.py
      try:
 -        write_settings(bindings=bindings, pointer=pointer, device=device(request), cursor_speed=cursor_speed, dead_zone=dead_zone, direct_buttons=direct_buttons, walk_toggle=walk_toggle,
 +        write_settings(bindings=bindings, pointer=pointer, background_gamepad=background_gamepad, device=device(request), cursor_speed=cursor_speed, dead_zone=dead_zone, direct_buttons=direct_buttons, walk_toggle=walk_toggle,
-                        touchpad=touchpad, ring_fade=ring_fade)
+                        touchpad=touchpad, ring_fade=ring_fade, gamepad=gamepad)
      except Exception as exc:
 diff --git a/android_platforms.py b/android_platforms.py
 --- a/android_platforms.py
 +++ b/android_platforms.py
 @@ -210,5 +210,6 @@
- def controller_save(platform: str = Form(...), pad: str = Form("xbox"), cursor_speed: str = Form("normal"),
+ def controller_save(platform: str = Form(...), pad: str = Form("xbox"), gamepad: str | None = Form(None), cursor_speed: str = Form("normal"),
                      dead_zone: str = Form("normal"), direct_buttons: str = Form("on"), walk_toggle: str = Form("on"),
 -                    touchpad: str = Form("on"), ring_fade: str = Form("on"), bindings: str | None = Form(None), pointer: str | None = Form(None)):
 +                    touchpad: str = Form("on"), ring_fade: str = Form("on"), bindings: str | None = Form(None), pointer: str | None = Form(None),
@@ -63,7 +63,7 @@ diff --git a/android_platforms.py b/android_platforms.py
          folder(platform).mkdir(parents=True, exist_ok=True)
 -        android_controller.write_settings(folder(platform) / "controller.conf", bindings=bindings, pointer=pointer, device=platform, cursor_speed=cursor_speed, dead_zone=dead_zone,
 +        android_controller.write_settings(folder(platform) / "controller.conf", bindings=bindings, pointer=pointer, background_gamepad=background_gamepad, device=platform, cursor_speed=cursor_speed, dead_zone=dead_zone,
-                                           direct_buttons=direct_buttons, walk_toggle=walk_toggle, touchpad=touchpad, ring_fade=ring_fade)
+                                           direct_buttons=direct_buttons, walk_toggle=walk_toggle, touchpad=touchpad, ring_fade=ring_fade, gamepad=gamepad)
      except Exception as exc:
 diff --git a/web/templates/controller.html b/web/templates/controller.html
 --- a/web/templates/controller.html

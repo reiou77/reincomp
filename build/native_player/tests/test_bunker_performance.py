@@ -104,6 +104,8 @@ class DesktopAssets(unittest.TestCase):
                     url = "/controller?platform=" + device
                     page = client.get(url)
                     self.assertEqual(page.status_code, 200)
+                    self.assertIn("Gamepad input", page.text)
+                    self.assertIn('name="gamepad"', page.text)
                     select = page.text.partition('name="background_gamepad"')
                     self.assertEqual(bool(select[1]), desktop)
                     if not desktop:
@@ -111,12 +113,13 @@ class DesktopAssets(unittest.TestCase):
                         self.assertNotIn("background_gamepad", path.read_text())
                         continue
                     self.assertIn('value="off" selected', select[2].partition("</select>")[0])
-                    fields = {"platform": device, "ring_fade": "hidden"}
+                    fields = {"platform": device, "ring_fade": "hidden", "gamepad": "off"}
                     client.post(url, data={**fields, "background_gamepad": "on", "pointer": pointer})
                     self.assertIn("background_gamepad=on\n", path.read_text()[:4096])
                     select = client.get(url).text.partition('name="background_gamepad"')[2]
                     self.assertIn('value="on" selected', select.partition("</select>")[0])
-                    client.post(url, data=fields)  # older forms omit the setting
+                    client.post(url, data={"platform": device, "ring_fade": "hidden"})  # older forms
+                    self.assertEqual(android_controller.read_settings(path)["gamepad"], "off")
                     self.assertEqual(android_controller.read_settings(path)["background_gamepad"], "on")
                     before = path.read_bytes()
                     client.post(url, data={**fields, "background_gamepad": "invalid"})

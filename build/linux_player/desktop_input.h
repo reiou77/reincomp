@@ -19,18 +19,6 @@
 #include <linux/joystick.h>
 #include <sys/ioctl.h>
 
-// The pad button that opens the Bunker, as Unity numbers it: Xbox View is 6.
-// Sony pads report Options as 9, where an Xbox pad has its left stick click,
-// so the first joystick's name decides. -1: no pad.
-inline int bunkerPadButton() {
-    int fd=open(linux_pad::devicePath().c_str(),O_RDONLY|O_NONBLOCK|O_CLOEXEC);
-    if (fd<0) return -1;
-    char name[128]{};
-    if (ioctl(fd,JSIOCGNAME(sizeof name-1),name)<0) name[0]=0;
-    close(fd);
-    return pad_bunker_button(name);
-}
-
 class LinuxDesktopInput {
     using Contact=bunker::desktop_touch::Contact;
     using Point=bunker::desktop_touch::Point;
@@ -49,7 +37,7 @@ class LinuxDesktopInput {
     BunkerViewPort *view=nullptr;
     bool chordHeld=false,covered=false,storyCovered=false;
     reincomp::stories::Controller storyController;
-    int padButton=-1,padChecked=0,screenSent=0;
+    int screenSent=0;
     unsigned cursorRevision=0;
     bool remoteProfile=false;
     bool padBack=false,lastBack=false,walkTurn=false;
@@ -85,7 +73,7 @@ class LinuxDesktopInput {
         // The press that closed the pane from inside it is still down when the
         // game gets its keys back; it must be released before it counts again.
         if (was && !covered) chordHeld=true;
-        if (--padChecked<0) { padChecked=300; padButton=padSource ? padSource() : -1; }
+        const int padButton=joystick.launcherButton();
         // A press shorter than a frame never shows as held, so the press itself counts too.
         auto pressed=[this](int code){ return keyDown && keyDown(code); };
         const bool control=focused && (key(306) || key(305) || pressed(306) || pressed(305));
@@ -108,7 +96,7 @@ class LinuxDesktopInput {
         if (view && (cursorRevision!=play.settingsRevision || screenSent==120)) {
             const auto &t=play.settings();
             const std::string mode=t.hidden ? "hidden" : t.fade ? "auto" : "always";
-            if (view->send("cursor "+std::to_string(play.settingsRevision)+(remoteProfile ? " remote " : " local ")+mode))
+            if (view->send("cursor "+std::to_string(play.settingsRevision)+(remoteProfile ? " remote " : " local ")+mode+(t.enabled ? "" : " disabled")))
                 cursorRevision=play.settingsRevision;
         }
         const int next[3]{out.ringX,out.ringY,out.ringAlpha};
@@ -211,7 +199,7 @@ class LinuxDesktopInput {
         const Point at{pos[0],pos[1]};
         const float dt=delta();
         int w=width(),h=height();
-        auto pad=joystick.read(now);
+        auto pad=joystick.read(now,play.settings().enabled);
         bunker(w,h,focused,pad.connected && pad.held[linux_pad::Bunker]);
         if (onFrame) onFrame();
         const bool page=pageCovers && pageCovers(w,h);
@@ -323,7 +311,6 @@ class LinuxDesktopInput {
         };
     }
 public:
-    std::function<int()> padSource=bunkerPadButton;
     std::function<void()> onBunkerOpen;
     std::function<void()> onFrame;  // After the window has been polled, once a frame.
     // Once a frame after the input: the core's frame (controller_actions.c), told whether play is covered.

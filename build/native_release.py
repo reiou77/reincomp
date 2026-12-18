@@ -268,7 +268,8 @@ def prepare_desktop_app(app):
 
 def prepare_desktop_cursor(app):
     """Add the PC-only settings after the shared controller editor is present."""
-    for marker, patch in (('import desktop_cursor', 'desktop-cursor.patch'),
+    for marker, patch in (('pods.controller.setting.gamepad', 'gamepad.patch'),
+                          ('import desktop_cursor', 'desktop-cursor.patch'),
                           ('background_gamepad', 'background-gamepad.patch')):
         if marker in (app/'android_controller.py').read_text(encoding='utf-8'):
             continue
