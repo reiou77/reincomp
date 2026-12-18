@@ -15,6 +15,8 @@
 #include "module_registry_elf.h"
 #include "signal_delivery.h"
 #include "liveness.h"
+#include "../../host/desktop_pacing.h"
+#include "../../host/load_gc.h"
 #include "asset_bundles.h"
 #include "component_list.h"
 #include "write_barrier.h"
@@ -87,6 +89,7 @@ int linuxFreeCamActive();
 int linuxFollowPad(float lx,float ly,float rx,float ry);
 void linuxFreeCamInput(const float *values);
 void applyLinuxDisplay();
+int linuxLaunchFps();
 std::function<void(State &)> bindLinuxGamePages(std::string_view name,void *fn);
 void installLinuxMoviePlayer(const std::filesystem::path &streamingAssets);
 extern "C" void *il2cpp_string_new(const char *);
@@ -413,6 +416,8 @@ public:
         });
         modules.Install(runtime);
         libc.SetErrorSink([](int err){linux_files::guestErrno=err;});
+        if (desktop_pacing::deck())
+            libc.SetEnvironment(load_gc::environment(true,linuxLaunchFps()));
         logging.SetErrorSink([](int err){linux_files::guestErrno=err;});
         // fprintf and vfprintf to __sF's stdout and stderr.
         logging.SetStream([base=uintptr_t(standardStreams.data())](addr_t stream,std::string_view text)->uint64_t {
@@ -626,7 +631,10 @@ public:
         if (pc == il2cpp_unity_liveness_calculation_from_root || pc == il2cpp_unity_liveness_calculation_from_statics ||
             pc == il2cpp_unity_liveness_calculation_end) {
             auto state=pc == il2cpp_unity_liveness_calculation_from_root ? args[1] : args[0];
-            return liveness.visit(state,pc==il2cpp_unity_liveness_calculation_end,[&]{return run(pc,args);});
+            const bool ending=pc==il2cpp_unity_liveness_calculation_end;
+            auto result=liveness.visit(state,ending,[&]{return run(pc,args);});
+            if (ending) load_gc::policy.finishedWalk();
+            return result;
         }
         if (pc == il2cpp_resolve_icall) {
             auto marker=run(pc,args);

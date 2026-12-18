@@ -30,8 +30,13 @@ g++ -std=c++17 -Wall -Wextra "$here/test_metadata_leaves.cpp" -o "$out/metadata_
 "$out/metadata_leaves"
 g++ -std=c++17 -O2 -w -DADDRESS_SIZE_BITS=64 -I"$here/../../../third_party/remill-include" "$here/test_ui_vertex.cpp" -o "$out/ui_vertex"
 "$out/ui_vertex" && echo "PASS ui vertex: AddVert and AddQuad append as Unity UI does, falling back otherwise"
-g++ -std=c++17 -O2 -w -DADDRESS_SIZE_BITS=64 -I"$here/../../../third_party/remill-include" "$here/test_frame_rate.cpp" -o "$out/frame_rate"
-"$out/frame_rate"
+for region in -UREINCOMP_JP -DREINCOMP_JP; do
+    g++ -std=c++17 -O2 -w "$region" -DADDRESS_SIZE_BITS=64 -I"$here/../../../third_party/remill-include" "$here/test_frame_rate.cpp" -o "$out/frame_rate"
+    "$out/frame_rate"
+done
+g++ -std=c++17 -O2 -Wall -Wextra "$here/test_load_gc.cpp" -o "$out/load_gc"
+REINCOMP_DECK=0 "$out/load_gc"
+REINCOMP_DECK=1 "$out/load_gc"
 g++ -std=c++17 -Wall -Wextra "$here/test_standard_streams.cpp" -o "$out/standard_streams"
 "$out/standard_streams"
 # Display's Supersampling: its rules, and the player builds it in and wraps the engine's calls with it.

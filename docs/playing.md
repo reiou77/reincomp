@@ -136,6 +136,12 @@ On a Steam Deck, a fresh desktop profile uses the display refresh rate and a 720
 
 For **120 FPS**, use an external display running at 120 Hz. Start at **640p** in **Bunker → Display**, with supersampling off and the GPU renderer enabled. Use a Steam frame limit that permits 120 FPS. At 120 Hz each frame has 8.33 ms. Test the same route twice after loading, then try **720p** if frame times stay consistent. A 120 FPS target can still miss deadlines in busy scenes.
 
+If movement feels uneven, try **Low** in the game's graphics settings, **540p** and half-size textures in **Bunker → Display**. On Linux and Windows you can select Low directly and keep your chosen target above 30 FPS. **Game**, the 30 FPS cap and power saving retain their previous behavior.
+
+Launching in Deck mode at **120 FPS** starts the managed heap at **416 MiB** to reduce collections during movement. This can use more memory. The game can still grow the heap. If you switched to 120 FPS during play, restart once for this memory setting to take effect. Frame queue settings stay under the control of the driver and compositor.
+
+On **Low** and **Medium** at 60 FPS or higher, the player can reclaim managed memory when the game finishes unloading assets and space is tight. This can make a loading transition slightly longer and reduce pauses during play. A `Load GC` log entry shows how much memory was reclaimed and how long it took.
+
 Steam launches that set `SteamDeck=1` select the Deck defaults automatically. If the profile is missing, use `REINCOMP_DECK=1 %command%` in Steam launch options. Use `REINCOMP_DECK=0` to test ordinary desktop pacing without changing the saved settings.
 
 For diagnostics use `REINCOMP_DECK=1 REINCOMP_FRAME_STATS=1 %command%`. Compare the Steam frame-time graph with the `Frame stats` lines in `.reincomp/game.log` on native Linux (`.reincomp-jp/game.log` for JP), or `game/frame-state.log` in the Windows player folder under Proton. Each line covers 600 main-thread updates. `p99` is the 99th percentile interval, `over1.5x` counts intervals longer than 1.5 times the frame budget, and `padMax` is the longest controller update. These measurements include time spent waiting between updates. The Steam graph shows whether displayed frames also arrived evenly.

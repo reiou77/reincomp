@@ -14,7 +14,10 @@ from mod_player import stage_desktop
 CLOCK = r'''
 #include <assert.h>
 #include <time.h>
-static int rate, tick, searches, calls;
+static int rate, tick, searches, calls, allocations, prompt;
+static char icon[3];
+static void *icons[] = {icon, icon+1, icon+2};
+static int visits, available = 1, tapped;
 int test_clock(clockid_t id, struct timespec *out) {
     assert(id == CLOCK_MONOTONIC);
     out->tv_sec = 10 + tick / rate;
@@ -41,6 +44,7 @@ BODY = r'''
     assert(peak == 2);
     assert(checks >= 220 && checks <= 244);
     assert(quiet >= 10 * rate - 122);
+    assert(allocations == 0); // No pointer or raycast list for an empty field.
     // Actual input still reaches Unity immediately between background checks.
     calls = 0;
     bunker_pad_request(PAD_BTN_B);
@@ -51,6 +55,45 @@ BODY = r'''
     searches = 0;
     bunker_pad_frame(NULL, 0);
     assert(searches == 6);
+    // A prompt becomes visible and goes away. The only allocation pair
+    // belongs to the visible prompt's coverage check.
+    PadState pad;
+    for (prompt = 1; prompt >= 0; --prompt) {
+        tick += rate;
+        allocations = 0;
+        bunker_pad_state(&pad);
+        bunker_pad_frame(NULL, 0);
+        bunker_pad_state(&pad);
+        assert(pad.confirm == prompt);
+        assert(allocations == 2 * prompt);
+    }
+    // Only the last prompt has a tap action. A fresh scan checks all three,
+    // then each background scan revalidates that one candidate.
+    prompt = 3;
+    available = 4;
+    for (int scan = 0; scan < 3; ++scan) {
+        tick += rate;
+        visits = 0;
+        bunker_pad_state(&pad);
+        bunker_pad_frame(NULL, 0);
+        bunker_pad_state(&pad);
+        assert(pad.confirm && visits == (scan ? 1 : 3));
+    }
+    // A press must use the original priority even if the hint is still valid.
+    available = 5;
+    bunker_pad_request(PAD_BTN_A);
+    bunker_pad_frame(NULL, 0);
+    assert(tapped == 1);
+    // Invalidate the hint, then shrink the array and remove the last action.
+    for (int n = 3; n > 0; --n) {
+        tick += rate;
+        prompt = n;
+        available = n == 1 ? 0 : 2;
+        bunker_pad_state(&pad);
+        bunker_pad_frame(NULL, 0);
+        bunker_pad_state(&pad);
+        assert(pad.confirm == (n > 1));
+    }
 '''
 
 
@@ -61,6 +104,26 @@ def main(bunker):
     instrument = instrument.replace("const char *name = m->pointer;", "++calls; const char *name = m->pointer;")
     instrument = instrument.replace('if (!strcmp(name, "FindObjectsOfType")) {',
                                     'if (!strcmp(name, "FindObjectsOfType")) { ++searches;')
+    instrument = instrument.replace('static void *object_new(void *k) {',
+                                    'static void *object_new(void *k) { ++allocations;')
+    instrument = instrument.replace('static uintptr_t length(void *a) {', '''static uintptr_t length(void *a) {
+    if (a == icons) return prompt;''')
+    instrument = instrument.replace('return screen;', '''return screen;
+        if (prompt && !strcmp(kind, "AccessIconAction")) return icons;''', 1)
+    instrument = instrument.replace('if (obj == &splash &&', '''
+    for (int i = 0; i < prompt; ++i) if (obj == icons[i]) {
+        if (!strcmp(name, "get_isActiveAndEnabled")) return &yes;
+        if (!strcmp(name, "get_OnDisableTouch")) return NULL;
+        if (!strcmp(name, "Invoke")) tapped = i + 1;
+    }
+    if (obj == &splash &&''', 1)
+    instrument = instrument.replace('if (obj == &table &&', '''
+    for (int i = 0; i < prompt; ++i) if (obj == icons[i]) {
+        if (!strcmp(f, "_isVisible")) *(uint8_t *)out = 1;
+        if (!strcmp(f, "_currentAccessIconParameter")) { ++visits; *(void **)out = obj; }
+        if (!strcmp(f, "OnTap") && (available & (1 << i))) *(void **)out = obj;
+    }
+    if (obj == &table &&''', 1)
     instrument = instrument.replace("int main(void)", "int main(int argc, char **argv)")
     with tempfile.TemporaryDirectory() as tmp:
         dest = Path(tmp)

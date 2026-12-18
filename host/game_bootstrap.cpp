@@ -33,6 +33,8 @@
 #include "native_window.h"
 #include "unity_touch_input.h"
 #include "game_frame_rate.h"
+#include "desktop_pacing.h"
+#include "load_gc.h"
 #include "component_type_query.h"
 #include "scene_route.h"
 #include "keyboard_confirm.h"
@@ -888,29 +890,12 @@ int main(int argc,char **argv){
     GameModuleLedger il2cpp_ledger{"IL2CPP",{std::begin(il2cpp_image::kConstructors),std::end(il2cpp_image::kConstructors)},{std::begin(il2cpp_image::kFinalizers),std::end(il2cpp_image::kFinalizers)}};
     ModuleRegistry modules([&](addr_t entry){try{Require(runner,"module lifecycle runner is unavailable");auto *owner=unity_ledger.Owns(entry)?&unity_ledger:il2cpp_ledger.Owns(entry)?&il2cpp_ledger:nullptr;Require(owner,"module lifecycle entry has no verified owner");owner->Run(entry,*runner);constructor_index=unity_ledger.constructed;}catch(const std::exception &e){std::fprintf(stderr,"Game bootstrap: module lifecycle failed:%s entry=%#llx\n",e.what(),(unsigned long long)entry);std::abort();}});
     LibC libc([&](addr_t entry,const std::vector<addr_t> &args){return runner->Run(entry,args);});
-    {
-      // il2cpp's Boehm GC reads GC_* tuning from getenv at GC_init. Each
-      // collection stops the world through emulated signals (slow here), and a
-      // scene load ran 40+ a second while the heap grew from its small default.
-      // Start with a large heap and grow rather than collect; host GC_*
-      // variables override (and are passed through).
-      std::map<std::string,std::string> gc{{"GC_INITIAL_HEAP_SIZE","1073741824"},{"GC_FREE_SPACE_DIVISOR","1"}};
-#ifdef _WIN32
-      if(LPWCH block=GetEnvironmentStringsW()){
-        for(LPWCH at=block;*at;at+=wcslen(at)+1){const std::string entry=fs::path(at).u8string();
-          if(entry.rfind("GC_",0)==0&&entry.find('=')!=std::string::npos)gc[entry.substr(0,entry.find('='))]=entry.substr(entry.find('=')+1);}
-        FreeEnvironmentStringsW(block);}
-#else
-      for(char **at=environ;at&&*at;++at){const std::string entry=*at;
-        if(entry.rfind("GC_",0)==0&&entry.find('=')!=std::string::npos)gc[entry.substr(0,entry.find('='))]=entry.substr(entry.find('=')+1);}
-#endif
-      for(const auto &[name,value]:gc){libc.Setenv(name.c_str(),value.c_str(),1);std::fprintf(stderr,"Game bootstrap: guest %s=%s\n",name.c_str(),value.c_str());}
-    }
     // The native SDK service and its retained trampolines outlive guest drain.
     std::unique_ptr<FirebaseAppService> firebase;
     std::unique_ptr<bunker::windows::grpc_native::Service> grpc_service;
     logging.SetAllocator([&](uint64_t size){return libc.Malloc(size);});
-    libc.SetErrorSink(error);libc.SetEnvironment({});
+    libc.SetErrorSink(error);
+    libc.SetEnvironment(load_gc::environment(desktop_pacing::deck(),GameFrameCap()));
     // Import callbacks can reference this audit until every worker has joined.
     GameTlsAudit tls_audit;tls_audit.free_callback=libc.Marker("free");
 #if defined(BUNKER_GAME_COLLECTOR_DELIVERY) && BUNKER_GAME_COLLECTOR_DELIVERY

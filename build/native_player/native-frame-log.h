@@ -516,6 +516,10 @@ static void observePlayerFrame(){
 #endif
     if(frame_cpu::enabled)frame_cpu::begin(id);
     int renderInterval=checkpoint && applyInterval ? applyInterval(requestedRate) : 0;
+    static auto reduced=reinterpret_cast<bool(*)()>(GetProcAddress(GetModuleHandleW(L"GuestRuntime.dll"),"NativeReducedGraphics"));
+    static const load_gc::Api gc{il2cpp_gc_is_disabled,il2cpp_gc_is_incremental,
+        il2cpp_gc_get_used_size,il2cpp_gc_get_heap_size,il2cpp_gc_collect};
+    load_gc::policy.frame(checkpoint?requestedRate:0,reduced,gc);
     int idleTarget=0;
 #ifdef REINCOMP_BUNKER_MODULES
     idleTarget=desktopIdleTarget(requestedRate,renderInterval,skip || autoRun);

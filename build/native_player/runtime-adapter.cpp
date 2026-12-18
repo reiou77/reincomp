@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "frame-memory.h"
+#include "../../host/load_gc.h"
 #include "class-hierarchy.h"
 #include "hdr-output.h"
 #include "unity-object.h"
@@ -118,6 +119,7 @@ extern "C" __declspec(dllexport) void il2cpp_unity_liveness_calculation_end(P st
     }
     static std::atomic<uint64_t> entry{};
     bound("il2cpp_unity_liveness_calculation_end",entry,state);
+    if(state)load_gc::policy.finishedWalk();
 }
 R2(il2cpp_unity_liveness_calculation_from_root,void,P,P)
 R1(il2cpp_unity_liveness_calculation_from_statics,void,P)
@@ -155,6 +157,9 @@ R0(il2cpp_offset_of_array_bounds_in_array_object_header,uint32_t)
 R0(il2cpp_offset_of_array_length_in_array_object_header,uint32_t)
 R0(il2cpp_gc_is_incremental,bool)
 R0(il2cpp_gc_is_disabled,bool)
+R1(il2cpp_gc_collect,void,int)
+R0(il2cpp_gc_get_heap_size,int64_t)
+R0(il2cpp_gc_get_used_size,int64_t)
 R0(il2cpp_gc_has_strict_wbarriers,bool)
 R1(il2cpp_assembly_get_image,P,P)
 R1(il2cpp_image_get_name,const char *,P)
@@ -402,10 +407,7 @@ extern "C" __declspec(dllexport) void il2cpp_gc_wbarrier_set_field(P object,P *s
     if(store)store(object,slot,value);
     else invoke("il2cpp_gc_wbarrier_set_field",object,slot,value); // older runtimes
 }
-R1(il2cpp_gc_collect,void,int)
 R0(il2cpp_gc_collect_a_little,int)
-R0(il2cpp_gc_get_heap_size,int64_t)
-R0(il2cpp_gc_get_used_size,int64_t)
 R0(il2cpp_gc_get_max_time_slice_ns,int64_t)
 R1(il2cpp_gc_set_max_time_slice_ns,void,int64_t)
 R0(il2cpp_gc_disable,void)

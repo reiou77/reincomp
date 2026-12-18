@@ -791,6 +791,9 @@ extern "C" __declspec(dllexport) unsigned NativeActorConditions(){
     auto actor=now-actorUpdated.load()<500?actorConditions.load():0;
     return actor | (out && now-out>=3000 ? 8u : 0u);
 }
+extern "C" __declspec(dllexport) bool NativeReducedGraphics(){
+    return bunker::windows::frame_rate::ReducedGraphics();
+}
 extern "C" __declspec(dllexport) int NativeRenderInterval(int target){
     namespace rate=bunker::windows::frame_rate;
     if(GetCurrentThreadId()==owner)field_load_queue::prepareTicks=0;

@@ -12,6 +12,7 @@
 //   performance presets draw every target/that frames through
 //   OnDemandRendering.renderFrameInterval, so at 60 only every 2nd update was
 //   drawn. The static is rewritten to the chosen rate once Config exists.
+//   Low also has a cached 10 Hz target shared with the power-saving mode.
 // - ActorController.FixedProcess (2D5F7A0, from ActorController.FixedUpdate)
 //   moves characters on Unity's 1/30 s physics tick, so at higher rates they
 //   moved on only some frames. display_patch.c sets the tick to each frame's
@@ -57,6 +58,7 @@ constexpr addr_t kFixedUpdate = GAME_PC(82d62510), kBattleStateUpdate = GAME_PC(
 // offset zero in the class statics (il2cpp 4A0A110..4A0A140).
 constexpr addr_t kOnDemandClassSlot = GAME_PC(874062c0);
 constexpr addr_t kConfigClassSlot = GAME_PC(87383410);  // Config's Il2CppClass* (Config..cctor's GOT load)
+constexpr int kLow = 4, kMedium = 3;
 
 // Once per host frame: Config's statics, once the class is initialised.
 inline addr_t Statics(addr_t class_slot) {
@@ -69,6 +71,28 @@ inline addr_t Statics(addr_t class_slot) {
   return statics;
 }
 
+// The Config instance used by SetPerformanceLevel (3357B4C..3357B70).
+// Resolve it only when needed. The game can replace it when loading a save.
+inline addr_t GraphicsConfig() {
+  addr_t instance = Statics(GAME_PC(873a0db0));
+  for (auto offset : {0, 16, 16}) {
+    if (!instance) return 0;
+    recomp::ReadGuestMemory(&instance, instance + offset, sizeof(instance));
+  }
+  return instance;
+}
+
+inline int GraphicsLevel(addr_t instance = GraphicsConfig()) {
+  int32_t level = 0;
+  if (instance) recomp::ReadGuestMemory(&level, instance + 0x18, sizeof(level));
+  return level;
+}
+
+inline bool ReducedGraphics() {
+  const int level = GraphicsLevel();
+  return level == kLow || level == kMedium;
+}
+
 // Linux applies live Display edits without restarting the player. Remember
 // the exact field and value we wrote, so a later edit can update our cap
 // without taking ownership of an unrelated game preset.
@@ -76,7 +100,8 @@ struct RenderRate {
   addr_t statics = 0;
   int32_t fps = 0;
 };
-inline void ApplyData(int32_t fps, bool repair_interval = true, RenderRate *owned = nullptr) {
+inline void ApplyData(int32_t fps, bool repair_default_interval = true, RenderRate *owned = nullptr,
+                      int32_t previous_target = 0) {
   if (fps <= 30) return;
   const auto statics = Statics(kConfigClassSlot);
   int32_t render_rate = 0;
@@ -88,8 +113,15 @@ inline void ApplyData(int32_t fps, bool repair_interval = true, RenderRate *owne
   if (const auto demand = Statics(kOnDemandClassSlot)) {
     int32_t interval = 0;
     recomp::ReadGuestMemory(&interval, demand, sizeof(interval));
-    if (repair_interval && interval > 1 &&
-        (interval == fps / 30 || (changing && interval == fps / render_rate))) {
+    // Config..cctor copies the 10 Hz rate into both Low (4) and power
+    // saving (5). Check the active level before repairing that divisor.
+    // Leave the power-saving static, the preset table and idle pacing alone.
+    const bool normal = repair_default_interval && interval > 1 &&
+                        (interval == fps / 30 || (changing && interval == fps / render_rate));
+    const bool low = interval > 1 && (render_rate == 30 || render_rate == fps || changing) &&
+                     (interval == fps / 10 || (previous_target >= 30 && interval == previous_target / 10)) &&
+                     GraphicsLevel() == kLow;
+    if (normal || low) {
       const int32_t every_frame = 1;
       recomp::WriteGuestMemory(demand, &every_frame, sizeof(every_frame));
       std::fprintf(stderr, "Frame rate: render interval %d -> 1\n", interval);
@@ -112,16 +144,10 @@ inline float FloatResult(addr_t entry) {
 }
 
 inline bool ApplyScenePreset(int preset, bool change = true) {
-  // Use the same Config instance as SetPerformanceLevel (3357B4C..3357B70).
   if (!Call()) return false;
-  addr_t instance = Statics(GAME_PC(873a0db0));
-  for (auto offset : {0, 16, 16}) {
-    if (!instance) return false;
-    recomp::ReadGuestMemory(&instance, instance + offset, sizeof(instance));
-  }
+  const auto instance = GraphicsConfig();
   if (!instance) return false;
-  int level = 0;
-  recomp::ReadGuestMemory(&level, instance + 0x18, sizeof(level));
+  const auto level = GraphicsLevel(instance);
   if (level != preset) {
     if (!change) return false;
     Call()(GAME_PC(82c7ab70), {instance, addr_t(preset), 0}, nullptr, nullptr);

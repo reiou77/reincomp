@@ -8,12 +8,14 @@
 // while paying for every update (a Steam Deck at 144 reached about 25). The
 // Windows player repairs both statics each frame (runtime-host.cpp
 // NativeRenderInterval); game_frame_rate.h's ApplyData does the work for both.
+// Low has its own 10 FPS divisor. Pass the previous target too, in case
+// the game applied Low just before a live change of the Display cap.
 // The game's own rate ("game", 0) and 30 or less are left to the game.
 #include "../../host/game_frame_rate.h"
 
 namespace linux_frame_rate {
-inline void apply(int fps) {
+inline void apply(int fps,int previous=0) {
     static bunker::windows::frame_rate::RenderRate owned;
-    if (fps > 30) bunker::windows::frame_rate::ApplyData(fps,true,&owned);
+    if (fps > 30) bunker::windows::frame_rate::ApplyData(fps,true,&owned,previous);
 }
 }

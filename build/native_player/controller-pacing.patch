@@ -39,12 +39,12 @@
 +        phase = 0;
 +        if (refresh) {
 +            Touch t = {0};
-+            now.confirm = confirmable(event_system && touch(&t, event_system) ? &t : NULL) != 0;
++            now.confirm = confirmable(event_system ? &t : NULL) != 0;
 +            now.popover = popover() != NULL;
 +        }
 +    } else if (phase == 0) {
 +        Touch t = {0};
-+        now.confirm = confirmable(event_system && touch(&t, event_system) ? &t : NULL) != 0;
++        now.confirm = confirmable(event_system ? &t : NULL) != 0;
 +        phase = 1;
 +    } else {
 +        now.popover = popover() != NULL;
@@ -53,7 +53,58 @@
      publish();
  }
  static void select_ally(int step) {
-@@ -1037,7 +1066,11 @@
+@@ -737,15 +766,29 @@
+ }
+ // The field's prompt (the mark over something to examine, enter or talk to), when it can be used: not while
+ // something lies over its tap area (a fade, the "connecting" blocker, the Yes/No panel).
+-static void *field_prompt(Touch *t) {
++static void *field_prompt(Touch *t, int checking) {
++    // Several prompts can overlap. The background scan only needs to know
++    // if any is usable. Try the last successful index first in the fresh
++    // array, rechecking visibility, coverage and permissions. Never retain
++    // a managed reference or change the selection order for a real press.
++    static uintptr_t hint;
+     void *found = t ? instances(HUD, "AccessIconAction") : NULL;
+-    for (uintptr_t j = 0; found && j < api.array_length(found); ++j) {
++    uintptr_t count = found ? api.array_length(found) : 0;
++    uintptr_t first = checking && hint < count ? hint : 0;
++    for (uintptr_t i = 0; i < count; ++i) {
++        uintptr_t j = i == 0 ? first : i <= first ? i - 1 : i;
+         void *obj = item(found, j), *parameter = active(obj) && flag(obj, "_isVisible") ? field(obj, "_currentAccessIconParameter") : NULL;
++        // Background checks need a pointer and a raycast list only for a
++        // visible prompt. A real press already supplies its own Touch.
++        if (parameter && !t->system && !touch(t, event_system)) return NULL;
+         if (parameter && !uncovered(field(obj, "_tapFieldCanvasGroup"), t)) { PAD_LOG("prompt: covered"); continue; }
+         void *refuse = parameter ? get(parameter, "get_OnDisableTouch", 0, NULL) : NULL, *refused = NULL;
+         uint8_t no = 0;
+         if (refuse && invoke(api.object_get_class(refuse), refuse, "Invoke", 0, NULL, &refused) && unbox(refused, &no, 1) && no) continue;
+-        if (parameter && field(parameter, "OnTap")) return parameter;
++        if (parameter && field(parameter, "OnTap")) {
++            if (checking) hint = j;
++            return parameter;
++        }
+     }
+     return NULL;
+ }
+@@ -793,7 +836,7 @@
+     void *frame = front_dialog();
+     if (frame) return active(field(frame, "_okButton")) || active(field(frame, "_closeButton")) || active(field(frame, "_cancelButton")) ? 2 : 0;
+     if (choice(3)) return 2;
+-    return now.screen == PAD_SCREEN_FIELD && field_prompt(t) ? 1 : 0;
++    return now.screen == PAD_SCREEN_FIELD && field_prompt(t, 1) ? 1 : 0;
+ }
+ static int confirm(Touch *t) {
+ 
+@@ -810,7 +853,7 @@
+     }
+     void *yes = choice(3);
+     if (yes) return answer(yes, t);
+-    void *prompt = now.screen == PAD_SCREEN_FIELD ? field_prompt(t) : NULL, *tap = prompt ? field(prompt, "OnTap") : NULL;
++    void *prompt = now.screen == PAD_SCREEN_FIELD ? field_prompt(t, 0) : NULL, *tap = prompt ? field(prompt, "OnTap") : NULL;
+     int32_t id = 0;
+     return tap && unbox(get(prompt, "get_AccessIconObjectId", 0, NULL), &id, sizeof id) &&
+            invoke(api.object_get_class(tap), tap, "Invoke", 1, (void *[]){&id}, NULL);
+@@ -1037,7 +1080,11 @@
      }
      if (end - at > QUEUE) at = end - QUEUE;
      int watching = time - atomic_load(&asked_at) < 2000;
@@ -66,7 +117,7 @@
      // A host that calls bunker_pad_frame may leave the EventSystem to be found here.
      if (!self) {
          static void *systems;
-@@ -1051,9 +1084,7 @@
+@@ -1051,9 +1098,7 @@
      menu_after_in();
      // Keys act on the screen that is really showing, so once one is used the screen is watched either way.
      // The first key looks at once: until then, with "direct buttons" off, the screen was not being told apart.

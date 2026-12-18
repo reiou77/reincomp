@@ -22,6 +22,7 @@
 
 #include "frame_rate.h"
 #include "../../host/desktop_pacing.h"
+#include "../../host/load_gc.h"
 #include "hdr_linux.h"
 #include "../native_player/scene-shadows.h"
 
@@ -40,6 +41,11 @@ P il2cpp_class_get_field_from_name(P, const char *);
 void il2cpp_field_static_get_value(P, void *);
 P il2cpp_class_get_method_from_name(P, const char *, int);
 P il2cpp_runtime_invoke(P, P, P *, P *);
+bool il2cpp_gc_is_disabled();
+bool il2cpp_gc_is_incremental();
+int64_t il2cpp_gc_get_used_size();
+int64_t il2cpp_gc_get_heap_size();
+void il2cpp_gc_collect(int);
 }
 template<class F> F engine(const char *name) { return reinterpret_cast<F>(il2cpp_resolve_icall(name)); }
 
@@ -177,6 +183,13 @@ static void applySavedVolume() {
 
 void setLinuxSupersample(int percent);
 
+// The managed heap is initialized before the first Unity frame. Later
+// changes to Display still apply live without restarting the collector.
+int linuxLaunchFps() {
+    const char *path=std::getenv("REINCOMP_DISPLAY_FILE");
+    return path && *path ? read(path).fps : 0;
+}
+
 // Unity's main thread, once a frame.
 void applyLinuxDisplay() {
     applySavedVolume();
@@ -223,9 +236,13 @@ void applyLinuxDisplay() {
     // The game sets its own rate as scenes change, so the chosen one is kept each frame.
     if (current.valid && current.fps && target && setTarget) {
         if (vsync && setVsync && vsync()!=displaySync) setVsync(displaySync);
-        if (target()!=current.fps) setTarget(current.fps);
-        linux_frame_rate::apply(current.fps);
+        const int previous=target();
+        if (previous!=current.fps) setTarget(current.fps);
+        linux_frame_rate::apply(current.fps,previous);
     }
+    static const load_gc::Api gc{il2cpp_gc_is_disabled,il2cpp_gc_is_incremental,
+        il2cpp_gc_get_used_size,il2cpp_gc_get_heap_size,il2cpp_gc_collect};
+    load_gc::policy.frame(current.valid?current.fps:0,bunker::windows::frame_rate::ReducedGraphics,gc);
     if (current.valid) {
         applyFieldStep(current.fps);
         applyShadows(current.shadows);
