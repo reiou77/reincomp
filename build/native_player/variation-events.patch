@@ -1,0 +1,55 @@
+--- a/bunker_eventbox.go
++++ b/bunker_eventbox.go
+@@ -26,7 +26,9 @@
+ func previousQuantity(bs store.GachaBannerState, p masterdata.BoxPrize) int32 {
+ 	var paid int32
+ 	for _, prev := range p.Previous {
+-		paid += bs.BoxDrewCounts[prev.Slot] * prev.Count
++		if prev.Level == 0 || prev.Level == EventLevel(bs) {
++			paid += bs.BoxDrewCounts[prev.Slot] * prev.Count
++		}
+ 	}
+ 	return paid
+ }
+--- a/bunker_event_summons.go
++++ b/bunker_event_summons.go
+@@ -21,8 +21,8 @@
+ // from the game's web API. summon_events.json holds each level's main prizes
+ // as an event guide lists them where it does, else the event's weapons and
+ // Advanced Handbooks, and filler and odds after the one box on record (the
+-// JP Variation: Aurora Dynast, 2021). All of an event's ticket tiers draw from
+-// one box.
++// JP Variation: Aurora Dynast, 2021). The original calendar replaces these
++// shared templates with the dated levels and independent ticket tiers.
+ //
+ //go:embed summon_events.json
+ var eventSummonsJSON []byte
+@@ -311,10 +311,13 @@
+ 		}
+ 		phase := int32(1)
+ 		cost := int32(1)
+-		if ev.OwnPool && ev.Chapter == 317 {
+-			// Both original Puppets volumes cost five tickets of the
+-			// selected colour per draw. Its rerun has separate tickets.
+-			cost = 5
++		if ev.OwnPool {
++			// Prices belong to the summon set, including its tier. Chapter
++			// 317 also has a later run with different tickets (set 324).
++			switch ev.Base / 1000 {
++			case 312, 313, 314, 315, 316, 317, 318, 319, 321:
++				cost = 5
++			}
+ 		}
+ 		for _, ticket := range ev.Tickets {
+ 			for _, draws := range []int32{1, 10} {
+--- a/bunker_prize_details.go
++++ b/bunker_prize_details.go
+@@ -134,7 +134,7 @@
+ // game passes the player as userId), and the prizes every level shares.
+ func eventBoxHTML(r *http.Request, t *gameText, box masterdata.EventSummon) string {
+ 	bs, known := summonBox(r, box.Base)
+-	level := gacha.EventLevel(bs)
++	level := min(gacha.EventLevel(bs), int32(len(box.Levels)))
+ 	esc := html.EscapeString
+ 	words := t.words
+ 	say := func(key string, params map[string]string) string { return escText.Replace(words.T(key, params)) }

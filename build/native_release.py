@@ -225,8 +225,13 @@ def prepare_calendar_bonuses(app):
         with tempfile.TemporaryDirectory() as scratch:
             patched = patched_sources([calendar], NATIVE/'calendar-bonuses.patch', Path(scratch))
             shutil.copyfile(patched[calendar], calendar)
-    if not (app/'variation_runs.json').exists():
-        shutil.copyfile(NATIVE/'summons/variation_runs.json', app/'variation_runs.json')
+    if 'variation_levels.json' not in calendar.read_text(encoding='utf-8'):
+        with tempfile.TemporaryDirectory() as scratch:
+            patched = patched_sources([calendar], NATIVE/'variation-levels.patch', Path(scratch))
+            shutil.copyfile(patched[calendar], calendar)
+    for name in ('variation_runs.json', 'variation_levels.json'):
+        if not (app/name).exists():
+            shutil.copyfile(NATIVE/'summons'/name, app/name)
 
 
 def prepare_content(app):
@@ -437,22 +442,39 @@ def external_gameplay_overlay(source, work):
 def calendar_overlay(source, work, replacements):
     """Backport the calendar's event boxes and reconstructed notice corrections."""
     internal = (source/'internal').resolve()
-    boxes = internal/'masterdata/bunker_variation_boxes.go'
-    if not boxes.is_file():
-        files = [internal/name for name in ('gacha/bunker_eventbox.go', 'masterdata/bunker_event_summons.go',
-                                             'service/bunker_prize_details.go')]
-        replacements.update(patched_sources(files, NATIVE/'variation-boxes.patch', work/'variation-boxes'))
-    stock = internal/'masterdata/bunker_variation_stock.go'
-    if not stock.is_file():
-        # The pin needs the first calendar patch above. Previously prepared
-        # mobile trees already have it and only need the stock changes.
-        targets = [internal/'gacha/bunker_eventbox.go', internal/'masterdata/bunker_event_summons.go']
+
+    def apply_stage(name, *targets):
+        # Prepared phone trees may already contain some of the calendar fixes.
         inputs = [replacements.get(target, target) for target in targets]
-        changes = patched_sources(inputs, NATIVE/'variation-stock.patch', work/'variation-stock')
+        changes = patched_sources(inputs, NATIVE/(name + '.patch'), work/name)
         for target, original in zip(targets, inputs):
             replacements[target] = changes[original]
-        replacements[boxes] = NATIVE/'summons/bunker_variation_boxes.go'
-        replacements[stock] = NATIVE/'summons/bunker_variation_stock.go'
+
+    boxes = internal/'masterdata/bunker_variation_boxes.go'
+    stock = internal/'masterdata/bunker_variation_stock.go'
+    events = internal/'masterdata/bunker_variation_events.go'
+    draw = internal/'gacha/bunker_eventbox.go'
+    catalog = internal/'masterdata/bunker_event_summons.go'
+    details = internal/'service/bunker_prize_details.go'
+    if not boxes.is_file():
+        apply_stage('variation-boxes', draw, catalog, details)
+    if not stock.is_file():
+        apply_stage('variation-stock', draw, catalog)
+    if not events.is_file():
+        apply_stage('variation-events', draw, catalog, details)
+        # The service and masterdata files have the same basename.
+        apply_stage('variation-progress', internal/'service/bunker_event_summons.go')
+        for file in (boxes, stock, events, internal/'gacha/bunker_variation_test.go'):
+            replacements[file] = NATIVE/'summons'/file.name
+
+    # On mobile the handler comes from upstream during prepare.py. The
+    # desktop already has the generated file, possibly patched above.
+    handler = internal/'gacha/handler.go'
+    original = replacements.get(handler, handler)
+    if original.is_file() and 'h.Granter.GrantFullAs(user, model.PossessionTypeCompanion' not in original.read_text(encoding='utf-8'):
+        replacements[handler] = patched_sources([original], NATIVE/'variation-companions.patch',
+                                                work/'variation-companions', strip=4)[original]
+
     target = (source/'internal/service/bunker_notices.go').resolve()
     original = replacements.get(target, target)
     if 'func correctEventRewards(' not in original.read_text(encoding='utf-8'):
@@ -611,13 +633,13 @@ def patched_go_file(original, patch, scratch):
     return patched_sources([original], patch, scratch)[original]
 
 
-def patched_sources(originals, patch, scratch):
+def patched_sources(originals, patch, scratch, strip=1):
     scratch = scratch.resolve()
     scratch.mkdir(parents=True, exist_ok=True)
     patched = {original: scratch/original.name for original in originals}
     for original, target in patched.items():
         target.write_text(original.read_text(encoding='utf-8'), encoding='utf-8', newline='\n')
-    run('git', '-c', 'core.autocrlf=false', 'apply', '--no-index', patch, cwd=scratch,
+    run('git', '-c', 'core.autocrlf=false', 'apply', '--no-index', f'-p{strip}', patch, cwd=scratch,
         env={**os.environ, 'GIT_CEILING_DIRECTORIES': str(scratch.parent)})
     return patched
 

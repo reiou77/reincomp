@@ -78,8 +78,12 @@ def prepare(bunker):
             shutil.copyfile(source, target)
     # The 1.2 report fixes go in the same overlays, plus their hook patch.
     staged = stage_reported_fixes(bunker)
+    companion_patch = bunker / "patches/zz-variation-companions.patch"
+    if not companion_patch.exists():
+        shutil.copyfile(NATIVE / "variation-companions.patch", companion_patch)
+        staged = True
     service = bunker / "server/internal/service/bunker_notices.go"
-    if updates or staged or not (bunker / "server/internal/masterdata/bunker_variation_stock.go").is_file() or (
+    if updates or staged or not (bunker / "server/internal/masterdata/bunker_variation_events.go").is_file() or (
             "func correctEventRewards(" not in service.read_text(encoding="utf-8")):
         subprocess.run([sys.executable, "-X", "utf8", "scripts/prepare.py"], cwd=bunker, check=True)
 

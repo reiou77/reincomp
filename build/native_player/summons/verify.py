@@ -199,7 +199,8 @@ def verify(args, work):
         view, calendar_master = check_calendar_medals(master, region, base)
         for calendar_file in (view, calendar_master):
             subprocess.run([args.go, "test", "-overlay=" + str(overlay), "-count=1", "-run",
-                            "^TestCalendar(AutomataMedals|EventRewards|VariationBoxes)$", "./internal/questflow", "./internal/gacha"],
+                            "^Test(Calendar(AutomataMedals|EventRewards|VariationBoxes)|VariationCompanionAndDuplicate)$",
+                            "./internal/questflow", "./internal/gacha"],
                            cwd=source, check=True, env=dict(env, REINCOMP_TEST_CALENDAR=str(calendar_file),
                                                           REINCOMP_CALENDAR_REGION=region))
         arguments = content.arguments(content.everything(), cfg)

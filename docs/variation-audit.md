@@ -2,7 +2,23 @@
 
 This audit covers 32 other runs in Global and Japan, including the three reruns. Three extra volumes bring the total to 35 summon sets. The comparison uses Bunker `16d6ea2` and player `e679d6b`. The [earlier audit](variation-stock.md) covers the original Aurora Dynast, Blazing Resentful Witch and Puppets Parrah-Noya.
 
-## What players would see
+## Corrections in the Original calendar
+
+Bunker `bf6edbd` and the matching player update restore 417 levels across 66 ticket boxes in each region. The tables below retain the pre-fix counts for comparison. The three earlier runs add another 44 levels in eight boxes.
+
+- **Ticket prices.** Sets 312–316, 318 and 321 charge five tickets for one draw and 50 for ten on all 19 tabs. Global uses the filmed Japanese prices for these sets. Global evidence is limited to the reports below. The change stops at those sets. In particular, the Puppets rerun (324) keeps its existing cost of one ticket.
+- **Stock and eligibility.** Each ticket color has its own prizes, level and reset. The archived item lists supply the regional differences. From set 323 onward, the guides fill in non-material prizes missing from the archived tables. The delayed volumes use their own rewards and opening dates. The summon handler now credits companions 39 and 47 and processes duplicates through the existing exchange.
+- **Conflicting sources.** Silver 321 levels 5–6 give XL Weapon Enhancement. Both regional masters place Adamant in Blazing Mage level 4, so the ten one-unit wins move there from level 3. The disputed level 4 Ruby is omitted. Global Cascading Blossom uses the guide's five stacks of 40 medals. Japan uses five stacks of 20.
+- **Monthly medals.** Global 304, 305, 306 and 308 use the event month's valid medal (7004, 7005, 7006 and 7008). These are calendar choices because the archived IDs were already expired. Two terms overlap at the February launch of 308. Global 310 and 314 omit the medals absent from their own item lists.
+- **Limits of the evidence.** Existing finite-pool chances and relative material weights are retained. New tiers use the existing 35% ordinary and 30% final defaults. Blazing Mage level 5 keeps its previous 35%. Changing eligible prizes and stock changes individual item odds. Where the original quantity or target flag is unknown, the calculation keeps the existing estimate or uses the closest matching recorded layout for a newly restored tier.
+
+### Existing saves
+
+The old shared box stored no ticket color for an individual draw. Bronze keeps its ID, level and counters. Silver and Gold start separately. Previously awarded quantities count toward the same prize, including when two old rows combine into one or a player has received part of a larger stack. A different item at the same position starts with its full stock.
+
+Blazing Mage saves on level 6 or 7 show level 5 and retain credit for matching prizes. The saved level stays available to interpret its old counters until the player replenishes the box. Replenishment then resets the stock at level 5. No inventory is taken back.
+
+## What players saw before the corrections
 
 - All 35 sets accept the ticket IDs dropped by their quests in both regions. The build charges one ticket per draw for each set in this audit. Seven additional Japanese events show five per draw on all 19 of their ticket tabs. The Japanese recordings of the preceding ten events show one per draw.
 - The original 17 multi-ticket sets had independent levels for each color. The build lets any color advance the same seven levels. This removes 190 separate Silver and Gold levels. Blazing Mage adds two unsupported levels in the opposite direction. The net result is 229 build levels against 417 original levels.
