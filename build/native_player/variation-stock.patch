@@ -1,0 +1,110 @@
+--- a/bunker_eventbox.go
++++ b/bunker_eventbox.go
+@@ -21,9 +21,20 @@
+ 	return box.Levels[min(int(EventLevel(bs)), len(box.Levels))-1]
+ }
+ 
++// Credit already awarded quantities even when a recorded stack replaces
++// multiple estimated prizes, or is smaller than the previous stack.
++func previousQuantity(bs store.GachaBannerState, p masterdata.BoxPrize) int32 {
++	var paid int32
++	for _, prev := range p.Previous {
++		paid += bs.BoxDrewCounts[prev.Slot] * prev.Count
++	}
++	return paid
++}
++
+ // EventPrizeLeft is how many of a level prize are left.
+ func EventPrizeLeft(bs store.GachaBannerState, index int, p masterdata.BoxPrize) int32 {
+-	return max(p.Stock-bs.BoxDrewCounts[eventPrizeSlot(index, p)], 0)
++	credited := previousQuantity(bs, p) / max(p.Count, 1)
++	return max(p.Stock-credited-bs.BoxDrewCounts[eventPrizeSlot(index, p)], 0)
+ }
+ 
+ func eventPrizeSlot(index int, p masterdata.BoxPrize) int32 {
+@@ -59,7 +70,12 @@
+ 				n := EventPrizeLeft(*bs, i, q)
+ 				if roll < n {
+ 					p = q
+-					bs.BoxDrewCounts[eventPrizeSlot(i, q)]++
++					slot := eventPrizeSlot(i, q)
++					if bs.BoxDrewCounts[slot] == 0 {
++						// Complete a partially paid stack on its first draw.
++						p.Count -= previousQuantity(*bs, q) % max(q.Count, 1)
++					}
++					bs.BoxDrewCounts[slot]++
+ 					break
+ 				}
+ 				roll -= n
+@@ -95,9 +111,9 @@
+ }
+ 
+ // EventCanAdvance is the Level Up (or, on the last level, Prize
+-// Replenishment) button: targets drawn, or the last level emptied.
++// Replenishment) button. Most last levels require every finite prize.
+ func EventCanAdvance(bs store.GachaBannerState, box masterdata.EventSummon) bool {
+-	if int(EventLevel(bs)) >= len(box.Levels) {
++	if int(EventLevel(bs)) >= len(box.Levels) && !eventLevel(bs, box).ReplenishOnTargets {
+ 		return eventLevelEmpty(bs, box)
+ 	}
+ 	return eventTargetsDrawn(bs, box)
+--- a/bunker_event_summons.go
++++ b/bunker_event_summons.go
+@@ -35,12 +35,15 @@
+ 	// SavedSlot is the old stock index plus one, for restored boxes whose
+ 	// contents changed. Zero keeps the normal position in Items.
+ 	SavedSlot int32 `json:"-"`
+-	Type      int32 `json:"t"`
+-	Id        int32 `json:"id"`
+-	Count     int32 `json:"n"`
+-	Stock     int32 `json:"stock"`
+-	Target    bool  `json:"target"`
+-	Main      bool  `json:"main"`
++	// Previous records the old stack sizes when a pickup replaces one
++	// or more estimated rows. Only the current level carries progress.
++	Previous []StockCredit `json:"-"`
++	Type     int32         `json:"t"`
++	Id       int32         `json:"id"`
++	Count    int32         `json:"n"`
++	Stock    int32         `json:"stock"`
++	Target   bool          `json:"target"`
++	Main     bool          `json:"main"`
+ 	// Weight is an unlimited prize's share of the unlimited draws; 0 counts as
+ 	// 10, a common material's (chapterBoxCounts), so the shared pool is drawn
+ 	// alike as before and a level's own rarer prizes come up less often.
+@@ -51,8 +54,10 @@
+ // probability Chance (every remaining one alike), else an unlimited prize
+ // (the shared pool's or the level's own).
+ type EventLevel struct {
+-	Chance float64    `json:"chance"`
+-	Items  []BoxPrize `json:"items"`
++	// Early boxes could be replenished after collecting all marked prizes.
++	ReplenishOnTargets bool       `json:"-"`
++	Chance             float64    `json:"chance"`
++	Items              []BoxPrize `json:"items"`
+ 	// Unlimited is the level's own unlimited prizes, drawn alike with the
+ 	// shared pool: the materials the game lists for the level
+ 	// (withListedPrizes), which the reconstructed box lacks.
+@@ -305,14 +310,20 @@
+ 			RelatedEventQuestChapterId: ev.Chapter,
+ 		}
+ 		phase := int32(1)
++		cost := int32(1)
++		if ev.OwnPool && ev.Chapter == 317 {
++			// Both original Puppets volumes cost five tickets of the
++			// selected colour per draw. Its rerun has separate tickets.
++			cost = 5
++		}
+ 		for _, ticket := range ev.Tickets {
+ 			for _, draws := range []int32{1, 10} {
+ 				e.PricePhases = append(e.PricePhases, store.GachaPricePhaseEntry{
+ 					PhaseId:      ev.Base*model.PhaseIdMultiplier + phase,
+ 					PriceType:    model.PriceTypeConsumableItem,
+ 					PriceId:      ticket,
+-					Price:        draws,
+-					RegularPrice: draws,
++					Price:        draws * cost,
++					RegularPrice: draws * cost,
+ 					DrawCount:    draws,
+ 				})
+ 				phase++

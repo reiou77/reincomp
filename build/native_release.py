@@ -442,7 +442,17 @@ def calendar_overlay(source, work, replacements):
         files = [internal/name for name in ('gacha/bunker_eventbox.go', 'masterdata/bunker_event_summons.go',
                                              'service/bunker_prize_details.go')]
         replacements.update(patched_sources(files, NATIVE/'variation-boxes.patch', work/'variation-boxes'))
+    stock = internal/'masterdata/bunker_variation_stock.go'
+    if not stock.is_file():
+        # The pin needs the first calendar patch above. Previously prepared
+        # mobile trees already have it and only need the stock changes.
+        targets = [internal/'gacha/bunker_eventbox.go', internal/'masterdata/bunker_event_summons.go']
+        inputs = [replacements.get(target, target) for target in targets]
+        changes = patched_sources(inputs, NATIVE/'variation-stock.patch', work/'variation-stock')
+        for target, original in zip(targets, inputs):
+            replacements[target] = changes[original]
         replacements[boxes] = NATIVE/'summons/bunker_variation_boxes.go'
+        replacements[stock] = NATIVE/'summons/bunker_variation_stock.go'
     target = (source/'internal/service/bunker_notices.go').resolve()
     original = replacements.get(target, target)
     if 'func correctEventRewards(' not in original.read_text(encoding='utf-8'):
