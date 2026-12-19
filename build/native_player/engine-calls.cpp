@@ -418,7 +418,7 @@ extern "C" __declspec(dllexport) void CompareMenuPointer(bool sparse,uint64_t *c
     desktop_input::mouseChecks=desktop_input::idleChecks=0;
     desktop_input::sparseMouse=sparse;
 }
-extern "C" __declspec(dllexport) Call BindEngineCall(const char *key,void *fn) {
+static Call bindEngineCall(const char *key,void *fn) {
     auto it=std::lower_bound(std::begin(methods),std::end(methods),key,[](const Method &m,const char *name){return std::strcmp(m.name,name)<0;});
     auto base=reinterpret_cast<uintptr_t>(GetModuleHandleW(L"UnityPlayer.dll"));
     if(it==std::end(methods)||std::strcmp(key,it->name)||it->rva!=reinterpret_cast<uintptr_t>(fn)-base)return nullptr;
@@ -588,4 +588,54 @@ extern "C" __declspec(dllexport) Call BindEngineCall(const char *key,void *fn) {
            !std::strcmp(key,"UnityEngine.AssetBundle::LoadFromFileAsync_Internal"))return loadBundle;
     }
     return it->call;
+}
+
+// REINCOMP_COUNT_ENGINE_CALLS: count each engine call the game makes, by name,
+// and write the busiest to engine-call-counts.log every two seconds, to find
+// what a slow screen asks Unity for every frame. Each bound call gets its own
+// counting stub (a slot), so a call never has to be looked up.
+namespace engine_call_counts {
+constexpr size_t kSlots=4096;
+struct Entry { const char *name; Call call; std::atomic<uint64_t> count; };
+static Entry entries[kSlots];
+static std::atomic<size_t> used{0};
+static void dump() {
+    static FILE *log=std::fopen("engine-call-counts.log","w");
+    if (!log) return;
+    std::vector<std::pair<uint64_t,const char *>> top;
+    const size_t n=std::min(used.load(),kSlots);
+    for (size_t i=0;i<n;++i) if (auto c=entries[i].count.exchange(0)) top.push_back({c,entries[i].name});
+    std::sort(top.rbegin(),top.rend());
+    SYSTEMTIME t; GetSystemTime(&t);
+    std::fprintf(log,"%02u:%02u:%02u.%03uZ",t.wHour,t.wMinute,t.wSecond,t.wMilliseconds);
+    for (size_t i=0;i<top.size() && i<25;++i) std::fprintf(log," %llu %s;",(unsigned long long)top[i].first,top[i].second);
+    std::fputc('\n',log);
+    std::fflush(log);
+}
+static std::atomic<ULONGLONG> dumped{0};
+static std::mutex dumping;
+static void tick() {
+    const auto now=GetTickCount64(), last=dumped.load(std::memory_order_relaxed);
+    if (now-last<2000 || !dumping.try_lock()) return;
+    if (dumped.load()==last) { if (last) dump(); dumped=now; }
+    dumping.unlock();
+}
+template<size_t I> static void counted(State &s,void *fn) {
+    entries[I].count.fetch_add(1,std::memory_order_relaxed);
+    tick();
+    entries[I].call(s,fn);
+}
+template<size_t... I> static constexpr std::array<Call,sizeof...(I)> stubs(std::index_sequence<I...>) { return {counted<I>...}; }
+static const auto table=stubs(std::make_index_sequence<kSlots>{});
+}
+
+extern "C" __declspec(dllexport) Call BindEngineCall(const char *key,void *fn) {
+    Call call=bindEngineCall(key,fn);
+    static const bool counting=std::getenv("REINCOMP_COUNT_ENGINE_CALLS")!=nullptr;
+    if (!counting || !call) return call;
+    const size_t slot=engine_call_counts::used.fetch_add(1);
+    if (slot>=engine_call_counts::kSlots) return call;
+    engine_call_counts::entries[slot].name=_strdup(key);
+    engine_call_counts::entries[slot].call=call;
+    return engine_call_counts::table[slot];
 }

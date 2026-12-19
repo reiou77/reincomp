@@ -9,6 +9,9 @@ static bool active;
 static int64_t children;
 static FILE *slowLog;
 static P updateDelegate,queueMethod;
+// REINCOMP_PROFILE_SLOW_CALLS: log every main-thread callback over 30 ms on any
+// screen to slow-callbacks.tsv, to find where a menu's frames go.
+static const bool anywhere=std::getenv("REINCOMP_PROFILE_SLOW_CALLS")!=nullptr;
 static size_t methodSlot,targetSlot,itemsSlot,countSlot,itemsHeader,arrayLengthSlot;
 static size_t fieldOffset(P type,const char *name){
     auto member=il2cpp_class_get_field_from_name(type,name);
@@ -33,11 +36,11 @@ static void frame(){
     const unsigned state=actor?actor():0;
     static const bool menu=std::getenv("REINCOMP_OPEN_SCREEN")!=nullptr;
     static const bool traceOpening=std::getenv("REINCOMP_PROFILE_MENU_TRANSITION")!=nullptr;
-    fieldLoaded=menu?(traceOpening && MenuTransitionActive()):(state&13)==13;
+    fieldLoaded=anywhere || (menu?(traceOpening && MenuTransitionActive()):(state&13)==13);
     const int64_t at=now();
     static int64_t flushedAt=0;
     if(slowLog && at-flushedAt>=frequency){std::fflush(slowLog);flushedAt=at;}
-    if(finished)return;
+    if(finished || anywhere)return;
     if(menu?!requestedScreenVisible:(!(state&3) || (state&12)!=12)){
         readyAt=0;active=false;samples.clear();return;
     }
@@ -92,7 +95,7 @@ template<class Call> static P measure(P method,P object,Call &&call){
         auto &sample=samples[method];
         ++sample.calls;sample.ticks+=exclusive;
     }
-    if(fieldLoaded && elapsed*1000>=3*frequency){
+    if(fieldLoaded && elapsed*1000>=(anywhere ? 30 : 3)*frequency){
         if(!slowLog){
             slowLog=std::fopen("slow-callbacks.tsv","w");
             if(slowLog)std::fprintf(slowLog,"start_qpc_ms\telapsed_ms\texclusive_ms\tclass\tmethod\tqueued\tactions\n");
