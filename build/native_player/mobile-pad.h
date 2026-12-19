@@ -96,9 +96,12 @@ inline void frame(pad_native_game::Resolve resolve,uint64_t ms) {
         char text[PROP_VALUE_MAX]{};
         static const bool traced=[]{
             std::string folder=PAD_FOCUS_LOG;
-            folder.resize(folder.rfind('/'));
-            for (size_t at=1; (at=folder.find('/',at))!=std::string::npos; ++at) mkdir(folder.substr(0,at).c_str(),0777);
-            mkdir(folder.c_str(),0777);
+            const auto slash=folder.rfind('/');  // a bare file name has no folder to make
+            if (slash!=std::string::npos && slash>0) {
+                folder.resize(slash);
+                for (size_t at=1; (at=folder.find('/',at))!=std::string::npos; ++at) mkdir(folder.substr(0,at).c_str(),0777);
+                mkdir(folder.c_str(),0777);
+            }
             return setenv("REINCOMP_PAD_FOCUS_TRACE","1",0)==0;
         }();
         (void)traced;
