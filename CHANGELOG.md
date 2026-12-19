@@ -3,6 +3,38 @@
 What changed, newest first, by date and area. A release's heading comes
 above the dated sections it holds.
 
+## 1.4.0 (2026-12-19)
+
+### Bunker 2.5.0
+
+- **Top bar.** Bunker's button is in place from the first frame and stays
+  there: the stamina and gem counters no longer slide, and the row no longer
+  jumps back and forth on pages such as Summons and Loadout.
+- **Mama's notice.** With Everything open, the dots under Mama's notice no
+  longer run off both sides of the screen: the dots that fit on the notice
+  are shown around the current one, with an arrow at each end that has more.
+- **Phones.** Plain Bunker on Android and iOS gets the D-pad focus on menu
+  screens and the Native gamepad movement setting, and D-pad left uses the
+  rightmost character's first weapon skill in real-time battles again.
+
+### Controllers
+
+- Screens with hundreds of controls, such as the Recollections of Dusk
+  loadout, stay smooth while the D-pad focus finds its way around them.
+
+### Real-time battles
+
+- A wave's enemies open out instead of standing packed together, and later
+  waves no longer appear right in front of the party. Between waves the
+  camera follows the party to the next stage.
+
+### Desktop
+
+- `frame-times.log` keeps each second's FPS and worst frame and a line for
+  every dropped frame, with the time and the scene, for reporting stutters.
+- The web builder retries a dropped download instead of ending the build
+  with "Failed to fetch".
+
 ## 1.3.0 (2026-12-19)
 
 ### Bunker 2.4.0
