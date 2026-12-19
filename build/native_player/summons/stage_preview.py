@@ -17,8 +17,13 @@ HERE = Path(__file__).resolve().parent
 PODS = ("android_content.py", "bunker_content.py", "desktop_japanese.json",
         "web/static/css/content.css", "web/static/js/content.js", "web/templates/patcher.html")
 SERVERS = {"windows": "server/bunker-server.exe", "linux": "bunker-server"}
-BUNDLE = re.compile(r"ui\)gacha\)en\)(limited_[0-9]+|step_up_[0-9]+)\)"
+BUNDLE = re.compile(r"ui\)gacha\)(en|ja)\)(limited_[0-9]+|step_up_[0-9]+)\)"
                     r"(banner|mom_banner|title_logo|appeal\)(?:[0-9]{4}|step_up))")
+# Rebuilt Japanese summon art the client lost (japanese_artwork.json). A pack
+# may leave it out; one that has it has all of it.
+JAPANESE = {f"ui)gacha)ja){key}){part}" for key, parts in (
+    ("limited_12", ("banner", "mom_banner", "title_logo")),
+    ("limited_16", ("banner", "mom_banner", "title_logo", "appeal)0001"))) for part in parts}
 
 
 def sha(data):
@@ -65,7 +70,10 @@ def stage(source, revision, output, platform):
 
     rules = json.loads(checked("pods/app/desktop_japanese.json"))
     campaigns = {r["asset"] for r in rules}
-    if len(rules) != 26 or len(campaigns) != 26 or len(index["entries"]) != 117:
+    japanese = set(index.get("japanese", []))
+    if japanese and japanese != JAPANESE:
+        raise ValueError("unexpected rebuilt Japanese summon art")
+    if len(rules) != 26 or len(campaigns) != 26 or len(index["entries"]) != 117 + len(japanese):
         raise ValueError("expected 26 JP only summons and 117 English bundles")
     names = set()
     server = SERVERS[platform]
@@ -78,12 +86,13 @@ def stage(source, revision, output, platform):
         for item in index["entries"]:
             name = item["name"]
             match = BUNDLE.fullmatch(name)
-            if not match or match[1] not in campaigns or name in names:
+            known = name in japanese if match and match[1] == "ja" else bool(match) and match[2] in campaigns
+            if not known or name in names:
                 raise ValueError(f"invalid or duplicate summon bundle: {name}")
             names.add(name)
             file = Path("assetbundle", *name.split(")")).with_suffix(".assetbundle")
             if (revision / file).exists():
-                raise ValueError(f"English bundle already present: {file}")
+                raise ValueError(f"bundle already present: {file}")
             data = checked(file)
             if len(data) != item["bytes"] or hashlib.md5(data).hexdigest() != item["md5"]:
                 raise ValueError(f"asset differs from its index: {file}")
@@ -99,7 +108,8 @@ def stage(source, revision, output, platform):
                 tag = name.rsplit(")", 1)[0].replace(")", "/")
                 grouped.setdefault(tag, []).append(name)
         expected = "".join(k + "," + ",".join(sorted(v)) + "\n" for k, v in sorted(grouped.items()))
-        if len(grouped) != 24 or tags["append"] != expected:
+        jp_tags = {n.rsplit(")", 1)[0] for n in japanese if ")appeal)" in n}
+        if len(grouped) != 24 + len(jp_tags) or tags["append"] != expected:
             raise ValueError("the panel tags do not match the English bundles")
         (dest / "resources").mkdir()
         (dest / "resources/tag.txt").write_bytes(panel_tags)
@@ -145,7 +155,7 @@ def main():
         stage(HERE, args.revision, args.output, args.platform)
     except (OSError, ValueError, KeyError, TypeError) as err:
         parser.error(str(err))
-    print(f"Verified and staged 26 campaigns, 117 bundles and 24 panel tags for {args.platform} in {args.output}")
+    print(f"Verified and staged the summon pack for {args.platform} in {args.output}")
 
 
 if __name__ == "__main__":

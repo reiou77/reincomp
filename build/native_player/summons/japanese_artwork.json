@@ -1,0 +1,67 @@
+[
+  {
+    "key": "limited_12",
+    "template": "limited_35",
+    "gacha": 12,
+    "source": "Paid-only Abstract Girl summon (形而上の少女ガチャ 有償限定, 2021-04-20 to 04-30). limited_05's art in the paid twin pattern of limited_34 and limited_35, matching YouTube qGiS62FtyKA. No appeal panel: it is drawn plain.",
+    "parts": [
+      {
+        "name": "banner",
+        "path": "limited_12/banner.png",
+        "sha256": "2840b3afc0056845d818913127bd54ea43848009517a577d79b7b2e1fca9e642",
+        "width": 234,
+        "height": 118
+      },
+      {
+        "name": "mom_banner",
+        "path": "limited_12/mom_banner.png",
+        "sha256": "27f7eb5d116ef2ace9adf81057279313570133918071c804b46f684175530725",
+        "width": 512,
+        "height": 512
+      },
+      {
+        "name": "title_logo",
+        "path": "limited_12/title_logo.png",
+        "sha256": "86862302e0ffe135fba2827a6a949bc13fc3e969c8e60ead8d810c24807667d5",
+        "width": 465,
+        "height": 110
+      }
+    ]
+  },
+  {
+    "key": "limited_16",
+    "template": "limited_14",
+    "gacha": 9100016,
+    "source": "Golden Week free summon (28の日 GW特別版 無料ガチャ, 2021-04-28 to 05-09). Banner and home banner: the official card in Dengeki Online 78133. Appeal panel and title logo: frames of YouTube qGiS62FtyKA (no other copy exists).",
+    "parts": [
+      {
+        "name": "appeal/0001",
+        "path": "limited_16/appeal/0001.png",
+        "sha256": "25a901141678541d3d645683afb3c97d02bb4ef827ff6199e338c4447c7f2ce1",
+        "width": 700,
+        "height": 370
+      },
+      {
+        "name": "banner",
+        "path": "limited_16/banner.png",
+        "sha256": "6e609cb55dfeff0035b2b517ccae87d116adafc7b6ccd64a596bf9364d1eb404",
+        "width": 234,
+        "height": 118
+      },
+      {
+        "name": "mom_banner",
+        "path": "limited_16/mom_banner.png",
+        "sha256": "2f9b65a4459a9a44388d2915aba25129f9457b5ccbe2c5fdd1aefc15b8997f21",
+        "width": 512,
+        "height": 512
+      },
+      {
+        "name": "title_logo",
+        "path": "limited_16/title_logo.png",
+        "sha256": "09a21c61a6b85a81231e61e7532fdbe9941afb98b85401fade5738b49422d6e5",
+        "width": 465,
+        "height": 110
+      }
+    ]
+  }
+]

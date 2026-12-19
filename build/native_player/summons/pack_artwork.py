@@ -3,7 +3,9 @@
 The input is a local Global revision 0 directory. Nothing is written there.
 The staged list adds the English type-2 records and updates the one type-4
 tag.txt record that tells Unity which images belong on each summon screen.
-Requires the ordinary player build's UnityPy and texture tool dependencies.
+With --japanese it also adds the rebuilt Japanese summon art that the client
+lost (japanese_artwork.json). Requires the ordinary player build's UnityPy
+and texture tool dependencies.
 """
 
 import argparse
@@ -123,6 +125,27 @@ def tasks(review):
             yield name, template, png, part
 
 
+# The Japanese summons whose art the client lost, rebuilt and pinned by hash.
+JAPANESE_ARTWORK = HERE / "japanese_artwork.json"
+
+
+def japanese_tasks(folder):
+    """Rebuilt Japanese art: each image must match its pinned hash and size."""
+    for e in json.loads(JAPANESE_ARTWORK.read_text(encoding="utf-8")):
+        key, template = e["key"], e["template"]
+        if not {"banner", "title_logo", "mom_banner"} <= {p["name"] for p in e["parts"]}:
+            raise ValueError(f"missing base art for {key}")
+        for part in e["parts"]:
+            suffix = part["name"].replace("/", ")")
+            name, donor = f"ui)gacha)ja){key}){suffix}", f"ui)gacha)ja){template}){suffix}"
+            bundle_path(name)
+            png = folder / part["path"]
+            if (Path(part["path"]).as_posix() != f"{key}/{part['name']}.png" or
+                    hashlib.sha256(png.read_bytes()).hexdigest() != part["sha256"]):
+                raise ValueError(f"artwork differs from review for {name}")
+            yield name, donor, png, part
+
+
 def pack_bundle(unmasked, name, png, part):
     import UnityPy
     from UnityPy.enums import TextureFormat
@@ -182,7 +205,7 @@ def verify_bundle(raw, name, png, target):
                 raise ValueError(f"altered {key} pixels in {name} on platform {target}")
     return serialized.name, zlib.crc32(serialized.reader.bytes)
 
-def panel_tags(base, out, resources, report, used):
+def panel_tags(base, out, resources, report, used, japanese=0):
     """Keep the original tag rows intact, including repeated unrelated tags.
 
     A basic summon discovers its panels by tag. Providing the 0001 bundle
@@ -203,10 +226,11 @@ def panel_tags(base, out, resources, report, used):
         if ")appeal)" in name:
             tag = name.rsplit(")", 1)[0].replace(")", "/")
             if tag in existing:
-                raise ValueError(f"English panel tag already present: {tag}")
+                raise ValueError(f"panel tag already present: {tag}")
             panels.setdefault(tag, []).append(name)
-    if len(panels) != 24 or sum(map(len, panels.values())) != 39:
-        raise ValueError("expected 39 panels across 24 summon tags")
+    english = [tag for tag in panels if tag.startswith("ui/gacha/en/")]
+    if len(english) != 24 or sum(len(panels[t]) for t in english) != 39 or len(panels) != 24 + japanese:
+        raise ValueError("expected 39 English panels across 24 summon tags and one tag per Japanese panel")
     extra = "".join(tag + "," + ",".join(sorted(values)) + "\n" for tag, values in sorted(panels.items()))
     data = original + extra.encode("ascii")
     (out / "resources").mkdir(exist_ok=True)
@@ -219,7 +243,7 @@ def panel_tags(base, out, resources, report, used):
     return field(4, b"".join(field(k, v) for k, v in row.items())), info
 
 
-def build(base, review, out, tools):
+def build(base, review, out, tools, japanese=None):
     """Prepare and validate the complete desktop overlay before publishing it."""
     sys.path.insert(0, str(tools))
     from extract_names import decrypt_text_bundle, string_to_mask_bytes
@@ -228,10 +252,13 @@ def build(base, review, out, tools):
     last, end, names, used, donors = index(raw)
     delta = bytearray()
     report, cabs = [], set()
-    for i, (name, template, png, part) in enumerate(tasks(review), 1):
+    work = list(tasks(review))
+    if japanese is not None:
+        work += list(japanese_tasks(japanese))
+    for i, (name, template, png, part) in enumerate(work, 1):
         relative = bundle_path(name)
         if name.encode() in names or (base / relative).exists():
-            raise ValueError(f"an English asset already exists for {name}")
+            raise ValueError(f"the revision already has an asset for {name}")
         names.add(name.encode())
         source = (base / bundle_path(template)).read_bytes()
         donor = donors[template]
@@ -265,9 +292,11 @@ def build(base, review, out, tools):
         delta.extend(field(2, b"".join(field(k, v) for k, v in fields.items())))
         report.append(dict(name=name, id=last+i, source=template, cab=cab, key=key.decode(),
                            bytes=len(data), crc=crc, md5=digest, png=part["sha256"]))
-    if len(report) != 117:
+    jp = [r["name"] for r in report if ")ja)" in r["name"]]
+    if len(report) - len(jp) != 117:
         raise ValueError("expected 78 base images and 39 panels")
-    tag_record, tags = panel_tags(base, out, raw[end:], report, used)
+    jp_panels = len({n.rsplit(")", 1)[0] for n in jp if ")appeal)" in n})
+    tag_record, tags = panel_tags(base, out, raw[end:], report, used, jp_panels)
     delta.extend(tag_record)
     merged = raw[:end] + delta + raw[end + tags["recordBytes"]:]
     paths = set()
@@ -280,9 +309,9 @@ def build(base, review, out, tools):
     (out / "list.bin").write_bytes(merged)
     (out / "summons-index.bin").write_bytes(delta)
     info = dict(original=hashlib.sha256(raw).hexdigest(), insertAt=end, extraBytes=len(delta),
-                merged=hashlib.sha256(merged).hexdigest(), tags=tags, entries=report)
+                merged=hashlib.sha256(merged).hexdigest(), tags=tags, entries=report, japanese=jp)
     (out / "summons-index.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
-    print(f"Validated {len(report)} bundles as Unity sprites on Android, Windows and Linux.")
+    print(f"Validated {len(report)} bundles ({len(jp)} Japanese) as Unity sprites on Android, Windows and Linux.")
 
 
 def main():
@@ -290,16 +319,18 @@ def main():
     parser.add_argument("--revision", type=Path, required=True, help="Global assets/revisions/0")
     parser.add_argument("--artwork", type=Path, required=True, help="folder containing artwork.json")
     parser.add_argument("--tools", type=Path, required=True, help="prepared Bunker app/tools")
+    parser.add_argument("--japanese", type=Path, help="folder of the rebuilt Japanese art (japanese_artwork.json)")
     parser.add_argument("--output", type=Path, required=True, help="new staging directory")
     args = parser.parse_args()
     base, review, out = (p.resolve() for p in (args.revision, args.artwork, args.output))
-    if out.exists() or out.is_relative_to(base) or out.is_relative_to(review):
+    japanese = args.japanese.resolve() if args.japanese else None
+    if out.exists() or any(out.is_relative_to(p) for p in (base, review, japanese) if p):
         parser.error("choose a new staging directory outside the inputs")
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as scratch:
         staged = Path(scratch) / "revision"
         staged.mkdir()
-        build(base, review, staged, args.tools.resolve())
+        build(base, review, staged, args.tools.resolve(), japanese)
         staged.rename(out)
 
 
