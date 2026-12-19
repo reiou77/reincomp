@@ -21,6 +21,35 @@ def adapted_source(mobile, name, changes, prefix='', suffix=''):
 def header_source(mobile):
     # Bunker 1.17.3 needs the matching call into the backported controller_actions.c.
     backport = 'bunker_startup_header(' not in (mobile/'controller_actions.h').read_text(encoding='utf-8')
+    if 'bunker_row_gap_keep(' in (mobile/'bunker_button.c').read_text(encoding='utf-8'):
+        # Bunker 2.5: the row keeps the game's width, worked out from the row alone.
+        row_fit = {
+            'if (!seen->layout || seen->frames++ % 10) return;':
+                'if (!seen->layout || seen->frames++ % 10 || !visible || !desktop_header_row_visible(seen->row)) return;',
+            'void *count = call(m_child_count, seen->row, NULL);\n'
+            '    int own = 0, n = count ? FIELD(count, 16, int) : 0;\n'
+            '    for (int i = 0; i < n; i++) {\n'
+            '        void *go = call(m_component_go, call(m_child, seen->row, (void *[]){&i}), NULL);\n'
+            '        if (go != seen->copy) own += unboxed_bool(call(m_active_self, go, NULL));\n'
+            '    }':
+                'int own = desktop_header_buttons_shown(seen->row) - 1;  /* less the Bunker button, shown with the row */',
+        }
+    else:
+        # Bunker 2.4 and older: the row fitted against the counters beside it.
+        row_fit = {
+            'corners(seen->row, row)': 'desktop_header_corners(seen->row, row)',
+            'if (!seen->layout || seen->frames++ % 30) return;':
+                'if (!seen->layout || seen->frames++ % 30 || !visible || !desktop_header_row_visible(seen->row)) return;',
+            'if (!unboxed_bool(call(m_in_hierarchy, call(m_component_go, counter, NULL), NULL))) continue;\n'
+            '        if (corners(call(m_component_tr, counter, NULL), box)) continue;':
+                'if (desktop_header_counter_corners(counter, box)) continue;',
+            'void *count = call(m_child_count, seen->row, NULL);\n'
+            '    int shown = 0, n = count ? FIELD(count, 16, int) : 0;\n'
+            '    for (int i = 0; i < n; i++)\n'
+            '        shown += unboxed_bool(call(m_active_self, call(m_component_go, call(m_child, seen->row, (void *[]){&i}), NULL), NULL));':
+                'int shown = desktop_header_buttons_shown(seen->row);',
+            'components(seen->scope, k_counter)': 'desktop_header_counters(seen->scope, type_of(k_counter))',
+        }
     return adapted_source(mobile, 'bunker_button', {
         # The desktop players handle controller input on the frame.
         '    bunker_pad_prepare(resolve);\n': '',
@@ -31,18 +60,7 @@ def header_source(mobile):
         'start_original(self, method);': '(void)method;',
         'update_original(self, method);': '(void)method;' + ('\n    bunker_startup_header(self);' if backport else ''),
         'title_now_tick();': '/* polled by the desktop frame callback */',
-        'corners(seen->row, row)': 'desktop_header_corners(seen->row, row)',
-        'if (!seen->layout || seen->frames++ % 30) return;':
-            'if (!seen->layout || seen->frames++ % 30 || !visible || !desktop_header_row_visible(seen->row)) return;',
-        'if (!unboxed_bool(call(m_in_hierarchy, call(m_component_go, counter, NULL), NULL))) continue;\n'
-        '        if (corners(call(m_component_tr, counter, NULL), box)) continue;':
-            'if (desktop_header_counter_corners(counter, box)) continue;',
-        'void *count = call(m_child_count, seen->row, NULL);\n'
-        '    int shown = 0, n = count ? FIELD(count, 16, int) : 0;\n'
-        '    for (int i = 0; i < n; i++)\n'
-        '        shown += unboxed_bool(call(m_active_self, call(m_component_go, call(m_child, seen->row, (void *[]){&i}), NULL), NULL));':
-            'int shown = desktop_header_buttons_shown(seen->row);',
-        'components(seen->scope, k_counter)': 'desktop_header_counters(seen->scope, type_of(k_counter))',
+        **row_fit,
         'call(m_set_spacing, seen->layout, (void *[]){&want});':
             'call(m_set_spacing, seen->layout, (void *[]){&want});\n'
             '        desktop_refresh_header_layout(seen->row);',
