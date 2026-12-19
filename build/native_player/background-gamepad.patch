@@ -1,7 +1,7 @@
 diff --git a/android_controller.py b/android_controller.py
 --- a/android_controller.py
 +++ b/android_controller.py
-@@ -136,14 +136,16 @@
+@@ -141,14 +141,16 @@ def read_settings(path=None):
  def parse_settings(lines):
      """Read the supported choices from one snapshot of controller.conf."""
 -    settings = dict(DEFAULTS)
@@ -21,7 +21,7 @@ diff --git a/android_controller.py b/android_controller.py
 +def write_settings(path=None, *, bindings=None, pointer=None, background_gamepad=None, device="android", **choices):
      settings = dict(DEFAULTS)
      desktop = device in ("windows", "linux")
-@@ -157,5 +159,12 @@
+@@ -164,5 +166,12 @@ def write_settings(path=None, *, bindings=None, pointer=None, device="android",
      path = path or conf_path()
      from tempfile import NamedTemporaryFile
 -    text = "".join(f"{key}={settings[key]}\n" for key in OPTIONS) + input_bindings.serialize(path, bindings, device)
@@ -35,35 +35,35 @@ diff --git a/android_controller.py b/android_controller.py
 +    text += input_bindings.serialize(path, bindings, device)
      if desktop:
          text += desktop_cursor.serialize(path, pointer)
-@@ -238,8 +247,9 @@
+@@ -245,8 +254,9 @@ def view(request: Request, pad: str = "xbox", message: str = "", error: str = ""
  @router.post("/controller")
  def save(request: Request, pad: str = Form("xbox"), gamepad: str | None = Form(None), cursor_speed: str = Form("normal"), dead_zone: str = Form("normal"), direct_buttons: str = Form("on"),
--         walk_toggle: str = Form("on"), touchpad: str = Form("on"), ring_fade: str = Form("on"), bindings: str | None = Form(None), pointer: str | None = Form(None)):
-+         walk_toggle: str = Form("on"), touchpad: str = Form("on"), ring_fade: str = Form("on"), bindings: str | None = Form(None), pointer: str | None = Form(None),
+-         walk_toggle: str = Form("on"), touchpad: str = Form("on"), ring_fade: str = Form("on"), native_movement: str = Form("off"), bindings: str | None = Form(None), pointer: str | None = Form(None)):
++         walk_toggle: str = Form("on"), touchpad: str = Form("on"), ring_fade: str = Form("on"), native_movement: str = Form("off"), bindings: str | None = Form(None), pointer: str | None = Form(None),
 +         background_gamepad: str | None = Form(None)):
      desktop(request)
      try:
 -        write_settings(bindings=bindings, pointer=pointer, device=device(request), cursor_speed=cursor_speed, dead_zone=dead_zone, direct_buttons=direct_buttons, walk_toggle=walk_toggle,
 +        write_settings(bindings=bindings, pointer=pointer, background_gamepad=background_gamepad, device=device(request), cursor_speed=cursor_speed, dead_zone=dead_zone, direct_buttons=direct_buttons, walk_toggle=walk_toggle,
-                        touchpad=touchpad, ring_fade=ring_fade, gamepad=gamepad)
+                        touchpad=touchpad, ring_fade=ring_fade, native_movement=native_movement, gamepad=gamepad)
      except Exception as exc:
 diff --git a/android_platforms.py b/android_platforms.py
 --- a/android_platforms.py
 +++ b/android_platforms.py
-@@ -210,5 +210,6 @@
+@@ -210,5 +210,6 @@ def controller_view(request: Request, platform: str = "", pad: str = "xbox", mes
  def controller_save(platform: str = Form(...), pad: str = Form("xbox"), gamepad: str | None = Form(None), cursor_speed: str = Form("normal"),
                      dead_zone: str = Form("normal"), direct_buttons: str = Form("on"), walk_toggle: str = Form("on"),
--                    touchpad: str = Form("on"), ring_fade: str = Form("on"), bindings: str | None = Form(None), pointer: str | None = Form(None)):
-+                    touchpad: str = Form("on"), ring_fade: str = Form("on"), bindings: str | None = Form(None), pointer: str | None = Form(None),
+-                    touchpad: str = Form("on"), ring_fade: str = Form("on"), native_movement: str = Form("off"), bindings: str | None = Form(None), pointer: str | None = Form(None)):
++                    touchpad: str = Form("on"), ring_fade: str = Form("on"), native_movement: str = Form("off"), bindings: str | None = Form(None), pointer: str | None = Form(None),
 +                    background_gamepad: str | None = Form(None)):
      pad = pad if pad in android_controller.PADS else "xbox"
      if platform not in PLATFORMS:
-@@ -216,5 +217,5 @@
+@@ -216,5 +217,5 @@ def controller_save(platform: str = Form(...), pad: str = Form("xbox"), gamepad:
      try:
          folder(platform).mkdir(parents=True, exist_ok=True)
 -        android_controller.write_settings(folder(platform) / "controller.conf", bindings=bindings, pointer=pointer, device=platform, cursor_speed=cursor_speed, dead_zone=dead_zone,
 +        android_controller.write_settings(folder(platform) / "controller.conf", bindings=bindings, pointer=pointer, background_gamepad=background_gamepad, device=platform, cursor_speed=cursor_speed, dead_zone=dead_zone,
-                                           direct_buttons=direct_buttons, walk_toggle=walk_toggle, touchpad=touchpad, ring_fade=ring_fade, gamepad=gamepad)
+                                           direct_buttons=direct_buttons, walk_toggle=walk_toggle, touchpad=touchpad, ring_fade=ring_fade, native_movement=native_movement, gamepad=gamepad)
      except Exception as exc:
 diff --git a/web/templates/controller.html b/web/templates/controller.html
 --- a/web/templates/controller.html

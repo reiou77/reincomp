@@ -1,13 +1,13 @@
 diff --git a/android_controller.py b/android_controller.py
 --- a/android_controller.py
 +++ b/android_controller.py
-@@ -8,4 +8,5 @@
+@@ -8,4 +8,5 @@ from __future__ import annotations
  
  import json
 +import desktop_cursor
  import input_bindings
  import os
-@@ -139,14 +140,18 @@
+@@ -144,14 +145,18 @@ def parse_settings(lines):
          key, _, value = line.partition("=")
          key, value = key.strip(), value.strip()
 -        if key in OPTIONS and value in dict(OPTIONS[key]):
@@ -28,53 +28,53 @@ diff --git a/android_controller.py b/android_controller.py
 +            continue
          if key not in OPTIONS or value not in dict(OPTIONS[key]):
              raise ValueError(bunker_text.t("pods.controller.unknown_setting"))
-@@ -153,4 +158,6 @@
+@@ -160,4 +165,6 @@ def write_settings(path=None, *, bindings=None, device="android", **choices):
      from tempfile import NamedTemporaryFile
      text = "".join(f"{key}={settings[key]}\n" for key in OPTIONS) + input_bindings.serialize(path, bindings, device)
 +    if desktop:
 +        text += desktop_cursor.serialize(path, pointer)
      with NamedTemporaryFile(dir=path.parent, delete=False) as pending:
          try:
-@@ -225,5 +232,5 @@
+@@ -232,5 +239,5 @@ def view(request: Request, pad: str = "xbox", message: str = "", error: str = ""
      real_time = bool(real_time_controls(request)) and read_switch(real_time_path())
      return templates.TemplateResponse(request, "controller.html", {
 -        **page(pad, read_settings(), *desktop(request)),
 +        **page(pad, read_settings(), *desktop(request)), "pointer": desktop_cursor.read(conf_path()),
          "bindings": input_bindings.editor(conf_path(), device(request)), "message": message, "error": error, "real_time": real_time})
  
-@@ -231,8 +238,8 @@
+@@ -238,8 +245,8 @@ def view(request: Request, pad: str = "xbox", message: str = "", error: str = ""
  @router.post("/controller")
  def save(request: Request, pad: str = Form("xbox"), gamepad: str | None = Form(None), cursor_speed: str = Form("normal"), dead_zone: str = Form("normal"), direct_buttons: str = Form("on"),
--         walk_toggle: str = Form("on"), touchpad: str = Form("on"), ring_fade: str = Form("on"), bindings: str | None = Form(None)):
-+         walk_toggle: str = Form("on"), touchpad: str = Form("on"), ring_fade: str = Form("on"), bindings: str | None = Form(None), pointer: str | None = Form(None)):
+-         walk_toggle: str = Form("on"), touchpad: str = Form("on"), ring_fade: str = Form("on"), native_movement: str = Form("off"), bindings: str | None = Form(None)):
++         walk_toggle: str = Form("on"), touchpad: str = Form("on"), ring_fade: str = Form("on"), native_movement: str = Form("off"), bindings: str | None = Form(None), pointer: str | None = Form(None)):
      desktop(request)
      try:
 -        write_settings(bindings=bindings, device=device(request), cursor_speed=cursor_speed, dead_zone=dead_zone, direct_buttons=direct_buttons, walk_toggle=walk_toggle,
 +        write_settings(bindings=bindings, pointer=pointer, device=device(request), cursor_speed=cursor_speed, dead_zone=dead_zone, direct_buttons=direct_buttons, walk_toggle=walk_toggle,
-                        touchpad=touchpad, ring_fade=ring_fade, gamepad=gamepad)
+                        touchpad=touchpad, ring_fade=ring_fade, native_movement=native_movement, gamepad=gamepad)
      except Exception as exc:
 diff --git a/android_platforms.py b/android_platforms.py
 --- a/android_platforms.py
 +++ b/android_platforms.py
-@@ -203,4 +203,5 @@
+@@ -203,4 +203,5 @@ def controller_view(request: Request, platform: str = "", pad: str = "xbox", mes
      return android_controller.templates.TemplateResponse(request, "controller.html", {
          **page, "platform": platform, "platforms": names().items(), "message": message, "error": error,
 +        "pointer": android_controller.desktop_cursor.read(folder(platform) / "controller.conf"),
          "bindings": android_controller.input_bindings.editor(folder(platform) / "controller.conf", platform)})
  
-@@ -209,5 +210,5 @@
+@@ -209,5 +210,5 @@ def controller_view(request: Request, platform: str = "", pad: str = "xbox", mes
  def controller_save(platform: str = Form(...), pad: str = Form("xbox"), gamepad: str | None = Form(None), cursor_speed: str = Form("normal"),
                      dead_zone: str = Form("normal"), direct_buttons: str = Form("on"), walk_toggle: str = Form("on"),
--                    touchpad: str = Form("on"), ring_fade: str = Form("on"), bindings: str | None = Form(None)):
-+                    touchpad: str = Form("on"), ring_fade: str = Form("on"), bindings: str | None = Form(None), pointer: str | None = Form(None)):
+-                    touchpad: str = Form("on"), ring_fade: str = Form("on"), native_movement: str = Form("off"), bindings: str | None = Form(None)):
++                    touchpad: str = Form("on"), ring_fade: str = Form("on"), native_movement: str = Form("off"), bindings: str | None = Form(None), pointer: str | None = Form(None)):
      pad = pad if pad in android_controller.PADS else "xbox"
      if platform not in PLATFORMS:
-@@ -215,5 +216,5 @@
+@@ -215,5 +216,5 @@ def controller_save(platform: str = Form(...), pad: str = Form("xbox"), gamepad:
      try:
          folder(platform).mkdir(parents=True, exist_ok=True)
 -        android_controller.write_settings(folder(platform) / "controller.conf", bindings=bindings, device=platform, cursor_speed=cursor_speed, dead_zone=dead_zone,
 +        android_controller.write_settings(folder(platform) / "controller.conf", bindings=bindings, pointer=pointer, device=platform, cursor_speed=cursor_speed, dead_zone=dead_zone,
-                                           direct_buttons=direct_buttons, walk_toggle=walk_toggle, touchpad=touchpad, ring_fade=ring_fade, gamepad=gamepad)
+                                           direct_buttons=direct_buttons, walk_toggle=walk_toggle, touchpad=touchpad, ring_fade=ring_fade, native_movement=native_movement, gamepad=gamepad)
      except Exception as exc:
 diff --git a/web/templates/controller.html b/web/templates/controller.html
 --- a/web/templates/controller.html
