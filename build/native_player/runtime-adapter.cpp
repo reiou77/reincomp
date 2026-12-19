@@ -559,6 +559,7 @@ FORWARD1(il2cpp_register_log_callback,void *)
 FORWARD1(il2cpp_debugger_set_agent_options,const char *)
 #include "verify-windows-roots.h"
 #include "inspect-enum-layouts.h"
+#include "inspect-classes.h"
 #include "inspect-movie-metadata.h"
 static void checkStoreCost(){
     auto compare=reinterpret_cast<void(*)(bool)>(GetProcAddress(GetModuleHandleW(L"GuestRuntime.dll"),"CompareOriginalStore"));
@@ -649,6 +650,7 @@ extern "C" __declspec(dllexport) uintptr_t il2cpp_init(const char *domain) {
     if(initialized&&GetEnvironmentVariableW(L"REINCOMP_VERIFY_NATIVE_ROOTS",nullptr,0)){checkStoreCost();verifyWindowsRoots();}
     if(initialized&&GetEnvironmentVariableW(L"REINCOMP_CHECK_LIVENESS",nullptr,0))verifyLiveness();
     if(initialized&&GetEnvironmentVariableW(L"REINCOMP_INSPECT_ENUMS",nullptr,0))inspectEnumLayouts();
+    if(initialized&&GetEnvironmentVariableW(L"REINCOMP_INSPECT_CLASSES",nullptr,0))inspectClasses();
     if(initialized&&GetEnvironmentVariableW(L"REINCOMP_INSPECT_MOVIE",nullptr,0))inspectMovieMetadata();
     return initialized;
 }
