@@ -3,6 +3,43 @@
 What changed, newest first, by date and area. A release's heading comes
 above the dated sections it holds.
 
+## 1.3.0 (2026-12-19)
+
+### Bunker 2.4.0
+
+- **Summons.** Summons draw the regular series' general pool from the game
+  data, growing with the calendar; **Everything open** draws the whole
+  end-of-service pool. A character's weapon comes with the character and is
+  never drawn alone, event costumes are no longer featured, and a repeat
+  character pays 20, 16, 14, 12 or 10 texts by prize rank.
+- **Japan.** A Japanese installation's Original calendar replays Japan's own
+  history from its launch, and Japan's summons from launch to spring 2021 are
+  back, with their art.
+- **Notices.** Each of the 26 Japan-only summons you can opt into on Global
+  has its own notice, with its banner, draws, featured characters and
+  guarantees.
+- Also from Bunker 2.3.0: save imports from official account dumps, restored
+  event rewards and Variation boxes, and the 1.2 bug report fixes.
+
+### Controllers
+
+- **Native gamepad.** The D-pad moves a focus between the game's own controls,
+  A and B press them, Y skips Recollection stories, and the left stick walks
+  through the game's own movement.
+- **Background input.** Windows and Linux can read a gamepad while the game
+  is not focused, if you opt in from the controller settings. Phantom
+  joystick input is ignored, and the active gamepad switches to the one you
+  use.
+
+### Desktop
+
+- The Low preset keeps its frame pacing, and garbage collection pauses are
+  shorter. Steam Deck sessions target 120 FPS.
+- Windows and Linux builds stage the regional language packs and Archive
+  translations.
+- RecompLauncher keeps the Global and JP setup inputs apart and names a
+  mismatched file before setup.
+
 ## 1.2.0 (2026-12-17)
 
 ### Building from source
