@@ -108,6 +108,12 @@ def compile_adapter(work, dest, cxx, flags, original, bunker, abi):
         obj = work/(name+'.o')
         run(cxx,'-x','c','-std=gnu11','-O2','-I'+str(mobile),'-c',source,'-o',obj)
         modules.append(obj)
+    # Bunker 2.5: Mama's notice dots, polled by the frame (notice_dots_tick).
+    notice_dots = (mobile/'notice_dots.c').exists()
+    for name in ('notice_dots', 'notice_dots_layout') if notice_dots else ():
+        obj = work/(name+'.o')
+        run(cxx,'-x','c','-std=gnu11','-O2','-I'+str(mobile),'-c',mobile/(name+'.c'),'-o',obj)
+        modules.append(obj)
     # MethodInfo contains a guest address. Enter the original method through
     # the VM, and free its returned type name with the matching allocator.
     def adapted_module(name, changes, prefix='', suffix=''):
@@ -145,7 +151,7 @@ def compile_adapter(work, dest, cxx, flags, original, bunker, abi):
     run('cargo', 'build', '--locked', '--release', '--manifest-path', ROOT/'host/field_vm/Cargo.toml',
         '--target', target, '--target-dir', vm)
     field = vm/target/'release/libreincomp_field.a'
-    run(cxx, *flags, '-DREINCOMP_BUNKER_MODULES', '-I'+str(work), '-I'+str(mobile),
+    run(cxx, *flags, '-DREINCOMP_BUNKER_MODULES', *(['-DREINCOMP_NOTICE_DOTS'] if notice_dots else []), '-I'+str(work), '-I'+str(mobile),
         '-static', '-shared', cpp, SOURCE/'hdr-output.cpp', SOURCE/'scene-shadows.cpp', *modules, ROOT/'host/bunker_view.cpp',
         field, '-lbcrypt', '-lws2_32', '-luserenv', '-lntdll', *field_sync_libraries(cxx, field),
         '-lole32','-luuid','-lcomctl32','-lopengl32','-lgdi32','-ldxgi','-ld3d11','-ldcomp','-o',dest/'GameAssembly.dll')

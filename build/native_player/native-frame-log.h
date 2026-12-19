@@ -66,6 +66,9 @@ extern "C" __declspec(dllexport) void TraceInputActor(P object){
 #include "subquest-list.h"
 extern "C" {
 #include "title_now.h"
+#ifdef REINCOMP_NOTICE_DOTS
+#include "notice_dots.h"
+#endif
 #include "badge_pace.h"
 #include "render_effects.h"
 #include "render_pace.h"
@@ -331,6 +334,13 @@ static void pollBunkerTitle(){
     const auto now=GetTickCount64();
     if(ready && now>=next){next=now+1000;title_now_tick();}
 }
+// Mama's notice dots (Bunker's notice_dots.c): the phones tick it from the header's Update.
+static void pollNoticeDots(){
+#ifdef REINCOMP_NOTICE_DOTS
+    static const bool ready=notice_dots_init(bunkerApi,bunkerLog)==0;
+    if(ready)notice_dots_tick();
+#endif
+}
 static void applyBunkerEffects(){
     static int result=0;
     static const bool ready=[]{
@@ -509,6 +519,7 @@ static void observePlayerFrame(){
     if(traceActors)finishActorTraceFrame(id);
 #ifdef REINCOMP_BUNKER_MODULES
     pollBunkerTitle();
+    pollNoticeDots();
     applyBunkerEffects();
 #endif
     applySavedVolume();

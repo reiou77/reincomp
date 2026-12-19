@@ -61,6 +61,8 @@ def header_source(mobile):
         'update_original(self, method);': '(void)method;' + ('\n    bunker_startup_header(self);' if backport else ''),
         'title_now_tick();': '/* polled by the desktop frame callback */',
         **row_fit,
+        **({'    notice_dots_tick();\n': '', '    notice_dots_init(resolve, log);\n': ''}
+           if 'notice_dots_tick();' in (mobile/'bunker_button.c').read_text(encoding='utf-8') else {}),
         'call(m_set_spacing, seen->layout, (void *[]){&want});':
             'call(m_set_spacing, seen->layout, (void *[]){&want});\n'
             '        desktop_refresh_header_layout(seen->row);',
