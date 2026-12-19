@@ -77,7 +77,7 @@ that both registration paths leave existing choices alone.
 
 ## English in-game notices
 
-Use the matching desktop server, original Global revision, Pod name tables and a Global `summon-details.json` with all 26 entries. The notice builder uses the reviewed artwork folder, Pillow, UnityPy and the data extraction tools. Start with the pinned notice archive from `build/portable_inputs.py` and choose a new output path.
+Use the matching desktop server, original Global revision, Pod name tables and a Global `summon-details.json` with all 26 entries. The notice builder uses the reviewed artwork folder, Pillow, UnityPy and the data extraction tools. Start with Bunker's notice pack 8 as its releases synced it (`bunker-notices-306a4695f28b.zip`) and choose a new output path. Bunker publishes the result as notice pack 9 (`notices-9`), and its 2.4.0 release synced it as the `bunker-notices-3da8ab34420d.zip` that `build/portable_inputs.py` pins.
 
 ```sh
 python -B build/native_player/summons/pack_notices.py \

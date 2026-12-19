@@ -16,7 +16,7 @@ KIT = (BUNKER['browserKit']['file'], BUNKER['browserKit']['sha256'])
 # release (release/desktop.py) is being built on a newer Bunker.
 KIT_RELEASE = (f'{BUNKER["repository"]}/releases/download/v'
                + re.fullmatch(r'bunker-windows-browser-(.+)-reincomp-.+\.zip', KIT[0])[1] + '/')
-NOTICES = ('bunker-notices-306a4695f28b.zip', '306a4695f28bf30b0dba2bdd3516d23051f18474ddfd52bd994d328730ef278d')
+NOTICES = ('bunker-notices-3da8ab34420d.zip', '3da8ab34420dd1f01bb8b98db62f74a465ef69ca8f6d9891f6e4f6b27e098a17')
 PORTABLE = json.loads((ROOT/'release.lock.json').read_bytes())['portable']
 
 

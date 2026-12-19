@@ -18,11 +18,14 @@ from pack_artwork import HERE, tasks
 from octo_cache import catalog_entries
 
 sys.path.insert(0, str(HERE.parents[1]))
-from portable_inputs import NOTICES, digest
+from portable_inputs import digest
 
 # Must match japaneseInfoBase in details.go. The server only exposes these
 # IDs for selected Global campaigns. Historical notices have their own IDs.
 INFO_BASE = 1_900_000_000
+# Bunker's notice pack 8 as its releases synced it. Pack 9, which builds now
+# fetch, is this pack with the articles added (it already has a jpOnly section).
+BASE = ('bunker-notices-306a4695f28b.zip', '306a4695f28bf30b0dba2bdd3516d23051f18474ddfd52bd994d328730ef278d')
 
 
 def articles(review, revision, tools, names, catalog, archive):
@@ -103,8 +106,8 @@ def articles(review, revision, tools, names, catalog, archive):
 def build(base, review, output, revision, tools, names, catalog):
     if output.exists() or base.resolve() == output.resolve():
         raise ValueError("choose a new output file to keep the base archive intact")
-    if digest(base) != NOTICES[1]:
-        raise ValueError(f"expected {NOTICES[0]} as the base notice pack")
+    if digest(base) != BASE[1]:
+        raise ValueError(f"expected {BASE[0]} as the base notice pack")
     with ZipFile(base) as source:
         posts, images = articles(review, revision, tools, names, catalog, source)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -148,7 +151,7 @@ def build(base, review, output, revision, tools, names, catalog):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", type=Path, required=True, help=NOTICES[0])
+    parser.add_argument("--base", type=Path, required=True, help=BASE[0])
     parser.add_argument("--artwork", type=Path, required=True, help="review folder with artwork.json")
     parser.add_argument("--output", type=Path, required=True, help="new notices.zip")
     parser.add_argument("--revision", type=Path, required=True, help="original Global assets/revisions/0")

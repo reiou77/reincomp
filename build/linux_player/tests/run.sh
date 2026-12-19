@@ -66,7 +66,7 @@ if [ -n "${REINCOMP_TEST_IL2CPP:-}" ]; then
     REINCOMP_TEST_BUNKER=$1 python3 "$here/test_bunker_library_patches.py"
 fi
 # The desktop scheduler, arena, scene, camera and HUD have changes on top
-# of Bunker 2.3.0. Flag upstream drift in those files too, so a new pin
+# of Bunker 2.4.0. Flag upstream drift in those files too, so a new pin
 # cannot silently drop a mobile fix when desktop headers are refreshed.
 if [ -f "$core/real_time_battle.h" ]; then
     for header in "$here"/../../../host/real_time_*.h; do
