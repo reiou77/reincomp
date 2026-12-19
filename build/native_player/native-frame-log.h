@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 #include "inspect-player-scene.h"
+#include "frame-times.h"
 #include "player-window.h"
 static P findScreenComponent(const char *ns, const char *name, P &type);
 static P screenObjectField(P object, const char *name);
@@ -484,6 +485,7 @@ static void observePlayerFrame(){
     static const auto sceneName=reinterpret_cast<P(*)(int)>(registry.at("UnityEngine.SceneManagement.Scene::GetNameInternal"));
     static const auto screenshot=reinterpret_cast<void(*)(P,int,int)>(registry.at("UnityEngine.ScreenCapture::CaptureScreenshot"));
     static FILE *log=std::fopen("frame-state.log","w");
+    static frame_times::Log frameTimes;
     static const bool capture=GetEnvironmentVariableW(L"REINCOMP_NATIVE_CAPTURE",nullptr,0)!=0;
     static const bool inspect=GetEnvironmentVariableW(L"REINCOMP_TEST_TITLE_MOVIE",nullptr,0)!=0;
     static const bool titleDetails=GetEnvironmentVariableW(L"REINCOMP_NATIVE_INSPECT_TITLE",nullptr,0)!=0;
@@ -616,12 +618,14 @@ static void observePlayerFrame(){
         menuScene=chars && size==7 && !std::wmemcmp(chars,L"default",7);
         world=scene_shadows::isWorld(chars,size);
         if(log){std::fprintf(log,"Frame %d active scene %d %.*ls\n",id,handle,size,chars?chars:L"");std::fflush(log);}
+        frameTimes.enterScene(handle,chars,size);
         intervals.clear();
         window=now;
         windowCpu=mainThreadMilliseconds();
         foreground=focusSamples=0;
     }else if(lastFrame>=0){
         intervals.push_back(std::chrono::duration<double,std::milli>(now-previous).count());
+        frameTimes.frame(id,intervals.back(),std::chrono::duration<double,std::milli>(now-start).count(),target());
     }
     lastFrame=id;lastScene=handle;previous=now;
     auto lighting=player_window::shadows();

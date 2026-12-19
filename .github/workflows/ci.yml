@@ -128,6 +128,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./dlss-sharpen.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/frame-times.cpp -o frame-times.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./frame-times.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $compiler -std=c++17 -O2 -static build/native_player/tests/hdr-output.cpp -lopengl32 -lgdi32 -ldxgi -ld3d11 -ldcomp -o hdr-output.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./hdr-output.exe
