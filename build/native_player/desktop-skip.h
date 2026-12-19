@@ -62,9 +62,15 @@ template<class T> static bool value(P box,T &out){
 }
 struct HitTest {
     P system{},pointer{},results{},lastHit{};
+    int casts=0;      // raycasts made since init()
+    // The frontmost object at each point already cast since init(). Lists stack many cells at one point
+    // (pooled or hidden rows); one raycast answers them all.
+    std::vector<std::pair<uint64_t,P>> fronts;
     bool init(){
         static P systemType=type("UnityEngine.EventSystems","EventSystem");
         static P pointerType=type("UnityEngine.EventSystems","PointerEventData");
+        fronts.clear();
+        casts=0;
         if(!call(systemType,nullptr,"get_current",{},&system) || !system || !pointerType)return false;
         auto cache=screenObjectField(get(system,"get_currentInputModule"),"m_RaycastResultCache");
         if(!cache)return false;
@@ -102,13 +108,20 @@ struct HitTest {
             if(BunkerView::ControllerTarget(window,x,y,&dashboard) || dashboard)return false;
         }
 #endif
-        if(!call(classOf(pointer),pointer,"set_position",{position}) ||
-           !call(classOf(system),system,"RaycastAll",{pointer,results}))return false;
-        int count=0,index=0;
-        if(!value(get(results,"get_Count"),count) || !count)return false;
-        // RaycastResult starts with m_GameObject in the pinned Unity player.
+        const uint64_t at=uint64_t(uint32_t(std::lround(position[0])))<<32|uint32_t(std::lround(position[1]));
         P hit=nullptr;
-        if(!value(get(results,"get_Item",{&index}),hit))return false;
+        bool known=false;
+        for(auto &front:fronts)if(front.first==at){hit=front.second;known=true;break;}
+        if(!known){
+            ++casts;
+            int count=0,index=0;
+            if(!call(classOf(pointer),pointer,"set_position",{position}) ||
+               !call(classOf(system),system,"RaycastAll",{pointer,results}))return false;
+            // RaycastResult starts with m_GameObject in the pinned Unity player.
+            if(!value(get(results,"get_Count"),count) || !count || !value(get(results,"get_Item",{&index}),hit))hit=nullptr;
+            fronts.push_back({at,hit});
+        }
+        if(!hit)return false;
         lastHit=hit;
         P hitTransform=get(hit,"get_transform");
         bool descendant=false;
