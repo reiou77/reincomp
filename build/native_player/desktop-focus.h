@@ -198,9 +198,9 @@ static bool live(Candidate &candidate,int w,int h){
 static bool testSome(int w,int h,double budgetMs){
     HitTest test;
     if(!test.init()){scanning.active=false;return false;}
-    LARGE_INTEGER begin,now,frequency;
-    QueryPerformanceFrequency(&frequency);
-    QueryPerformanceCounter(&begin);
+    // steady_clock: every player builds this (Windows, Linux, Android, iOS).
+    const auto begin=std::chrono::steady_clock::now();
+    const auto elapsedMs=[&]{return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();};
     auto &found=scanning.found;
     while(scanning.next<scanning.candidates.size()){
         Candidate candidate=scanning.candidates[scanning.next++];
@@ -215,12 +215,10 @@ static bool testSome(int w,int h,double budgetMs){
                 if(!twice)found.push_back({candidate.object,candidate.kind,position[0],position[1]});
             }
         }
-        QueryPerformanceCounter(&now);
-        if(1000.0*(now.QuadPart-begin.QuadPart)/frequency.QuadPart>=budgetMs)break;
+        if(elapsedMs()>=budgetMs)break;
     }
     scanning.casts+=test.casts;
-    QueryPerformanceCounter(&now);
-    scanning.spentMs+=1000.0*(now.QuadPart-begin.QuadPart)/frequency.QuadPart;
+    scanning.spentMs+=elapsedMs();
     return scanning.next>=scanning.candidates.size();
 }
 static void finish(int w,int h){

@@ -5,6 +5,7 @@
 // The Windows player compiles the same headers in native-frame-log.h.
 #include "pad-native.h"
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
