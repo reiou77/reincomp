@@ -104,6 +104,10 @@ jobs:
             ./desktop-input.exe
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/pad-native.cpp -o pad-native.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./pad-native.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $compiler -std=c++17 -O2 -static build/native_player/tests/mouse-cursor.cpp -lgdi32 -o mouse-cursor.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./mouse-cursor.exe
@@ -216,6 +220,8 @@ jobs:
           done
           g++ -std=c++17 -O2 build/native_player/tests/field-handheld.cpp -o "$RUNNER_TEMP/field-handheld"
           "$RUNNER_TEMP/field-handheld"
+          g++ -std=c++17 -O2 -pthread build/native_player/tests/pad-native-game.cpp -o "$RUNNER_TEMP/pad-native-game"
+          "$RUNNER_TEMP/pad-native-game"
       - name: Test Linux scene lighting, HDR conversion and SDR fallback
         run: |
           sudo apt-get update

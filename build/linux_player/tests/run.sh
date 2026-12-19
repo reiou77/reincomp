@@ -87,6 +87,13 @@ fi
 # Battle scheduler and device handoffs are shared by Windows and Linux.
 g++ -std=c++17 -O2 -Wall -Wextra "$here/../../native_player/tests/real-time-battle.cpp" -o "$out/real_time"
 "$out/real_time"
+# The native controller every player shares, its game side, and the phones' bridge against Bunker's core.
+g++ -std=c++17 -O2 -Wall -Wextra "$here/../../native_player/tests/pad-native.cpp" -o "$out/pad_native"
+"$out/pad_native"
+g++ -std=c++17 -O2 -Wall -Wextra -pthread "$here/../../native_player/tests/pad-native-game.cpp" -o "$out/pad_native_game"
+"$out/pad_native_game"
+g++ -std=c++17 -O2 -Wall -Wextra -pthread -I"$core" "$here/../../native_player/tests/mobile-pad.cpp" -o "$out/mobile_pad"
+"$out/mobile_pad"
 # The free camera: the controls both desktop players share, and Bunker's camera code is built in and called.
 g++ -std=c++17 -Wall -Wextra "$here/../../native_player/tests/free-cam-controls.cpp" -o "$out/free_cam_controls"
 "$out/free_cam_controls"
