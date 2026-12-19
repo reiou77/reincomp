@@ -614,6 +614,26 @@ static void cinematics() {
     b.advance(r,17,1);
     assert(b.display(r,1).shot==SkillShot::None);
 
+    {
+        // Wave 2 of a Chamber of Dusk fight as the game places it: three large
+        // enemies two units apart, just 2.7 ahead of the party.
+        Vec3 wave[]{{.02f,0,-.82f},{2.04f,0,-1.12f},{-1.99f,0,-1.14f}};
+        const Vec3 party{-.01f,0,-3.11f};
+        Formation::spread(wave,3,party);
+        for (int i=0;i<3;++i) for (int j=i+1;j<3;++j)
+            assert(std::hypot(wave[i].x-wave[j].x,wave[i].z-wave[j].z)>=Formation::minGap-.01f);
+        for (auto &e : wave) assert(e.z-party.z>=Formation::minFront-.15f && e.y==0); // along the party-to-enemy line, a little off z
+        assert(wave[1].x>wave[0].x && wave[0].x>wave[2].x); // the same order, left to right
+        // Wave 1 is nearly spread out and far enough away: it hardly moves.
+        Vec3 first[]{{0,0,-4.11f},{3.f,0,-4.62f},{-2.98f,0,-4.62f}}, before[3];
+        std::copy(first,first+3,before);
+        Formation::spread(first,3,{0,0,-10.12f});
+        for (int i=0;i<3;++i) assert(std::hypot(first[i].x-before[i].x,first[i].z-before[i].z)<.25f);
+        // A lone enemy is only moved back, by no more than maxBack.
+        Vec3 one[]{{0,0,1}};
+        Formation::spread(one,1,{0,0,0});
+        assert(one[0].x==0 && std::abs(one[0].z-1-Formation::maxBack)<.01f);
+    }
     for (int fps : {30,60,120}) {
         CameraRig transition;
         const float dt=1.f/fps;
@@ -627,6 +647,19 @@ static void cinematics() {
             weight=next;
         }
         assert(weight==0);
+        // Between waves the bridge follows the party on to the next stage:
+        // no jump on any frame, and most of the way there within a second.
+        CameraRig walk;
+        walk.lastEye={0,6,-8};
+        walk.lastLook={0,-.5f,.866f};
+        Vec3 eye=walk.lastEye;
+        for (int n=0;n<fps;++n) {
+            eye.z+=6.f/fps; // the game's camera follows the party forward
+            const auto before=walk.lastEye;
+            walk.follow(eye,{0,-.5f,.866f},dt);
+            assert(CameraRig::length(CameraRig::add(walk.lastEye,before,-1))<.5f);
+        }
+        assert(CameraRig::length(CameraRig::add(eye,walk.lastEye,-1))<2.f && walk.lastEye.z>-4.f);
         for (auto shot : {SkillShot::First,SkillShot::Second,SkillShot::Ultimate}) {
             CameraRig rig;
             rig.heading={0,0,1};

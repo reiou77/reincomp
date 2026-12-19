@@ -6,6 +6,34 @@
 #include <cstdlib>
 
 namespace bunker::battle {
+// Where a wave's enemies stand in a real-time fight (positions on the
+// floor, y unchanged): neighbours at least minGap apart, opened out from
+// their centre by at most maxOpen, and the nearest at least minFront ahead
+// of the party's centre, moved back by at most maxBack.
+struct Formation {
+    static constexpr float minGap=3.2f, maxOpen=1.75f, minFront=5.f, maxBack=3.f;
+    static void spread(Vec3 *p,int n,Vec3 party) {
+        if (n<=0) return;
+        Vec3 c{};
+        for (int i=0;i<n;++i) { c.x+=p[i].x/n; c.z+=p[i].z/n; }
+        float closest=1e9f;
+        for (int i=0;i<n;++i) for (int j=i+1;j<n;++j)
+            closest=std::min(closest,std::hypot(p[i].x-p[j].x,p[i].z-p[j].z));
+        if (n>1 && closest>.01f) {
+            const float open=std::clamp(minGap/closest,1.f,maxOpen);
+            for (int i=0;i<n;++i) { p[i].x=c.x+(p[i].x-c.x)*open; p[i].z=c.z+(p[i].z-c.z)*open; }
+        }
+        float ax=c.x-party.x, az=c.z-party.z;
+        const float span=std::hypot(ax,az);
+        if (span<.5f) return;
+        ax/=span; az/=span;
+        float front=1e9f;
+        for (int i=0;i<n;++i) front=std::min(front,(p[i].x-party.x)*ax+(p[i].z-party.z)*az);
+        const float back=std::clamp(minFront-front,0.f,maxBack);
+        for (int i=0;i<n;++i) { p[i].x+=ax*back; p[i].z+=az*back; }
+    }
+};
+
 struct Arena {
     Unity u{};
     Object find{}, field{}, path{}, freeArea{}, start{}, end{}, colliderOn{}, setCollider{};
@@ -38,7 +66,7 @@ struct Arena {
         Vec3 home{};
     };
     std::array<Start,3> formation{};
-    bool saved = false, cleared = false;
+    bool saved = false, cleared = false, spread = false;
     uint32_t accelerated = 0;
     Id attacker = 0;
     float appliedSpeed = 1;
@@ -258,7 +286,7 @@ struct Arena {
             if (cleared && !carryFormation) if (auto tr=get(start.anchor)) u.set(setPosition,tr,start.home);
             drop(start.anchor);
         }
-        saved=cleared=carryFormation=false;
+        saved=cleared=carryFormation=spread=false;
         for (auto &lane : lanes) {
             if (auto owner = get(lane.field)) {
                 auto ref = reference(owner);
@@ -553,6 +581,50 @@ struct Arena {
         saved=true;
     }
 
+    // The turn-based formation packs a wave's enemies about two units apart,
+    // even the largest, and a later wave can stand just ahead of the party
+    // after it walks on. Once per wave, before the fight starts, open the
+    // enemies out from their centre and back from the party (Formation::spread).
+    void spreadEnemies() {
+        auto map=u.call(manager);
+        auto actors=map ? u.call(list,map) : nullptr;
+        auto array=Unity::read<Object>(actors,16);
+        auto count=Unity::read<int>(actors,24);
+        if (count<=0 || count>maxActors || Unity::read<uintptr_t>(array,24)<unsigned(count)) return;
+        Object anchors[maxActors]{}, ctrls[maxActors]{};
+        Vec3 homes[maxActors]{}, party{};
+        int enemies=0, allies=0;
+        for (int i=0;i<count;++i) {
+            auto actor=Unity::read<Object>(array,32+i*sizeof(Object));
+            if (!actor) continue;
+            auto data=u.call(root,nullptr,{actor});
+            auto anchor=Unity::read<Object>(data,anchorOffset);
+            auto ctrl=u.call(controller,nullptr,{actor});
+            if (!Unity::read<Object>(anchor,16) || u.object_get_class(anchor)!=transformClass || !Unity::read<Object>(ctrl,16)) return;
+            const auto home=u.value<Vec3>(u.call(position,anchor));
+            if (u.value<bool>(u.call(ally,nullptr,{actor}))) {
+                party={party.x+home.x,party.y+home.y,party.z+home.z};
+                ++allies;
+            } else {
+                anchors[enemies]=anchor;
+                ctrls[enemies]=ctrl;
+                homes[enemies++]=home;
+            }
+        }
+        if (u.failed || !allies || !enemies) return; // the wave is still being set up
+        party={party.x/allies,party.y/allies,party.z/allies};
+        Vec3 placed[maxActors];
+        std::copy(homes,homes+enemies,placed);
+        Formation::spread(placed,enemies,party);
+        for (int i=0;i<enemies;++i) {
+            auto p=placed[i];
+            check(p);
+            u.set(setPosition,anchors[i],p);
+            u.set(setActorPos,ctrls[i],p);
+        }
+        spread=!u.failed;
+    }
+
     void setup(unsigned number) {
         restore();
         wave = number;
@@ -617,6 +689,7 @@ struct Arena {
             }
         motion={};
         paceRequested=false;
+        if (radius>0 && !u.failed && !state.cleared && !spread) spreadEnemies();
         if (radius>0 && !u.failed && !state.cleared) keepOnField(state);
         if (!motion.player) dodging=false;
         if (!paceRequested) stopStep();

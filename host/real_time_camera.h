@@ -141,6 +141,9 @@ struct CameraRig {
 
     // Bridge only consecutive waves in the same area. Drop the cached
     // world pose on a cut, a different camera or a distant spawn.
+    // Between waves the party walks on to the next stage: ease from the
+    // last arena pose onto the game's own camera, which follows them,
+    // instead of holding the old pose until the party is out of shot.
     bool bridge(Object brain,const View &view) {
         if (!posed || !brain || u.failed || view.u.failed) return false;
         auto cam=u.call(output,brain);
@@ -148,10 +151,22 @@ struct CameraRig {
         auto root=u.call(transform,cam);
         if (!root) return false;
         const auto pos=u.value<Vec3>(u.call(position,root));
-        if (!valid(pos) || length(add(pos,lastEye,-1))>12.f) return false;
+        const auto look=u.value<Vec3>(u.call(forward,root));
+        if (!valid(pos) || !valid(look) || length(add(pos,lastEye,-1))>12.f) return false;
+        const float seconds=std::clamp(u.value<float>(u.call(dt)),.001f,.08f);
+        follow(pos,look,seconds);
         u.set(setPos,root,lastEye);
         u.set(setForward,root,lastLook);
         return !u.failed;
+    }
+    // One step of the bridge: most of the way to the game's camera within
+    // a second, never a jump.
+    void follow(Vec3 eye,Vec3 look,float seconds) {
+        const float k=1-std::exp(-seconds*4.f);
+        lastEye=add(lastEye,add(eye,lastEye,-1),k);
+        auto mixed=add(lastLook,add(look,lastLook,-1),k);
+        const float norm=length(mixed);
+        if (norm>.1f) lastLook=add({},mixed,1.f/norm);
     }
     bool late(Object brain,const Display &d,const View &view) {
         if (!brain || !d.player || !view.prepared || view.u.failed || u.failed) return false;
