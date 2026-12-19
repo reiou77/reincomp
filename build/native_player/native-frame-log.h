@@ -10,6 +10,7 @@ static P findScreenComponent(const char *ns, const char *name, P &type);
 static P screenObjectField(P object, const char *name);
 #include "desktop-skip.h"
 #include "screen-route.h"
+#include "desktop-move.h"
 // Picturebook input snaps a reversal to RunPanLevel regardless of drag length.
 // Use the game's walk level for that turn while a desktop walk gesture is held.
 extern "C" __declspec(dllexport) void SetDesktopWalkTurn(bool walking){
@@ -83,6 +84,7 @@ void desktop_header_tap(void *);
 #include "free_cam.h"
 }
 #include "desktop-pad.h"
+#include "desktop-focus.h"
 static void *bunkerApi(const char *name){
     return reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"GameAssembly.dll"),name));
 }
@@ -136,10 +138,18 @@ extern "C" __declspec(dllexport) int DesktopPadScreen(float *at){
 extern "C" __declspec(dllexport) void DesktopPadScroll(float x,float y,float right,float down){bunker_pad_scroll(x,y,right,down);}
 // How the Backs sent with HostBack went (bunker_pad_host_backs): twice their number, plus 1 when the last closed the pop-up.
 extern "C" __declspec(dllexport) unsigned DesktopPadHostBacks(){return bunker_pad_host_backs();}
+// background_gamepad=on and the pad not switched off: the game keeps running behind other windows.
+static std::atomic<int> padInBackground{-1};
 // controller.conf's text, as Pod Programs wrote it; out: the six settings in the file's order.
 extern "C" __declspec(dllexport) void DesktopPadSettings(const char *text,float *out){
     PadSettings settings;
     pad_settings_parse(text,&settings);
+    {
+        const std::string_view conf=text?text:"";
+        padInBackground=desktop_pad::setting(conf,"background_gamepad=")=="on" && desktop_pad::setting(conf,"gamepad=")!="off";
+        // The movement stick to the game's own pan listener in place of a finger (desktop-move.h).
+        desktop_move::configure(desktop_pad::setting(conf,"native_movement=")=="on");
+    }
     control_hints::refresh(battle_hud::scene.view,text);
     bunker_pad_settings(&settings);
     const float values[]={settings.cursor_speed,settings.dead_zone,float(settings.direct_buttons),float(settings.walk_toggle),
@@ -155,9 +165,28 @@ static void desktopVoiceFrame(){
     if(ready)voice_language_frame();
 #endif
 }
+// background_gamepad=on: the pad keeps working while another window is in front, so the game has to
+// keep running there too. Unity's own background mode otherwise ticks it only on window messages, at
+// about 3 frames a second, and short presses fall between frames. Off again restores the game's value.
+static void applyRunInBackground(){
+    const int want=padInBackground.load(std::memory_order_relaxed);
+    static int applied=-1,original=-1;
+    if(want<0 || want==applied)return;
+    static P application=desktop_skip::type("UnityEngine","Application");
+    if(!application)return;
+    if(original<0){
+        P box=nullptr;
+        bool value=false;
+        if(!desktop_skip::call(application,nullptr,"get_runInBackground",{},&box) || !desktop_skip::value(box,value))return;
+        original=value;
+    }
+    bool on=want || original;
+    if(desktop_skip::call(application,nullptr,"set_runInBackground",{&on}))applied=want;
+}
 static void desktopPadFrame(){
     static const bool prepared=(bunker_pad_prepare(bunkerApi),true);
     (void)prepared;
+    applyRunInBackground();
     bool covered=desktopPadCovered.load(std::memory_order_relaxed);
     using bunker::windows::BunkerView;
     // A page of the game's own (a notice) lies over the middle of the game: the buttons under it are not for pressing.

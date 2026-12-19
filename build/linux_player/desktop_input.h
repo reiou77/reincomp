@@ -236,6 +236,12 @@ class LinuxDesktopInput {
                                            pointer,at,w,h,down(1),held(1),battle?&play.combat->state.bar:nullptr);
         f.key=[this,flying](int code){ return !flying && (key(code) || (keyDown && keyDown(code))); };
         f.pageEscape=view && view->takeEscape();
+        f.touching=physical>0;
+        f.moveKeys=focused && !flying && [&]{
+            for (int arrow:{273,274,275,276}) if (key(arrow)) return true;
+            for (int letter:{'w','a','s','d'}) { const int code=play.keyCode(letter); if (code>=0 && key(code)) return true; }
+            return false;
+        }();
         const auto out=play.frame(f,pad);
         lastBack=padBack; padBack=out.back;
         showRing(out);
@@ -259,7 +265,8 @@ class LinuxDesktopInput {
         Point origin{target.origin_x,h-target.origin_y};
         const float radius=std::fmin(w,h)*.15f;
         Point to=target.active ? Point{target.x,h-target.y} : Point{origin.x+out.stick.x*radius,origin.y+out.stick.y*radius};
-        const bool moving=target.active || out.stick.x || out.stick.y;
+        // A stick the battle's own pan listener took (native movement) steers the battle but makes no finger.
+        const bool moving=target.active || ((out.stick.x || out.stick.y) && !out.battleStick);
         // Walking (L3): the push stays short enough for the game to read a walk.
         const bool walking=out.walking && (to.x!=origin.x || to.y!=origin.y);
         // Latch dodge direction once, after combining keys and analog input.

@@ -5,34 +5,11 @@ static std::atomic<ULONGLONG> menuTransitionUntil{};
 extern "C" __declspec(dllexport) bool MenuTransitionActive(){
     return GetTickCount64()<menuTransitionUntil.load(std::memory_order_relaxed);
 }
-static P findScreenComponent(const char *ns,const char *name,P &type){
-    size_t count=0;
-    auto assemblies=static_cast<P *>(il2cpp_domain_get_assemblies(il2cpp_domain_get(),&count));
-    static auto find=reinterpret_cast<P(*)(P)>(registry.at("UnityEngine.Object::FindObjectsOfType"));
-    for(size_t i=0;i<count;++i){
-        type=il2cpp_class_from_name(il2cpp_assembly_get_image(assemblies[i]),ns,name);
-        if(!type)continue;
-        P items=find(il2cpp_type_get_object(il2cpp_class_get_type(type)));
-        if(!items || !invoke("il2cpp_array_length",items))return nullptr;
-        P first;
-        std::memcpy(&first,static_cast<const char *>(items)+il2cpp_array_object_header_size(),sizeof(first));
-        return first;
-    }
-    return nullptr;
-}
 static bool advanceMenuGuide(FILE *log){
     static auto tap=reinterpret_cast<bool(*)()>(GetProcAddress(GetModuleHandleW(L"GuestRuntime.dll"),"AdvanceMenuGuide"));
     if(!tap || !tap())return false;
     if(log){std::fprintf(log,"Menu navigation guide advanced\n");std::fflush(log);}
     return true;
-}
-static P screenObjectField(P object,const char *name){
-    if(!object)return nullptr;
-    auto type=reinterpret_cast<P>(invoke("il2cpp_object_get_class",object));
-    auto field=il2cpp_class_get_field_from_name(type,name);
-    P value=nullptr;
-    if(field)invoke("il2cpp_field_get_value",object,field,&value);
-    return value;
 }
 static bool openSummonInfo(bool rates,FILE *log){
     P type=nullptr;

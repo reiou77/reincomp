@@ -9,8 +9,8 @@ import tempfile
 
 from native_release import (NATIVE, ROOT, add_mod_pages, calendar_overlay, external_gameplay_overlay, overview_overlay,
                             prepare_calendar_bonuses, prepare_challenge_tests, prepare_content, prepare_input_bindings,
-                            prepare_mod_library, stage_reported_fixes)
-from native_player.mod_player import add_player_support
+                            prepare_mod_library, prepare_native_movement_option, stage_reported_fixes)
+from native_player.mod_player import add_player_support, add_story_skip
 
 
 def add_fields(app, cpp, server):
@@ -45,6 +45,134 @@ def add_fields(app, cpp, server):
              '\t\tif err != nil && len(id) == 38 && id[:6] == "scene-" {\n'
              '\t\t\tp, err = LoadTexturePack(filepath.Join(filepath.Dir(root), "external-mod-scenes", platform, id+"."+platform))\n'
              '\t\t}'))
+
+
+# The native controller (docs/gamepad-movement.md): the focus that the D-pad moves between the game's own
+# controls, A and B through their handlers, Y's story skip, and native_movement=on on the field. The game
+# side is the desktop players' (pad-native-game.h); mobile-pad.h hands the controller from the UI thread.
+PAD_HEADERS = ("pad-native.h", "pad-native-game.h", "desktop-skip.h", "desktop-move.h", "desktop-focus.h", "mobile-pad.h")
+PAD_JAVA_NATIVES = """    // reincomp's native controller (mobile-pad.h): a press of a button the game side owns goes to it, and the
+    // ring marks its focus. OWN_*: XInput's bits, and the movement stick.
+    private static native int nativePad(int buttons, float x, float y, float ringX, float ringY, int flags, float[] park);
+    private static native void nativePadSettings(String path);
+    private static final int OWN_ARROWS = 0xF, OWN_A = 0x1000, OWN_B = 0x2000, OWN_STICK = 0x10000;
+    private int owned, forwarded;
+    private final float[] parkAt = new float[3];
+    private float parkSeen;
+    private static int xinput(int mask) {
+        return (bit(mask, BTN_DPAD_UP) ? 1 : 0) | (bit(mask, DOWN) ? 2 : 0) | (bit(mask, BTN_DPAD_LEFT) ? 4 : 0) |
+            (bit(mask, BTN_DPAD_RIGHT) ? 8 : 0) | (bit(mask, BTN_A) ? OWN_A : 0) | (bit(mask, BTN_B) ? OWN_B : 0);
+    }
+    private void nativeSample(int pressed) {
+        // A press goes to the game side when it owned that button as the press began, and stays there until let go.
+        forwarded = game ? (forwarded & xinput(logical)) | (xinput(pressed) & owned) : 0;
+        if (!game) { owned = 0; return; }
+        boolean stick = (owned & OWN_STICK) != 0;
+        int flags = (device >= 0 && focused && !overGamePage() ? 1 : 0) | (rx != 0 || ry != 0 ? 2 : 0) | (finger ? 4 : 0) |
+            (contact[0] && !stick ? 8 : 0) | (walking ? 16 : 0) | (flying() ? 32 : 0);
+        float w = Math.max(1, width), h = Math.max(1, height);
+        try {
+            owned = nativePad(forwarded, stick ? lx : 0, stick ? -ly : 0, px / w, 1 - py / h, flags, parkAt);
+        } catch (UnsatisfiedLinkError unavailable) { owned = forwarded = 0; return; }
+        // A held D-pad the game side no longer owns (the screen changed under it) is this side's again.
+        forwarded &= owned | ~OWN_ARROWS;
+        if (parkAt[2] != parkSeen) {
+            parkSeen = parkAt[2];
+            if (bounds()) { px = parkAt[0] * width; py = (1 - parkAt[1]) * height; parked = true; showCursor(); }
+        }
+    }
+"""
+PAD_OBJC_DECLS = """// reincomp's native controller (mobile-pad.h): a press of a button the game side owns goes to it, and the
+// ring marks its focus. The owned bits are XInput's, and 0x10000 the movement stick.
+extern unsigned reincomp_pad_native(unsigned buttons, float x, float y, float ring_x, float ring_y, unsigned flags, float *park);
+extern void reincomp_pad_settings(const char *path);
+static unsigned gNativeOwned, gNativeForwarded;
+static float gNativePark[3], gNativeSeen;
+static unsigned NativeButtons(unsigned mask) {
+    return (mask & MB_BIT(PAD_BTN_DPAD_UP) ? 1 : 0) | (mask & MB_BIT(15) ? 2 : 0) | (mask & MB_BIT(PAD_BTN_DPAD_LEFT) ? 4 : 0) |
+           (mask & MB_BIT(PAD_BTN_DPAD_RIGHT) ? 8 : 0) | (mask & MB_BIT(PAD_BTN_A) ? 0x1000 : 0) | (mask & MB_BIT(PAD_BTN_B) ? 0x2000 : 0);
+}
+"""
+
+
+def add_native_pad(bunker):
+    """Repeatable on an integrated tree."""
+    main = bunker / "android/app/src/main"
+    cpp = main / "cpp"
+    for name in PAD_HEADERS:
+        shutil.copy2(NATIVE / name, cpp / name)
+    add_story_skip(cpp)
+    replace(cpp / "real_time.cpp",
+            ('#include "mobile-stories.h"\n#endif', '#include "mobile-stories.h"\n#include "mobile-pad.h"\n#endif'),
+            ("    if (report) reincomp::stories::mobileStories().frame(api,report,now());\n",
+             "    if (report) reincomp::stories::mobileStories().frame(api,report,now());\n"
+             "    reincomp::mobile_pad::frame(api,now());\n"))
+    java = main / "java/org/veritr1x/bunker/PadInput.java"
+    replace(java,
+            ("    private static native void gameScroll(float x, float y, float right, float down);\n",
+             "    private static native void gameScroll(float x, float y, float right, float down);\n" + PAD_JAVA_NATIVES),
+            ("        int pressed = next & ~logical, released = logical & ~next;\n        logical = next;\n",
+             "        int pressed = next & ~logical, released = logical & ~next;\n        logical = next;\n"
+             "        nativeSample(pressed);\n"),
+            ("        if (bit(pressed, BTN_B)) {\n            if (play && popover)",
+             "        if (bit(pressed, BTN_B) && (forwarded & OWN_B) == 0) {\n            if (play && popover)"),
+            ("            if (battle) {\n                if (bit(pressed, BTN_DPAD_UP)) command(BTN_DPAD_UP);",
+             "            if (battle && (forwarded & OWN_ARROWS) == 0) {\n                if (bit(pressed, BTN_DPAD_UP)) command(BTN_DPAD_UP);"),
+            ("        if (bit(pressed, BTN_A)) {\n            confirming = play",
+             "        if (bit(pressed, BTN_A) && (forwarded & OWN_A) == 0) {\n            confirming = play"),
+            ("        if (!(battle && !overGamePage()) && dx == 0 && dy == 0) {\n            dx = direction(BTN_DPAD_RIGHT",
+             "        if (!(battle && !overGamePage()) && dx == 0 && dy == 0 && (forwarded & OWN_ARROWS) == 0) {\n"
+             "            dx = direction(BTN_DPAD_RIGHT"),
+            ("        if (dx == 0 && dy == 0) { dx = lx; dy = ly; }",
+             "        if (dx == 0 && dy == 0 && (owned & OWN_STICK) == 0) { dx = lx; dy = ly; }"),
+            ("        if (settingsFile.lastModified() != settingsStamp) loadSettings();\n",
+             "        if (settingsFile.lastModified() != settingsStamp) loadSettings();\n"
+             "        try { nativePadSettings(settingsFile.getPath()); } catch (UnsatisfiedLinkError unavailable) { }\n"))
+    pad = bunker / "ios/launcher/LunarPad.m"
+    replace(pad,
+            ("// tools/controller.conf, written by Pod Programs' Controller page (android_controller.py).\n",
+             PAD_OBJC_DECLS + "// tools/controller.conf, written by Pod Programs' Controller page (android_controller.py).\n"),
+            ("    if (pressed & MB_BIT(PAD_BTN_B)) {\n        WKWebView *page",
+             """    {
+        // The native controller: what the game side owns this frame, and where its focus stands.
+        unsigned began = NativeButtons(pressed);
+        gNativeForwarded = game ? (gNativeForwarded & NativeButtons(mask)) | (began & gNativeOwned) : 0;
+        GCExtendedGamepad *pad = _controller.extendedGamepad;
+        CGPoint move = (gNativeOwned & 0x10000) ? Axis(pad.leftThumbstick, MIN(.9, .24 * _settings.dead_zone)) : CGPointZero;
+        CGPoint aim = Axis(pad.rightThumbstick, MIN(.9, .265 * _settings.dead_zone));
+        unsigned flags = (game && pad ? 1 : 0) | (aim.x || aim.y ? 2 : 0) | (_move && !(gNativeOwned & 0x10000) ? 8 : 0) |
+                         (free_cam_active() ? 32 : 0);
+        gNativeOwned = game ? reincomp_pad_native(gNativeForwarded, move.x, -move.y, _point.x / _size.width,
+                                                  1 - _point.y / _size.height, flags, gNativePark) : 0;
+        gNativeForwarded &= gNativeOwned | ~0xFu;  // a held D-pad the game side no longer owns is this side's again
+        if (gNativePark[2] != gNativeSeen) {
+            gNativeSeen = gNativePark[2];
+            _point = CGPointMake(gNativePark[0] * _size.width, (1 - gNativePark[1]) * _size.height);
+            _parked = YES; [self cursor];
+        }
+        if (gNativeForwarded & 0x2000) pressed &= ~MB_BIT(PAD_BTN_B);
+        if (gNativeForwarded & 0x1000) pressed &= ~MB_BIT(PAD_BTN_A);
+    }
+    if (pressed & MB_BIT(PAD_BTN_B)) {
+        WKWebView *page"""),
+            ("    CGPoint stick = game ? Directions(_mask, PAD_BTN_DPAD_UP, PAD_BTN_DPAD_LEFT, DPadDown, PAD_BTN_DPAD_RIGHT)\n"
+             "                         : Axis(p.dpad, 0);\n",
+             "    CGPoint stick = game ? Directions(_mask, PAD_BTN_DPAD_UP, PAD_BTN_DPAD_LEFT, DPadDown, PAD_BTN_DPAD_RIGHT)\n"
+             "                         : Axis(p.dpad, 0);\n"
+             "    if (game && (gNativeForwarded & 0xF)) stick = CGPointZero;  // the D-pad moves the native focus\n"),
+            ("    if (!stick.x && !stick.y) stick = Axis(p.leftThumbstick, MIN(.9, .24 * _settings.dead_zone));",
+             "    if (!stick.x && !stick.y && !(game && (gNativeOwned & 0x10000)))\n"
+             "        stick = Axis(p.leftThumbstick, MIN(.9, .24 * _settings.dead_zone));"),
+            ("    gSettingsPath = [toolsRoot stringByAppendingPathComponent:@\"controller.conf\"];\n",
+             "    gSettingsPath = [toolsRoot stringByAppendingPathComponent:@\"controller.conf\"];\n"
+             "    reincomp_pad_settings(gSettingsPath.fileSystemRepresentation);\n"))
+    # The simulator bridge links LunarPad.m without the game library.
+    pad_test = bunker / "ios/devtools/ControlHost/PadInputTest.m"
+    stub = "void external_follow_recenter(void) {}"
+    if pad_test.is_file() and stub in pad_test.read_text(encoding="utf-8"):
+        replace(pad_test, (stub, stub + "\nunsigned reincomp_pad_native(unsigned buttons, float x, float y, float rx, float ry, "
+                           "unsigned flags, float *park) { (void)buttons; (void)x; (void)y; (void)rx; (void)ry; (void)flags; "
+                           "(void)park; return 0; }\nvoid reincomp_pad_settings(const char *path) { (void)path; }"))
 
 
 def replace(path, *pairs):
@@ -87,6 +215,8 @@ def prepare(bunker):
             "func correctEventRewards(" not in service.read_text(encoding="utf-8")):
         subprocess.run([sys.executable, "-X", "utf8", "scripts/prepare.py"], cwd=bunker, check=True)
 
+    add_native_pad(bunker)
+    prepare_native_movement_option(app, mobile=bunker)
     # Integrated trees already have the other player changes.
     if (bunker / "overlays/server/mobile/multiplayer.go").is_file() and (cpp / "external-program.h").is_file():
         prepare_calendar_bonuses(app)

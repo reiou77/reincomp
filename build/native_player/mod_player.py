@@ -19,9 +19,54 @@ def add_player_support(folder):
             subprocess.run(['git', '-c', 'core.autocrlf=false', 'apply', '--no-index',
                             SOURCE/patch], cwd=folder, check=True,
                            env={**os.environ, 'GIT_CEILING_DIRECTORIES': str(folder.resolve().parent)})
+    add_story_skip(folder)
     for name in SHARED:
         if '#include "external-' not in (folder/name).read_text(encoding='utf-8'):
             raise ValueError(f'Incomplete external player support in {name}')
+
+
+# Y in a story scene, on every player: the core's skip finds no button there, because the scene's SKIP
+# (RecollectionMenuAction) fades out a few seconds after the last touch. Ask for the skip dialog as the
+# button's own handler does (as desktop-skip.h does on Windows).
+STORY_SKIP = """// Y in a story scene: its SKIP (RecollectionMenuAction, top right) fades out a few seconds after the last
+// touch, and a tap in its corner first only brings it back. Ask for the skip dialog as the button's own handler
+// does, while its HUD layer is in (_masterEnabled, set by In and Out), the game has not hidden skipping
+// (KernelGameplay.InvisibleSkipButton) and no dialog is open (the skip question itself, for one).
+static int story_skip(void) {
+    static const char *const managers[] = {"CommonDialogManager", "DialogManager"};
+    for (size_t i = 0; i < 2; ++i) {
+        void *k = klass("Dark.View.UserInterface.Dialog", managers[i]), *manager = NULL;
+        if (k && invoke(k, NULL, "get_Instance", 0, NULL, &manager) && manager &&
+            number(field(manager, "_dialogs"), "_size")) return 0;
+    }
+    void *kernel = klass("Dark", "KernelGameplay"), *box = NULL;
+    uint8_t hidden = 0;
+    if (kernel && invoke(kernel, NULL, "get_InvisibleSkipButton", 0, NULL, &box) && unbox(box, &hidden, 1) && hidden) return 0;
+    void *k = klass("Dark.View.HeadUpDisplay.Mission", "RecollectionMenuAction");
+    void *found = k ? instances("Dark.View.HeadUpDisplay.Mission", "RecollectionMenuAction") : NULL;
+    uintptr_t n = found ? api.array_length(found) : 0;
+    for (uintptr_t i = 0; i < n; ++i) {
+        void *menu = item(found, i);
+        if (flag(menu, "_masterEnabled") && invoke(k, menu, "OnTapMenuButton", 0, NULL, NULL)) return 1;
+    }
+    return 0;
+}
+"""
+
+
+def add_story_skip(folder):
+    """Bunker's controller core (controller_actions.c), staged for any player."""
+    path = folder/'controller_actions.c'
+    source = path.read_text(encoding='utf-8')
+    if 'static int story_skip(void)' in source:
+        return
+    for before, after in (('static void act(int action, Touch *t) {', STORY_SKIP + 'static void act(int action, Touch *t) {'),
+                          ('    case PAD_ACT_SKIP: skip(t); break;',
+                           '    case PAD_ACT_SKIP: if (!skip(t)) traced("story skip", story_skip()); break;')):
+        if source.count(before) != 1:
+            raise ValueError(f'Bunker controller_actions.c changed at {before!r}')
+        source = source.replace(before, after)
+    path.write_text(source, encoding='utf-8', newline='\n')
 
 
 def stage_desktop(mobile, work):

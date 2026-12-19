@@ -272,6 +272,7 @@ def prepare_desktop_app(app):
         shutil.copyfile(NATIVE/'pod_static.py', app/'pod_static.py')
     prepare_input_bindings(app)
     prepare_desktop_cursor(app)
+    prepare_native_movement_option(app)
     if 'def game_texts(' not in (app/'bunker_text.py').read_text(encoding='utf-8'):
         run('git', '-c', 'core.autocrlf=false', 'apply', '--no-index', '--ignore-space-change',
             NATIVE/'archive-language.patch', cwd=app,
@@ -286,6 +287,47 @@ def prepare_desktop_app(app):
             for original, patched in patched_sources(picker, summons/'picker.patch', Path(scratch)).items():
                 shutil.copyfile(patched, original)
     shutil.copyfile(summons/'japanese.json', app/'desktop_japanese.json')
+
+
+def prepare_native_movement_option(app, mobile=None):
+    """Native gamepad movement (docs/gamepad-movement.md) as a Controller page setting on every player, so
+    that saving the page keeps it. The game reads native_movement= from controller.conf."""
+    controller, platforms = app/'android_controller.py', app/'android_platforms.py'
+    source = controller.read_text(encoding='utf-8')
+    if '"native_movement"' not in source:
+        steps = (('\nLABELS = {\n', '\nOPTIONS["native_movement"] = SWITCH\nDEFAULTS["native_movement"] = "off"\nLABELS = {\n'),
+                 ('    "ring_fade": ("pods.controller.setting.ring_fade", "pods.controller.setting.ring_fade_info"),\n',
+                  '    "ring_fade": ("pods.controller.setting.ring_fade", "pods.controller.setting.ring_fade_info"),\n'
+                  '    "native_movement": ("pods.controller.setting.native_movement", "pods.controller.setting.native_movement_info"),\n'))
+        for old, new in steps:
+            if source.count(old) != 1:
+                raise ValueError(f'Bunker controller settings changed at {old!r}')
+            source = source.replace(old, new)
+        controller.write_text(source, encoding='utf-8', newline='\n')
+    for path in (controller, platforms):
+        source = path.read_text(encoding='utf-8')
+        if 'native_movement=native_movement' in source:
+            continue
+        for old, new in (('ring_fade: str = Form("on"),', 'ring_fade: str = Form("on"), native_movement: str = Form("off"),'),
+                         ('ring_fade=ring_fade', 'ring_fade=ring_fade, native_movement=native_movement')):
+            if source.count(old) != 1:
+                raise ValueError(f'Bunker controller page changed in {path.name} at {old!r}')
+            source = source.replace(old, new)
+        path.write_text(source, encoding='utf-8', newline='\n')
+    english = {
+        "pods.controller.setting.native_movement": "Native gamepad movement",
+        "pods.controller.setting.native_movement_info": "The left stick walks through the game's own movement instead of a simulated finger, "
+            "and the D-pad walks on the field. Off by default. On a phone it applies to the field: real-time battles still steer with the finger.",
+    }
+    paths = [app/'bunker_en.json']
+    if mobile:
+        paths.append(mobile/'translations/bunker/en.json')
+    for path in paths:
+        if path.is_file():
+            data = json.loads(path.read_bytes())
+            if any(data.get(k) != v for k, v in english.items()):
+                data.update(english)
+                path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8', newline='\n')
 
 
 def prepare_desktop_cursor(app):

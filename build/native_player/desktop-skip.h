@@ -1,3 +1,33 @@
+// The game-side helpers of the native controller (desktop-move.h, desktop-focus.h). Every player compiles
+// them: Windows here, the others through pad-native-game.h, which gives them the IL2CPP calls.
+#ifndef PAD_EXPORT
+#define PAD_EXPORT extern "C" __declspec(dllexport)
+#endif
+#ifdef _WIN32  // the Windows player's shortcuts (press below, screen-route.h)
+static P findScreenComponent(const char *ns,const char *name,P &type){
+    size_t count=0;
+    auto assemblies=static_cast<P *>(il2cpp_domain_get_assemblies(il2cpp_domain_get(),&count));
+    static auto find=reinterpret_cast<P(*)(P)>(registry.at("UnityEngine.Object::FindObjectsOfType"));
+    for(size_t i=0;i<count;++i){
+        type=il2cpp_class_from_name(il2cpp_assembly_get_image(assemblies[i]),ns,name);
+        if(!type)continue;
+        P items=find(il2cpp_type_get_object(il2cpp_class_get_type(type)));
+        if(!items || !invoke("il2cpp_array_length",items))return nullptr;
+        P first;
+        std::memcpy(&first,static_cast<const char *>(items)+il2cpp_array_object_header_size(),sizeof(first));
+        return first;
+    }
+    return nullptr;
+}
+#endif
+static P screenObjectField(P object,const char *name){
+    if(!object)return nullptr;
+    auto type=reinterpret_cast<P>(invoke("il2cpp_object_get_class",object));
+    auto field=il2cpp_class_get_field_from_name(type,name);
+    P value=nullptr;
+    if(field)invoke("il2cpp_field_get_value",object,field,&value);
+    return value;
+}
 // Resolve the current scene's own HUD control when a shortcut is pressed.
 // Raycast at its centre so a modal, a disabled canvas, or a different scene
 // cannot turn the shortcut into a click on an underlying button.
@@ -60,6 +90,7 @@ struct HitTest {
         static P utility=type("UnityEngine","RectTransformUtility");
         if(!call(utility,nullptr,"WorldToScreenPoint",{camera,world},&box) || !value(box,position))return false;
         if(!(position[0]>=0 && position[0]<width && position[1]>=0 && position[1]<height))return false;
+#ifdef _WIN32
         using bunker::windows::BunkerView;
         if(BunkerView::HasControllerArea()){
             auto window=player_window::attached.load();
@@ -70,6 +101,7 @@ struct HitTest {
             uint32_t dashboard=0;
             if(BunkerView::ControllerTarget(window,x,y,&dashboard) || dashboard)return false;
         }
+#endif
         if(!call(classOf(pointer),pointer,"set_position",{position}) ||
            !call(classOf(system),system,"RaycastAll",{pointer,results}))return false;
         int count=0,index=0;
@@ -83,6 +115,23 @@ struct HitTest {
         return hitTransform && value(get(hitTransform,"IsChildOf",{transform}),descendant) && descendant;
     }
 };
+// Dialogs open in the game's dialog managers (as Bunker's confirm finds them).
+static int openDialogs(){
+    int open=0;
+    for(const char *name:{"CommonDialogManager","DialogManager"}){
+        P manager=nullptr,managerClass=type("Dark.View.UserInterface.Dialog",name);
+        if(!managerClass || !call(managerClass,nullptr,"get_Instance",{},&manager) || !manager)continue;
+        auto listField=il2cpp_class_get_field_from_name(classOf(manager),"_dialogs");
+        P list=nullptr;
+        if(listField)invoke("il2cpp_field_get_value",manager,listField,&list);
+        auto sizeField=list?il2cpp_class_get_field_from_name(classOf(list),"_size"):nullptr;
+        int size=0;
+        if(sizeField)invoke("il2cpp_field_get_value",list,sizeField,&size);
+        open+=size;
+    }
+    return open;
+}
+#ifdef _WIN32
 enum class Action { Skip, AutoRun };
 static void press(Action action,int width,int height){
     struct Binding {const char *ns,*owner,*field;};
@@ -140,9 +189,42 @@ static void press(Action action,int width,int height){
         }
         if(pressed){selected=b.field;break;}
     }
+    // A story scene's SKIP (RecollectionMenuAction, top right) fades out a few seconds after the last
+    // touch, and a tap in its corner (a double tap during a cut-in) first only brings it back. Y asks for
+    // the skip dialog itself, as the button's own handler does, whenever a tap could bring it back: its
+    // HUD layer is in (_masterEnabled, set by In/Out) and the game has not hidden skipping
+    // (KernelGameplay.InvisibleSkipButton). _isEnabled only says whether it is showing right now.
+    // Not over a dialog, such as the skip question itself.
+    if(skipping && ready && !std::strcmp(selected,"none") && !openDialogs()){
+        static P cls=type("Dark.View.HeadUpDisplay.Mission","RecollectionMenuAction");
+        static auto find=reinterpret_cast<P(*)(P)>(registry.at("UnityEngine.Object::FindObjectsOfType"));
+        P items=cls?find(il2cpp_type_get_object(il2cpp_class_get_type(cls))):nullptr;
+        const size_t total=items?size_t(invoke("il2cpp_array_length",items)):0;
+        static P kernel=type("Dark","KernelGameplay");
+        P box=nullptr;
+        bool hidden=false;
+        if(kernel && call(kernel,nullptr,"get_InvisibleSkipButton",{},&box))value(box,hidden);
+        for(size_t i=0;i<total && !hidden;++i){
+            P menu;
+            std::memcpy(&menu,static_cast<const char *>(items)+il2cpp_array_object_header_size()+i*sizeof(P),sizeof(menu));
+            auto flag=[&](const char *name){
+                bool on=false;
+                if(auto field=il2cpp_class_get_field_from_name(cls,name))invoke("il2cpp_field_get_value",menu,field,&on);
+                return on;
+            };
+            const bool showing=flag("_isEnabled"),master=flag("_masterEnabled");
+            if(trace)std::fprintf(trace,"skip candidate=RecollectionMenuAction[%zu] layer=%d showing=%d\n",i,master,showing);
+            if(master && call(cls,menu,"OnTapMenuButton",{})){
+                selected="RecollectionMenuAction.OnTapMenuButton";
+                break;
+            }
+        }
+        if(trace && hidden)std::fprintf(trace,"skip candidate=RecollectionMenuAction hidden by the game\n");
+    }
     if(trace){
         std::fprintf(trace,"%s control=%s\n",actionName,selected);
         std::fclose(trace);
     }
 }
+#endif
 }

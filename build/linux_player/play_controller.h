@@ -9,6 +9,7 @@
 #include "../native_player/desktop-pad.h"
 #include "../native_player/control_latch.h"
 #include "../native_player/desktop-touch.h"
+#include "../native_player/pad-native.h"
 #include "linux_pad.h"
 #include "../../host/real_time_controls.h"
 extern "C" {
@@ -38,6 +39,10 @@ struct Core {
     void (*walk)(int)=nullptr;
     // How the Backs sent with HostBack went (bunker_pad_host_backs): twice their number, plus 1 when the last closed a pop-up.
     unsigned (*backs)()=nullptr;
+    // The game side of the native focus and movement (pad-native.h, pad_native.cpp).
+    const pad_native::Game *native=nullptr;
+    // Unity's Application.runInBackground: on while the controller plays behind other windows.
+    void (*background)(bool)=nullptr;
 };
 
 // Unity's key codes: letters and digits are their ASCII values.
@@ -56,6 +61,8 @@ struct Frame {
     float wheel=0;           // Unity's mouseScrollDelta.y
     std::function<bool(int)> key;  // a Unity key held, or pressed during this frame
     bool pageEscape=false;   // Escape pressed in one of the game's pages, which gave the keyboard back (Unity never saw it)
+    bool touching=false;     // a real touch is down
+    bool moveKeys=false;     // a movement key (WASD, the arrows) is held
 };
 
 struct Output {
@@ -68,6 +75,7 @@ struct Output {
     int ringX=0, ringY=0, ringAlpha=0;  // the ring, Unity pixels from the top left; 0: hidden
     bool bunker=false;                // the Bunker button is held (Options, View)
     bool coreCovered=true;            // what the core is told: nothing for the game this frame
+    bool battleStick=false;           // the stick went to the battle's own pan listener: it steers, but makes no finger
 };
 
 // A button held while focus returns or a controller reconnects is not a new press.
@@ -195,6 +203,8 @@ class Controller {
     bunker::desktop_touch::ListWheel listWheel;
     desktop_pad::Tuning tuning;
     Shortcut skip, autoRun, walkToggle, enterKey, pageUp, pageDown, leftSkill;
+    pad_native::Router native;
+    bool backgroundSet=false;
     unsigned consumedKeys=0, consumedPad=0;
     bool padHints=false;
     EscapeKey escapeKey;
@@ -224,15 +234,20 @@ class Controller {
         settingsSize=info.st_size;
         ++settingsRevision;
         std::string text;
+        // Read it whole: a custom pointer image is one line of tens of kilobytes, and the settings after it count too.
         if (exists) if (auto file=std::fopen(settingsPath.c_str(),"rb")) {
-            char buffer[4096];
-            text.assign(buffer,std::fread(buffer,1,sizeof buffer,file));
+            char buffer[16384];
+            for (size_t got; (got=std::fread(buffer,1,sizeof buffer,file))>0;) text.append(buffer,got);
             std::fclose(file);
         }
         float values[6]{1,1,1,1,1,1};
         cb_parse(&bindings,text.c_str());
         core.settings(text.c_str(),values);
         tuning=desktop_pad::settings(values,text);
+        // background_gamepad=on: Unity otherwise stops or slows its frames behind other windows, and short presses fall between them.
+        const bool background=tuning.enabled && tuning.background;
+        if (core.background && background!=backgroundSet) core.background(background);
+        backgroundSet=background;
     }
     off_t settingsSize=0;
 public:
@@ -311,6 +326,25 @@ public:
             return read(code);
         };
         out.bunker=f.focused && held[Bunker];
+
+        // Native UI focus (pad-native.h, as on Windows): on menu screens the D-pad moves a focus between the
+        // game's own controls and A and B press through their own handlers; the ring marks the focused
+        // control. The right stick, the mouse or a touch give A back to the ring.
+        if (core.native) {
+            pad_native::Input in;
+            in.ms=uint64_t(f.now*1000); in.connected=connected; in.covered=!game; in.flying=f.flying;
+            in.screen=screen; in.playing=combat && combat->active(in.ms);
+            const Point aimed=connected && game ? bunker::desktop_touch::thumb(pad.rx,up_positive(pad.ry),8689*tuning.dead) : Point{};
+            in.aiming=aimed.x || aimed.y;
+            in.pointer=f.touching || (f.focused && (f.mouseUsed || (lastMouse.x>=0 && (f.mouse.x!=lastMouse.x || f.mouse.y!=lastMouse.y))));
+            in.buttons=buttonsOf(held,up,down,left,right);
+            in.ringX=cursor.positioned ? cursor.at.x : .5f; in.ringY=cursor.positioned ? 1-cursor.at.y : .5f;
+            unsigned buttons=in.buttons;
+            pad_native::Output o;
+            native.focus(*core.native,in,buttons,o);
+            if (o.park) cursor.park({o.parkX,1-o.parkY},f.now);
+            take(buttons,held,up,down,left,right);
+        }
 
         // Which screen the game shows decides what the D-pad and the sticks do; a battle rests the ring on the selected character.
         // The pop-up over an item has no Back of its own: B closes it, and is not also the game's Back.
@@ -410,10 +444,38 @@ public:
         }
         // In a battle the D-pad switches Auto and double speed; it does not also move.
         if (screen==desktop_pad::Battle) up=down=left=right=false;
+        out.walking=game && (state.walking || (scope==CB_FIELD && read(304)));
+        // Native movement (pad-native.h; native_movement=on): the stick, and on the field the D-pad, go to the
+        // game's own pan listener, with no finger. In a real-time battle the stick still steers the battle.
+        if (core.native) {
+            pad_native::Input in;
+            in.ms=uint64_t(f.now*1000); in.connected=connected && game; in.flying=f.flying; in.screen=screen;
+            in.playing=playing; in.otherFinger=f.touching || f.moveKeys; in.walk=out.walking;
+            in.x=left_stick.x; in.y=left_stick.y;
+            in.buttons=buttonsOf(held,up,down,left,right);
+            unsigned buttons=in.buttons;
+            pad_native::Output o;
+            native.move(*core.native,in,buttons,o);
+            take(buttons,held,up,down,left,right);
+            if (o.stickTaken) left_stick={};
+            out.battleStick=o.battleStick;
+        }
         out.stick=left_stick;
         out.up=up; out.down=down; out.left=left; out.right=right;
-        out.walking=game && (state.walking || (scope==CB_FIELD && read(304)));
         return out;
+    }
+    static unsigned buttonsOf(const bool *held,bool up,bool down,bool left,bool right) {
+        using namespace linux_pad;
+        return (held[A]?pad_native::A:0u)|(held[linux_pad::B]?pad_native::B:0u)|(up?pad_native::Up:0u)|
+               (down?pad_native::Down:0u)|(left?pad_native::Left:0u)|(right?pad_native::Right:0u);
+    }
+    // What the game side handled is not also the player's.
+    static void take(unsigned buttons,bool *held,bool &up,bool &down,bool &left,bool &right) {
+        using namespace linux_pad;
+        held[A]=held[A] && (buttons&pad_native::A);
+        held[linux_pad::B]=held[linux_pad::B] && (buttons&pad_native::B);
+        up=up && (buttons&pad_native::Up); down=down && (buttons&pad_native::Down);
+        left=left && (buttons&pad_native::Left); right=right && (buttons&pad_native::Right);
     }
     static short up_positive(short y) { return y==-32768 ? 32767 : short(-y); }
 };

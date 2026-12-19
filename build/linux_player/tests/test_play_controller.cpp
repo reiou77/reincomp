@@ -567,7 +567,59 @@ void customBindings() {
     keys.clear(); requests.clear();
 }
 
+// The native focus and movement (pad-native.h) through the core's game side, as on Windows.
+int focusAnswer=0, focusDirection=-1, focusConfirm=0, moveTaken=1;
+float movedX=0, movedY=0;
+bool nativeMoving=true;
+int nativeFocus(int direction,int confirm,int,const float *,float *out) {
+    focusDirection=direction; focusConfirm=confirm;
+    out[0]=.25f; out[1]=.75f;
+    return focusAnswer;
+}
+int nativeMove(float x,float y,int) { movedX=x; movedY=y; return moveTaken; }
+void native() {
+    using namespace linux_pad;
+    pad_native::Game game;
+    game.focus=nativeFocus; game.move=nativeMove; game.moving=[]{ return nativeMoving; };
+    Rig r;
+    r.c.core.native=&game;
+    shown={}; shown.screen=desktop_pad::Menus;
+    scrolls.clear(); across.clear(); requests.clear();
+    // Menus: the D-pad moves the focus and does not also scroll the list; the ring stands on the control.
+    focusAnswer=1;
+    r.pad.down=true; auto out=r.step();
+    CHECK(focusDirection==2 && scrolls.empty() && out.ringAlpha>0);
+    CHECK(out.ringX==320 && out.ringY==180);  // (.25, .75 from the bottom) in pixels from the top left
+    r.pad.down=false; r.step();
+    // A on the focused control is the game side's: no tap of the ring.
+    focusAnswer=3; r.pad.held[A]=true; out=r.step();
+    CHECK(focusConfirm==1 && !out.tap);
+    r.pad.held[A]=false; focusAnswer=1; r.step();
+    // B on a page: the header's back arrow (4); not also the game's Back, until let go.
+    focusAnswer=4; r.pad.held[B]=true; out=r.step();
+    CHECK(focusConfirm==2 && !out.back);
+    focusAnswer=0; out=r.step(); CHECK(!out.back);
+    r.pad.held[B]=false; r.step();
+    // The field with native movement: the stick goes to the game's pan, no finger; after the hold on connect.
+    shown={}; shown.screen=desktop_pad::Field; focusAnswer=0;
+    r.pad.lx=32000; r.step(); r.step(); out=r.step();
+    CHECK(movedX>.9f && out.stick.x==0 && out.stick.y==0);
+    // The D-pad walks there too, and is no movement key.
+    r.pad.lx=0; r.pad.up=true; out=r.step();
+    CHECK(movedY==1 && !out.up);
+    r.pad.up=false;
+    // A real touch: the stick yields to the finger.
+    r.pad.lx=32000; r.f.touching=true; out=r.step(); CHECK(movedX==0);
+    r.f.touching=false;
+    // The game side did not take the stick: it is the movement finger as before.
+    moveTaken=0; r.step(); r.step(); out=r.step(); CHECK(out.stick.x>.9f);
+    moveTaken=1; r.pad.lx=0;
+    // No native game side: unchanged rules (the other tests).
+    requests.clear(); scrolls.clear(); across.clear(); shown={};
+}
+
 int main() {
+    native();
     customBindings();
     joystick();
     refocus();

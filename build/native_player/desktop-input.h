@@ -1,7 +1,22 @@
 #include "../../game/guest.h"
 #include "../../host/mod_story_input.h"
 #include "control_latch.h"
+#include "pad-native.h"
 namespace desktop_input {
+// The native focus and movement rules every player shares, and the game side's half of them.
+static pad_native::Router padNative;
+static const pad_native::Game &nativeGame(){
+    static const pad_native::Game game=[]{
+        pad_native::Game g;
+        const auto dll=GetModuleHandleW(L"GameAssembly.dll");
+        g.focus=reinterpret_cast<decltype(g.focus)>(GetProcAddress(dll,"DesktopPadFocus"));
+        g.move=reinterpret_cast<decltype(g.move)>(GetProcAddress(dll,"DesktopPadMove"));
+        static auto moving=reinterpret_cast<int(*)()>(GetProcAddress(dll,"DesktopPadMoving"));
+        if(moving)g.moving=[]{return moving()!=0;};
+        return g;
+    }();
+    return game;
+}
 static ControlBindings bindings{};
 static ControlLatch latch;
 // A complete tap can fall between two Win32 polls. Keep only initial down
@@ -208,9 +223,11 @@ static void loadTuning(){
     if(exists==had && (!exists || !CompareFileTime(&info.ftLastWriteTime,&seen)))return;
     had=exists;seen=info.ftLastWriteTime;
     std::string text;
+    // Read it whole: a custom pointer image is one line of tens of kilobytes, and settings written
+    // after it (or appended by hand) would be lost to a fixed-size read.
     if(exists)if(auto file=_wfopen(path.c_str(),L"rb")){
-        char buffer[4096];
-        text.assign(buffer,std::fread(buffer,1,sizeof(buffer),file));
+        char buffer[16384];
+        for(size_t got;(got=std::fread(buffer,1,sizeof(buffer),file))>0;)text.append(buffer,got);
         std::fclose(file);
     }
     float values[6]{1,1,1,1,1,1};
@@ -484,6 +501,28 @@ static bool controller(HWND window,XINPUT_GAMEPAD &result,POINT &swipe,bool &tou
         samples[i].pad=state.Gamepad;
         samples[i].connected=true;
     }
+    // Test only (REINCOMP_VIRTUAL_PAD=file): an XInput pad in slot 0 read from a text file, for checks
+    // where no driver-level virtual pad works. The file holds "lx ly buttons lt rt" (sticks -1..1, up
+    // positive; buttons the XInput mask; triggers 0..1). No file, or "off", is a disconnected pad.
+    static const char *virtualPad=std::getenv("REINCOMP_VIRTUAL_PAD");
+    if(virtualPad && *virtualPad){
+        auto &slot=samples[0];
+        slot={};
+        if(FILE *f=std::fopen(virtualPad,"r")){
+            char line[128]{};
+            if(std::fgets(line,sizeof line,f) && std::strncmp(line,"off",3)){
+                float lx=0,ly=0,lt=0,rt=0;unsigned buttons=0;
+                std::sscanf(line,"%f %f %i %f %f",&lx,&ly,reinterpret_cast<int *>(&buttons),&lt,&rt);
+                auto axis=[](float v){return SHORT(std::fmax(-32768.f,std::fmin(32767.f,std::round(v*32767.f))));};
+                slot.pad.sThumbLX=axis(lx);slot.pad.sThumbLY=axis(ly);
+                slot.pad.wButtons=WORD(buttons);
+                slot.pad.bLeftTrigger=BYTE(std::fmin(255.f,std::fmax(0.f,lt*255)));
+                slot.pad.bRightTrigger=BYTE(std::fmin(255.f,std::fmax(0.f,rt*255)));
+                slot.connected=true;
+            }
+            std::fclose(f);
+        }
+    }
     const int chosen=selector.choose(samples);
     if(chosen<0)return false;
     result=samples[chosen].pad;
@@ -695,6 +734,21 @@ static void advance(){
     bool touchpadClick=false;
     if(!window)desktop_gamepad::pauseTouchpads();
     bool padConnected=tuning.enabled && window && controller(window,pad,swipe,touchpadClick);
+    // Probe (REINCOMP_PAD_MOVE_SCRIPT): a scripted left stick from the game side stands in for a pad.
+    static bool scriptWalk=false;
+    {
+        static const bool scripted=std::getenv("REINCOMP_PAD_MOVE_SCRIPT")!=nullptr;
+        static auto script=reinterpret_cast<int(*)(float *,float *,int *)>(
+            GetProcAddress(GetModuleHandleW(L"GameAssembly.dll"),"DesktopPadScript"));
+        float sx=0,sy=0;int sw=0;
+        scriptWalk=false;
+        if(scripted && script && window && script(&sx,&sy,&sw)){
+            if(!padConnected)pad={};
+            padConnected=true;
+            pad.sThumbLX=SHORT(sx*32767);pad.sThumbLY=SHORT(sy*32767);
+            scriptWalk=sw!=0;
+        }
+    }
     const bool backgroundPad=backgroundInput && padConnected;
     static auto story=reinterpret_cast<bool (*)(const reincomp::stories::Input *)>(
         GetProcAddress(GetModuleHandleW(L"GameAssembly.dll"),"ModStoryInput"));
@@ -896,6 +950,24 @@ static void advance(){
     if(!confirmHeld)confirming=false;
     lastConfirm=confirmHeld;
     if(confirming)pad.wButtons&=~XINPUT_GAMEPAD_A;
+    // Native UI focus (desktop-focus.h, through pad-native.h, as on the other players): on menu screens the
+    // D-pad moves a focus between the game's own controls and A and B press through their own handlers; the
+    // ring marks the focused control. The right stick, the mouse or a touch give A back to the ring.
+    {
+        pad_native::Input in;
+        in.ms=GetTickCount64();in.connected=padConnected;in.covered=dashboard;in.flying=flying;
+        in.screen=screen;in.playing=inBattle;in.aiming=aiming;in.pointer=focused && (mouseAction || realCount);
+        in.buttons=pad.wButtons;in.ringX=controllerCursor.normalized.x;in.ringY=1.f-controllerCursor.normalized.y;
+        unsigned buttons=pad.wButtons;
+        pad_native::Output out;
+        padNative.focus(nativeGame(),in,buttons,out);
+        if(out.park)controllerCursor.park(window,{out.parkX,1.f-out.parkY});
+        if(tracePointer && (buttons!=pad.wButtons || out.park))if(auto log=std::fopen("desktop-input.log","a")){
+            std::fprintf(log,"frame=%d focus taken=%04x at=%.3f,%.3f ring=%d\n",current,unsigned(pad.wButtons&~buttons),out.parkX,out.parkY,int(controllerCursor.showing));
+            std::fclose(log);
+        }
+        pad.wButtons=WORD(buttons);
+    }
     static bool outsidePress=false;
     const bool tapHeld=(pad.wButtons&XINPUT_GAMEPAD_A)!=0;
     if(!tapHeld)outsidePress=false;
@@ -1059,6 +1131,25 @@ static void advance(){
     mouseBackDown=keyboardInput && mouseDown(3);
     mouseBackHeld=backButton && (backWasHeld || mouseBackDown);
     mouseBackUp=keyboardInput && (backWasHeld || mouseBackDown) && mouseUp(3);
+    // Native movement (desktop-move.h, through pad-native.h; native_movement=on or REINCOMP_PAD_MOVE): the
+    // game side moves the character from the stick, as a pan with no touch. What it takes is not also a push
+    // on the movement finger below. In a real-time battle it goes to the battle's pan listener; the battle
+    // still steers from the stick, but no finger is made of it.
+    bool battleStickTaken=false;
+    {
+        pad_native::Input in;
+        in.ms=GetTickCount64();in.connected=padConnected && fieldInput;in.flying=flying;in.screen=screen;
+        in.playing=playing;in.otherFinger=movement.held || realCount;
+        in.walk=walking || heldKey(VK_LSHIFT) || scriptWalk;in.buttons=pad.wButtons;
+        const auto stick=thumb(pad.sThumbLX,pad.sThumbLY,int(XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE*tuning.dead));
+        in.x=stick.x;in.y=stick.y;
+        unsigned buttons=pad.wButtons;
+        pad_native::Output out;
+        padNative.move(nativeGame(),in,buttons,out);
+        battleStickTaken=out.battleStick;
+        if(out.stickTaken)pad.sThumbLX=pad.sThumbLY=0;
+        pad.wButtons=WORD(buttons);
+    }
     if((focused || backgroundPad) && !dashboard){
         // Unity can miss keyboard state when its window is embedded in the launcher.
         // The host can retain focus after Deploy. A focused WebView owns its own keys.
@@ -1082,9 +1173,11 @@ static void advance(){
     auto analog=thumb(pad.sThumbLX,pad.sThumbLY,int(XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE*tuning.dead));
     Point origin{stick.origin_x,h-stick.origin_y};
     const float radius=std::fmin(w,h)*.15f;
-    Point target=stick.active?Point{stick.x,h-stick.y}:Point{origin.x+analog.x*radius,origin.y+analog.y*radius};
-    const bool walkInput=(walking || heldKey(VK_LSHIFT)) && (target.x!=origin.x || target.y!=origin.y);
-    combat.steer(playing ? target.x-origin.x : 0,playing ? target.y-origin.y : 0,walkInput);
+    const Point steerTarget=stick.active?Point{stick.x,h-stick.y}:Point{origin.x+analog.x*radius,origin.y+analog.y*radius};
+    const bool walkInput=(walking || heldKey(VK_LSHIFT) || scriptWalk) && (steerTarget.x!=origin.x || steerTarget.y!=origin.y);
+    combat.steer(playing ? steerTarget.x-origin.x : 0,playing ? steerTarget.y-origin.y : 0,walkInput);
+    if(battleStickTaken && !stick.active)analog={};
+    Point target=stick.active?steerTarget:Point{origin.x+analog.x*radius,origin.y+analog.y*radius};
     if(walkInput){
         // The field measures pans in centimetres. 0.35 cm lies between the
         // gesture dead zone and the first running step, at any window size.

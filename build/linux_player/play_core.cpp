@@ -71,6 +71,10 @@ void *resolve(const char *name) {
 
 // The same API for the Bunker modules outside this file (bunker_events.cpp's roulette).
 void *linuxBunkerResolve(const char *name) { return resolve(name); }
+// The native controller's game side (pad_native.cpp).
+const pad_native::Game *linuxPadNative();
+void linuxPadNativeSettings(const char *text);
+void linuxPadBackground(bool on);
 namespace {
 void state(play_controller::CoreState *out) {
     PadState s{};
@@ -80,6 +84,7 @@ void state(play_controller::CoreState *out) {
 bunker::battle::Scene battleScene;
 void settings(const char *text,float *out) {
     control_hints::refresh(battleScene.view,text);
+    linuxPadNativeSettings(text);
     PadSettings s;
     pad_settings_parse(text,&s);
     bunker_pad_settings(&s);
@@ -96,6 +101,8 @@ play_controller::Core linuxPadCore() {
     core.settings=settings;
     core.walk=bunker_pad_walk;
     core.backs=bunker_pad_host_backs;
+    core.native=linuxPadNative();
+    core.background=linuxPadBackground;
     return core;
 }
 
