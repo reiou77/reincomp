@@ -8,13 +8,27 @@ import {linkPlayer} from "./gnu-link.mjs";
 import {packageExe} from "./package-exe.mjs";
 
 const base=new URL("./",import.meta.url);
-async function get(name) {
-  const res=await fetch(new URL(name,base));
-  if(!res.ok)throw Error("Unable to read "+name+" (HTTP "+res.status+")");
-  return res;
+// A build reads hundreds of megabytes over a dozen or more requests, so one dropped connection (Wi-Fi on a
+// handheld, say) must not end it: a failed request or body is read again, up to four times in all.
+async function get(name,read=res=>res) {
+  for(let attempt=1;;attempt++){
+    try{
+      const res=await fetch(new URL(name,base));
+      if(!res.ok){
+        const error=Error("Unable to read "+name+" (HTTP "+res.status+")");
+        error.permanent=res.status<500 && res.status!==408 && res.status!==429;
+        throw error;
+      }
+      return await read(res);
+    }catch(error){
+      if(error.permanent)throw error;
+      if(attempt===4)throw Error("Unable to download "+name+" after 4 attempts ("+error.message+"). Check the connection and build again.");
+      await new Promise(resolve=>setTimeout(resolve,1000*2**(attempt-1)));
+    }
+  }
 }
 async function checked(name,expected) {
-  const blob=await (await get(name)).blob();
+  const blob=await get(name,res=>res.blob());
   const bytes=new Uint8Array(await crypto.subtle.digest("SHA-256",await blob.arrayBuffer()));
   if(Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("")!==expected)throw Error("Damaged browser kit file "+name);
   return blob;
