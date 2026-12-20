@@ -48,6 +48,31 @@ struct Package {
     }
 };
 
+// Strict UTF-8 for overlay labels. Rejects invalid, truncated and overlong
+// sequences, surrogates and values above U+10FFFF. Also rejects C0 and C1
+// controls, DEL, angle brackets (TextMeshPro rich text), bidirectional
+// controls and zero-width characters. The caller guarantees a terminator.
+inline bool validLabel(const char *text) {
+    auto at=reinterpret_cast<const unsigned char*>(text);
+    while(*at) {
+        uint32_t c=*at++,minimum=0;unsigned extra=0;
+        if(c<0x80){}
+        else if(c>=0xc2 && c<=0xdf){c&=31;minimum=0x80;extra=1;}
+        else if(c>=0xe0 && c<=0xef){c&=15;minimum=0x800;extra=2;}
+        else if(c>=0xf0 && c<=0xf4){c&=7;minimum=0x10000;extra=3;}
+        else return false;
+        while(extra--) {
+            if((*at&0xc0)!=0x80)return false;
+            c=(c<<6)|(*at++&63);
+        }
+        if(c<minimum || c>0x10ffff || (c>=0xd800 && c<=0xdfff))return false;
+        if(c<32 || (c>=0x7f && c<=0x9f) || c=='<' || c=='>')return false;
+        if((c>=0x200b && c<=0x200f) || (c>=0x202a && c<=0x202e) ||
+           (c>=0x2066 && c<=0x2069) || c==0xfeff)return false;
+    }
+    return true;
+}
+
 inline void validate(const Output &out,const Package &pack) {
     verify(out.abi==version && out.count<=maxWidgets && out.animation<=pack.clips.size() &&
            out.costume<=pack.costumes.size() && uint32_t(out.drive)<=uint32_t(Drive::Stop),
@@ -62,7 +87,7 @@ inline void validate(const Output &out,const Package &pack) {
         // TextMeshPro parses rich text by default. Never forward tags, embedded
         // links or unterminated guest strings to the player's UI.
         verify(std::memchr(w.label,0,sizeof w.label)!=nullptr);
-        for(auto p=w.label;*p;++p)verify(*p>=32 && *p<=126 && *p!='<' && *p!='>');
+        verify(validLabel(w.label),"Invalid game overlay label");
     }
 }
 

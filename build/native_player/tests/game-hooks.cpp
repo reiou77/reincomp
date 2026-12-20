@@ -148,6 +148,13 @@ int main(int argc,char **argv) {
     bad=clean;bad.level=77;assert(rejected(bad));
     bad=clean;bad.count=9;assert(rejected(bad));
     bad=clean;bad.count=1;std::strcpy(bad.widgets[0].label,"<link>");assert(rejected(bad));
+    // Labels are strict UTF-8. Bytes are written as literals so the test does not depend on the source encoding.
+    auto label=[&](const char *text){bad=clean;bad.count=1;std::strcpy(bad.widgets[0].label,text);return rejected(bad);};
+    assert(!label("2B") && !label("\xe3\x83\x80\xe3\x83\x83\xe3\x82\xb7\xe3\x83\xa5") && !label("caf\xc3\xa9 \xc3\x91") && !label("\xf0\x9f\x98\x80"));
+    assert(label("\xe3\x83") && label("\xc0\xaf") && label("\xed\xa0\x80") && label("\xf4\x90\x80\x80") && label("\x80"));
+    assert(label("<b>") && label("a>b") && label("\xe2\x80\xae") && label("\xe2\x81\xa6") && label("\xe2\x80\x8b") && label("\xef\xbb\xbf"));
+    assert(label("a\nb") && label("\x7f") && label("\xc2\x85"));
+    bad=clean;bad.count=1;std::memset(bad.widgets[0].label,'a',sizeof bad.widgets[0].label);assert(rejected(bad));
     // Replace the guest with a module that traps only on field(2) while
     // the previous commands are live. Cleanup must still run on that frame.
     r.controls.inactive=false;
