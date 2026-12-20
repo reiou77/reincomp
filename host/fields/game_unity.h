@@ -191,6 +191,16 @@ struct Actor {
         return true;
     }
     bool yes(P method,P owner=nullptr){return u.value<bool>(u.call(method,owner));}
+    // Whether the player role may change hands now: a valid player and no
+    // event or automatic play. Also reads the scene id.
+    bool calm(unsigned &sceneNumber) {
+        u.failed=false;
+        P actors=u.call(state);
+        sceneNumber=u.value<uint32_t>(u.call(scene));
+        bool ok=actors && yes(valid,actors) && !yes(event) && !yes(autoPlay) && !u.failed;
+        u.failed=false;
+        return ok;
+    }
     bool observe(Input &sample,P &actor,P &anchor) {
         P actors=u.call(state);
         if(!actors || !yes(valid,actors) || yes(event) || yes(autoPlay))return false;

@@ -99,7 +99,7 @@ inline void validate(const Output &out,const Package &pack) {
     }
 }
 
-// An RGH1 guest writes the original layout: no speed and no images.
+// An RGH1 guest writes the original layout: no speed, images or swap.
 inline Output upgrade(const v1::Output &old) {
     Output out;
     out.abi=old.abi==v1::version?version:0;
@@ -146,7 +146,7 @@ struct Program {
             constexpr uint32_t known=Movement|Animation|Costume|Overlay|MeshSwap;
             input.capabilities&=known;input.unavailable&=known;
             v1::Output old;
-            ran=field::rein_field_frame(vm.get(),&input,sizeof input,&old,sizeof old);
+            ran=field::rein_field_frame(vm.get(),&input,v1::inputSize,&old,sizeof old);
             if(ran)out=upgrade(old);
         } else ran=field::rein_field_frame(vm.get(),&input,sizeof input,&out,sizeof out);
         verify(ran,"Game hook trapped or exceeded its frame budget");

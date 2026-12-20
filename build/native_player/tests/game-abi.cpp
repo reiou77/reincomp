@@ -3,6 +3,7 @@
 // by build/native_player/external_mods/game.py.
 #include "../../../host/fields/game_vm.h"
 #include <cassert>
+#include <cstddef>
 #include <cstring>
 #include <iostream>
 using namespace reincomp::game;
@@ -60,14 +61,16 @@ int main() {
     size_t header=4+64+8+16*128+8*(4+8*132)+4+maxImages*4;
     assert(header<=16384);
 
-    // An RGH1 frame becomes the current one with no speed and no images.
+    // An RGH1 frame becomes the current one with no speed, images or swap.
+    // An RGH1 guest is given the Input fields before swap and nothing after.
+    static_assert(offsetof(Input,swap)==v1::inputSize && sizeof(Input)==v1::inputSize+8);
     v1::Output before;
     before.drive=Drive::Move;before.x=1;before.level=2;before.animation=0;before.count=1;
     before.widgets[0].button=LB;before.widgets[0].color=0x11223344;
     std::strcpy(before.widgets[0].label,"Hold LB");
     auto after=upgrade(before);
     assert(after.abi==version && after.drive==Drive::Move && after.x==1 && after.level==2 && after.count==1);
-    assert(after.speed==0 && after.widgets[0].image==0 && after.widgets[0].button==LB);
+    assert(after.speed==0 && after.swap==0 && after.widgets[0].image==0 && after.widgets[0].button==LB);
     assert(after.widgets[0].color==0x11223344 && !std::strcmp(after.widgets[0].label,"Hold LB"));
     validate(after,old);
     before.abi=v2::version;

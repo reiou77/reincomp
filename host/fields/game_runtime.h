@@ -1,9 +1,15 @@
 #pragma once
-#include "game_unity.h"
+#include "game_swap.h"
+#include <chrono>
 
 namespace reincomp::game {
 struct Runtime {
+    static double steady() {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
     Actor actor;
+    ActorSwap swap;
+    double (*clock)()=steady;
     Program program;
     Menu menu;
     Controls controls;
@@ -22,6 +28,13 @@ struct Runtime {
     // The caller enters on the Unity thread. Only poll metadata periodically.
     // A broken program stays disabled until its file is replaced or removed.
     bool refresh(const field::Path &dir,const ReincompSceneHost &h) {
+        // A swap left behind by a removed program still needs its late actor
+        // switched off, with or without a program.
+        if(bound && swap.phase==ActorSwap::Phase::Settling) {
+            Bindings guard(h,actor.u);
+            unsigned now=0;actor.calm(now);
+            try {swap.settle(clock(),now);} catch(const std::exception &) {swap.finish(swap.result);}
+        }
         if(retry && dir==source) {--retry;return active();}
         retry=29;
         std::error_code ec;
@@ -31,12 +44,17 @@ struct Runtime {
         if(source==dir && stamp==time)return active();
         source=dir;stamp=time;
         try {
-            if(bound){Bindings guard(h,actor.u);release();}
+            if(bound) {
+                Bindings guard(h,actor.u);
+                try {swap.abandon(clock());} catch(const std::exception &) {swap.finish(SwapState::Failed);}
+                release();
+            }
             pack={};failed=false;
             if(time==std::filesystem::file_time_type{})return false;
             pack=Package::decode(field::readFile(file,512*1024+maxImageTotal+16384));
             if(!bound) {
                 verify(h.api && h.engine && actor.bind(h),"No compatible main-game bindings");
+                swap.bind(actor.u,h);
                 bound=true;
             }
         } catch(const std::exception &e) {
@@ -50,6 +68,14 @@ struct Runtime {
         if(!active())return;
         Bindings guard(h,actor.u);
         try {
+            if(swap.busy()) try {
+                unsigned now=0;
+                bool calm=actor.calm(now) && !blocked;
+                swap.step(clock(),calm,now);
+            } catch(const std::exception &e) {
+                if(h.log)h.log(e.what());
+                swap.finish(SwapState::Failed);
+            }
             Input sample{};
             P controller=nullptr,model=nullptr;
             if(blocked || controls.inactive || controls.width<=0 || controls.height<=0 ||
@@ -64,15 +90,18 @@ struct Runtime {
             }
             sample.animation=actor.animation;sample.costume=actor.costume;
             sample.unavailable=actor.unavailable|menu.unavailable;
+            swap.report(sample);
             controls.sample(sample,program);
             const auto before=program.last;
             const auto &out=program.tick(sample,pack);
             actor.apply(out,before,sample,pack);
+            if(out.swap && out.swap!=before.swap)swap.request(out.swap,sample.scene,clock());
             menu.show(out,scale(controls.width,controls.height),pack,sample.capabilities&Image);
         } catch(const std::exception &e) {
             failed=true;
             if(h.log)h.log(e.what());
             field::unity.failed=false;
+            try {swap.abandon(clock());} catch(const std::exception &) {swap.finish(SwapState::Failed);}
             try {release();} catch(const std::exception &) {if(h.log)h.log("Game hook cleanup failed");}
         }
     }

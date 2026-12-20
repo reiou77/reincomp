@@ -15,9 +15,10 @@ from external_mods import game, read_pack
 from mod_fixtures import pixel
 
 
-def generate(parent, fixture, legacy=False):
-    """legacy builds the guest for the RGH1 frame, as packs made before "abi": 2."""
-    name = ("fixture" if fixture else "field-controls") + ("-v1" if legacy else "")
+def generate(parent, fixture, legacy=False, swap=False):
+    """legacy builds the guest for the RGH1 frame, as packs made before "abi": 2.
+    swap builds the actor swap test guest, which has no actor filter."""
+    name = "swap" if swap else ("fixture" if fixture else "field-controls") + ("-v1" if legacy else "")
     source = parent / name
     source.mkdir()
     program = dict(file="controls.wasm")
@@ -35,7 +36,8 @@ def generate(parent, fixture, legacy=False):
                     "-fno-rtti", "-nostdlib", "-O2", *([] if fixture else ["-DCONTROLS_ONLY"]),
                     *(["-DREINCOMP_GAME_V1"] if legacy else []),
                     "-Wl,--no-entry,--export=field,--export-memory,--max-memory=1048576,--strip-all",
-                    ROOT / "sdk/field/game_example.cpp", "-o", source / program["file"]], check=True)
+                    Path(__file__).with_name("game-swap-guest.cpp") if swap else ROOT / "sdk/field/game_example.cpp",
+                    "-o", source / program["file"]], check=True)
     archive = parent / (name + ".zip")
     print(*mod_pack.build(source, archive), sep="\n", flush=True)
     mod, _, assets = read_pack(source, parent, platform="windows")
@@ -59,6 +61,7 @@ def main():
         if args.vm:
             fixture = generate(work, True)
             legacy = generate(work, True, legacy=True)
+            swap = generate(work, False, swap=True)
             exe = work / ("test.exe" if os.name == "nt" else "test")
             libraries = (["-static", "-lbcrypt", "-lws2_32", "-luserenv", "-lntdll", "-lsynchronization"]
                          if os.name == "nt" else ["-lpthread", "-lm", "-ldl"])
@@ -66,7 +69,7 @@ def main():
                 subprocess.run([os.environ.get("CXX", "g++"), "-std=c++17", "-O1", *defines,
                                 "-I" + str(ROOT / "host"), Path(__file__).with_name("game-hooks.cpp"),
                                 args.vm, *libraries, "-o", exe], check=True)
-                subprocess.run([exe, fixture, sample, legacy], check=True)
+                subprocess.run([exe, fixture, sample, legacy, swap], check=True)
 
 
 if __name__ == "__main__":
