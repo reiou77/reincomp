@@ -31,10 +31,10 @@ struct Runtime {
         if(source==dir && stamp==time)return active();
         source=dir;stamp=time;
         try {
-            if(bound){Bindings guard(h,actor.u);release();}
+            if(bound){Bindings guard(h,actor.u);release();actor.forget();}
             pack={};failed=false;
             if(time==std::filesystem::file_time_type{})return false;
-            pack=Package::decode(field::readFile(file,512*1024+16384));
+            pack=Package::decode(field::readFile(file,512*1024+16384+maxClipBundle));
             if(!bound) {
                 verify(h.api && h.engine && actor.bind(h),"No compatible main-game bindings");
                 bound=true;
@@ -60,6 +60,9 @@ struct Runtime {
             if(actor.controller!=controller || actor.model!=model || actor.sceneId!=sample.scene) {
                 release();
                 actor.attach(controller,model,sample.scene);
+                // Load the pack's clip bundle with the scene rather than on
+                // the first press. It stays loaded until the package changes.
+                actor.openBundle(pack);
                 program.open(pack);
             }
             sample.animation=actor.animation;sample.costume=actor.costume;
@@ -73,7 +76,7 @@ struct Runtime {
             failed=true;
             if(h.log)h.log(e.what());
             field::unity.failed=false;
-            try {release();} catch(const std::exception &) {if(h.log)h.log("Game hook cleanup failed");}
+            try {release();actor.forget();} catch(const std::exception &) {if(h.log)h.log("Game hook cleanup failed");}
         }
     }
 };

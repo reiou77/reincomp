@@ -85,6 +85,17 @@ struct Wardrobe {
     bool applied=false;
 };
 
+// Clips from the pack's own bundle. The host loads the bundle from the
+// installed package's bytes, as field materials are loaded, and keeps it
+// loaded while that package is installed. A map load can unload the bundle or
+// its clips; both are loaded again when next needed. Unload(true) frees them.
+struct PackClips {
+    field::World pins;
+    P bundle=nullptr;
+    std::map<unsigned,P> clips;  // one-based index; null caches a miss
+    bool broken=false;           // this package's bundle does not load here
+};
+
 struct Actor {
     U u{};
     P state=nullptr,valid=nullptr,current=nullptr,scene=nullptr,event=nullptr,autoPlay=nullptr;
@@ -100,6 +111,7 @@ struct Actor {
     std::map<std::string,P> clips,donors,renderers;
     bool indexed=false;
     Wardrobe wardrobe;
+    PackClips own;
     bool moving=false;
     unsigned animation=0,costume=0,unavailable=0,sceneId=0;
     std::string stateName;
@@ -195,6 +207,47 @@ struct Actor {
         }
         return it->second=match?refs.keep(match):nullptr;
     }
+    bool openBundle(const Package &pack) {
+        if(field::alive(own.bundle))return true;
+        if(own.broken || pack.clipBundle.empty() || !clipType)return false;
+        own.pins.close();own.clips.clear();own.bundle=nullptr;
+        try {
+            P data=field::managed({pack.clipBundle.data(),pack.clipBundle.size()});
+#ifdef REINCOMP_HANDHELD_SCENE
+            // Phones keep only the asynchronous loader. Reading assetBundle
+            // completes the request, as for the field material in asset.h.
+            P request=FIELD_ENGINE("AssetBundle::LoadFromMemoryAsync_Internal",P(*)(P,uint32_t))(data,0);
+            P bundle=request?FIELD_ENGINE("AssetBundleCreateRequest::get_assetBundle",P(*)(P))(request):nullptr;
+#else
+            P bundle=FIELD_ENGINE("AssetBundle::LoadFromMemory_Internal",P(*)(P,uint32_t))(data,0);
+#endif
+            if(field::alive(bundle))own.bundle=own.pins.keep(bundle);
+        } catch(const std::exception &) {}
+        u.failed=false;
+        // A bundle Unity refuses (wrong build target, a loaded bundle of the
+        // same name) is not retried until the package changes.
+        own.broken=!own.bundle;
+        return !own.broken;
+    }
+    P packClip(unsigned index,const Package &pack) {
+        if(!openBundle(pack))return nullptr;
+        auto [it,fresh]=own.clips.emplace(index,nullptr);
+        if(!fresh && (!it->second || field::alive(it->second)))return it->second;
+        P clip=nullptr;
+        try {
+            clip=FIELD_ENGINE("AssetBundle::LoadAsset_Internal",P(*)(P,P,P))(own.bundle,
+                u.string_new(pack.clips.at(index-1).name.c_str()),u.type(clipType));
+        } catch(const std::exception &) {}
+        return it->second=field::alive(clip)?own.pins.keep(clip):nullptr;
+    }
+    // The package changed or was removed. Call after clear().
+    void forget() {
+        if(field::alive(own.bundle)) {
+            try {FIELD_ENGINE("AssetBundle::Unload",void(*)(P,uint8_t))(own.bundle,1);}
+            catch(const std::exception &) {}
+        }
+        own.pins.close();own.clips.clear();own.bundle=nullptr;own.broken=false;
+    }
     void undoClip() {
         if(animation && field::alive(model)) {
             if(!stateName.empty())u.call(reset,controller,{u.string_new(stateName.c_str())});
@@ -207,7 +260,7 @@ struct Actor {
         if(!index)return true;
         const auto &spec=pack.clips.at(index-1);
         if(spec.state.empty()?(!once||!stopSlot||!inSlot||yes(inSlot,controller)):(!replace||!reset))return false;
-        P clip=loaded(clipType,spec.name,false);
+        P clip=spec.pack?packClip(index,pack):loaded(clipType,spec.name,false);
         if(!clip)return false;
         stateName=spec.state;animation=index;
         if(stateName.empty()) {

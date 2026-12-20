@@ -167,6 +167,68 @@ class SharedPacks(unittest.TestCase):
             with self.subTest(spec=data), self.assertRaises(ValueError):
                 mods.parse(json.dumps(manifest("invalid", gameProgram=data)), "android")
 
+    def test_game_program_pack_clips(self):
+        program = bytes.fromhex("0061736d01000000 01060160017f017f 03020100 050401010110 "
+                                "071202066d656d6f72790200056669656c640000 0a0601040020000b")
+        clips = {p: phone_bundle(mods.bundles.TARGETS[p], p.encode())[0] for p in MOBILE}
+        clips["windows"] = b"UnityFS\0windows clips"  # Linux has none: its pack clips stay unavailable
+        controls = dict(file="controls.wasm", actor="hero",
+                        animations=[dict(clip="wave", state="idle"), dict(clip="dash", pack=True)],
+                        clipBundle={p: p + "-clips.bundle" for p in clips})
+        spec = manifest("clips", gameProgram=controls)
+        media = {p + "-clips.bundle": data for p, data in clips.items()}
+        path = self.root / "clips.zip"
+        self.assertEqual(len(mod_pack.build(self.source(spec, **{"controls.wasm": program}, **media), path)), 4)
+        target = self.root / "game-v1.bin"
+        head = struct.pack("<4s64sII64s64s64s64s", b"RGH1", b"hero", 2, 0, b"wave", b"idle", b"dash", b"")
+        for platform in PLATFORMS:
+            with self.subTest(platform=platform):
+                client, tools = self.player(platform)
+                self.assertEqual(client.post(BASE+"/import", files={"file": (path.name, path.read_bytes())}).json(),
+                                 {"id": "clips"})
+                item, = client.get(BASE+"/library").json()["mods"]
+                row = dict(id=item["id"], digest=item["digest"], enabled=True, values={})
+                self.assertEqual(client.post(BASE+"/apply", json=[row]).status_code, 200)
+                record, = mods.state(tools)["active"]
+                game = record["gameProgram"]
+                # Only this player's bundle is kept, and only pack clips carry the flag.
+                self.assertEqual(game.get("clipBundle"), {platform: platform + "-clips.bundle"} if platform in clips else None)
+                self.assertEqual([a.get("pack") for a in game["animations"]], [None, True])
+                data = clips.get(platform, b"")
+                self.assertEqual(target.read_bytes(),
+                                 head + b"RGHB\0\1" + struct.pack("<I", len(data)) + data + program)
+                row["enabled"] = False
+                self.assertEqual(client.post(BASE+"/apply", json=[row]).status_code, 200)
+                self.assertFalse(target.exists())
+
+    def test_game_program_pack_clip_refusals(self):
+        def program(**fields):
+            return dict(file="a.wasm", actor="hero", **fields)
+        dash = dict(clip="dash", pack=True)
+        for data in (program(animations=[dash]),
+                     program(animations=[dict(clip="wave")], clipBundle={"android": "a.bundle"}),
+                     program(animations=[dash], clipBundle={"android": "a.zip"}),
+                     program(animations=[dash], clipBundle={"psp": "a.bundle"}),
+                     program(animations=[dict(clip="dash", pack=1)], clipBundle={"android": "a.bundle"})):
+            with self.subTest(spec=data), self.assertRaises(ValueError):
+                mods.parse(json.dumps(manifest("invalid", gameProgram=data)), "android")
+        wasm = bytes.fromhex("0061736d01000000")
+        ios, _ = phone_bundle(mods.bundles.TARGETS["ios"])
+        for platform, data, message in (("android", ios, "not built for android"),
+                                        ("windows", b"not a bundle", "not a UnityFS desktop bundle")):
+            with self.subTest(platform=platform):
+                client, _ = self.player(platform)
+                spec = manifest("refused", gameProgram=program(animations=[dash], clipBundle={platform: "a.bundle"}))
+                result = client.post(BASE+"/import", files={"file": ("a.zip", archive(spec, {"a.wasm": wasm, "a.bundle": data}))})
+                self.assertEqual(result.status_code, 400)
+                self.assertRegex(result.json()["detail"], message)
+        (self.root / "big.bundle").write_bytes(b"UnityFS\0" + bytes(mods.game.MAX_CLIP_BUNDLE))
+        (self.root / "a.wasm").write_bytes(wasm)
+        row = dict(gameProgram=program(animations=[dash], clipBundle={"ios": "c.bundle"}),
+                   assets={"a.wasm": "a.wasm", "c.bundle": "big.bundle"})
+        with self.assertRaisesRegex(ValueError, "at most 16 MiB"):
+            mods.game.encode([row], self.root)
+
     def test_menu_toggle_and_text_substitution(self):
         path = self.root / "test.zip"
         source = self.source(manifest("toggle", options={

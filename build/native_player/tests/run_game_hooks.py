@@ -20,8 +20,12 @@ def generate(parent, fixture):
     source.mkdir()
     program = dict(file="controls.wasm")
     if fixture:
-        program.update(actor="hero", animations=[dict(clip="wave", state="idle")],
-                       costumes=[dict(parts=[dict(source="body", target="coat")])])
+        # The second clip comes from the pack's own bundle, here for the Windows encode below.
+        program.update(actor="hero", animations=[dict(clip="wave", state="idle"),
+                                                 dict(clip="dash", state="run", pack=True)],
+                       costumes=[dict(parts=[dict(source="body", target="coat")])],
+                       clipBundle=dict(windows="clips.bundle"))
+        (source / "clips.bundle").write_bytes(b"UnityFS\0test clips")
     spec = dict(api=1, id=name, name="Field controls", author="Bunker", version="1", gameProgram=program)
     (source / "mod.json").write_text(json.dumps(spec), encoding="utf-8")
     subprocess.run(["clang++", "--target=wasm32", "-std=c++17", "-ffreestanding", "-fno-exceptions",

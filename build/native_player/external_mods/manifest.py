@@ -361,6 +361,12 @@ class Manifest(Model):
                 raise ValueError("Use a separate main game program")
             files.add(program)
             result[program] = program
+            if any(a.pack for a in self.gameProgram.animations) and not self.gameProgram.clipBundle:
+                raise ValueError('Animations with "pack": true need a clipBundle')
+            for target, path in self.gameProgram.clipBundle.items():
+                files.add(filename(path, (".bundle",)))
+                if platform == target:
+                    result[path] = path
         if self.cameraProgram is not None:
             if not self.camera:
                 raise ValueError("A cameraProgram needs a follow camera profile")
@@ -430,7 +436,15 @@ class Manifest(Model):
             patches.append(row)
         extended = {}
         if self.gameProgram:
-            extended["gameProgram"] = self.gameProgram.dict()
+            program = self.gameProgram.dict()
+            # Records of packs without pack clips keep their earlier shape.
+            for animation in program["animations"]:
+                if not animation["pack"]:
+                    del animation["pack"]
+            clips = program.pop("clipBundle")
+            if platform in clips:
+                program["clipBundle"] = {platform: clips[platform]}
+            extended["gameProgram"] = program
         if self.cameraProgram:
             extended["cameraProgram"] = self.cameraProgram
         menu = [m.dict(exclude=({"slot"} if m.slot == "both" else set()) |
