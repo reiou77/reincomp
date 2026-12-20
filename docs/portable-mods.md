@@ -58,7 +58,8 @@ For example, use a 1920 × 1080 background and a 960 × 540 phone version. Both 
 | Stories, choices, character portraits, music, walking scenes and per-mod options | All four supported player builds |
 | [Gameplay settings, challenge rewards, item conversions and TRAIL camera profiles](external-gameplay.md) | Updated local Windows, Linux, Android and iOS players with the matching manager, server and native modules |
 | Quest, event, character and other table edits | Players with matching game data, IDs and required assets |
-| Native plugins and UnityFS bundle replacements | Compatible Windows or Linux builds named by the pack |
+| Native plugins | Compatible Windows or Linux builds named by the pack |
+| [UnityFS bundle replacements](external-mods.md#replacing-unity-assets) | Each player the pack supplies bundles for: Windows and Linux take converted desktop bundles, Android and iOS take bundles built for that phone platform |
 | [Custom 3D field with its own logic](portable-fields.md) | Local players with the shared `field-v1` interface and compatible game data |
 
 By default each patch applies everywhere. Add `"platforms": ["android", "ios"]` to a patch to target only those players. Use the same identifiers for shared quests and progress. Keep platform differences limited to the records that need them.

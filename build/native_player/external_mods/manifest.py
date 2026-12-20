@@ -3,9 +3,9 @@ import re
 import sys
 from typing import Literal, Union, get_args
 
-from pydantic.v1 import StrictBool, StrictFloat, StrictInt, StrictStr, conint, constr, root_validator
+from pydantic.v1 import StrictBool, StrictFloat, StrictInt, StrictStr, conint, constr, root_validator, validator
 
-from . import effects, encounters as chapter_format, fields as field_format
+from . import bundles as bundle_format, effects, encounters as chapter_format, fields as field_format
 from .game import GameProgram
 from .workshop import Campaign, Id, Label, Level, Model, Tactic, Technique, Text, Timer, Widget
 
@@ -230,11 +230,22 @@ class Manifest(Model):
     stage: Union[field_format.Stage, field_format.Legacy, None] = None
     variants: dict[Platform, dict[StrictStr, StrictStr]] = {}
     native: dict[Literal["windows", "linux"], str] = {}
-    bundles: dict[Literal["windows", "linux"], dict[constr(regex=r"^[a-f0-9]{64}\Z"), Label]] = {}
+    # Desktop keys are converted source bundle digests. Phone keys are the game's asset paths.
+    bundles: dict[Platform, dict[StrictStr, Label]] = {}
 
     @root_validator(pre=True)
     def link_encounters(cls, fields):
         return chapter_format.link(fields)
+
+    @validator("bundles")
+    def bundle_keys(cls, value):
+        for target, bundles in value.items():
+            for key in bundles:
+                if target in MOBILE:
+                    bundle_format.asset_path(key)
+                elif not re.fullmatch(r"[a-f0-9]{64}", key):
+                    raise ValueError(f"Invalid source bundle digest {key}")
+        return value
 
     def resources(self, platform=PLATFORM):
         """Map logical names to files in the ZIP, including this player's media variants."""

@@ -2,7 +2,7 @@
 
 Open **Bunker → Pod Programs → External Mods** in a local build with mod support. On desktop, press **Ctrl+B** to open Bunker. The cube icon in the **Mods** toolbar opens the same manager. ZIP installation is local. The optional [multiplayer mode](portable-mods.md#multiplayer-servers) shows host-published packs and personal settings in Pod Programs.
 
-Windows, Linux, Android and iOS share [one ZIP format](portable-mods.md). Mobile builds need the [mobile integration](portable-mods.md#building-the-mobile-players). The same pack can add in-game stories, images, music, options and table edits. Native plugins and user-supplied Unity bundle replacements require a compatible desktop player. [Portable 3D quests](portable-fields.md) include their own field program and assets in the ZIP.
+Windows, Linux, Android and iOS share [one ZIP format](portable-mods.md). Mobile builds need the [mobile integration](portable-mods.md#building-the-mobile-players). The same pack can add in-game stories, images, music, options and table edits. Native plugins require a compatible desktop player. Unity bundle replacements are declared per player, as described in [Replacing Unity assets](#replacing-unity-assets). [Portable 3D quests](portable-fields.md) include their own field program and assets in the ZIP.
 
 See [Gameplay packs and camera profiles](external-gameplay.md) for 27 configurable settings, item conversions, challenge rewards, numeric table edits and a third-person camera. These require a player built with the gameplay extensions.
 
@@ -152,6 +152,19 @@ Supply desktop UnityFS bundles built for the target player and its Unity version
 ```
 
 Replace the example digest. Use the first 64 characters of the converted bundle cache filename, before the CRC. Windows uses `data/desktop-bundles-v2` and its verified stream indexes. Linux uses `$XDG_CACHE_HOME/reincomp/linux-bundles-v1` or `~/.cache/reincomp/linux-bundles-v1`. Preserve asset names, types and references expected by the caller. Replacements can supply art, models, audio and UI prefabs loaded through the desktop bundle path. Loose audio files belong to the story player. The cache and imported files stay intact.
+
+Android and iOS players, including the Mac running the iOS app, take `bundles.android` and `bundles.ios`. Each maps the game's own asset path, as its `list.bin` names it with `)` between parts (for example `ui)costume)ch008001)ch008001_full`), to a local `.bundle` file. Supply an unmasked UnityFS bundle built for that phone platform, with uncompressed or LZ4 blocks. The importer refuses a bundle built for the other platform. When you apply, the phone looks up the path in its own game files, masks the bundle as the game's files are, and lets the local server list it with its size, md5 and CRC. The game downloads it the next time it starts or returns to its title screen. Disabling the pack brings the original back the same way.
+
+```json
+{
+  "bundles": {
+    "android": {"ui)costume)ch008001)ch008001_full": "costume-android.bundle"},
+    "ios": {"ui)costume)ch008001)ch008001_full": "costume-ios.bundle"}
+  }
+}
+```
+
+A pack with any `bundles` entry needs one for each player that imports it, so list all four platforms for a pack that runs everywhere. The last enabled pack that replaces a path wins. Bundle replacements are not shared to other devices in multiplayer.
 
 ## Native plugins
 

@@ -11,6 +11,7 @@ import types
 import unittest
 from unittest.mock import patch
 import zipfile
+import zlib
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -60,6 +61,40 @@ def field_files(manifest):
             templates[platform]["room"]["sha256"] = hashlib.sha256(room).hexdigest()
     files[stage["file"]] = data
     return files, templates
+
+
+COSTUME = "ui)costume)ch008001)ch008001_full"
+
+
+def phone_bundle(target, payload=b"", kind=0):
+    """An unmasked UnityFS bundle with one serialized file (format 21) built for
+    Unity build target `target`, its block stored (0), LZ4 (2) or LZMA (1)."""
+    data = (struct.pack(">IIII", 0, 0, 21, 0) + bytes(4) + b"2019.4.9f1\0" +
+            struct.pack("<I", target) + bytes(32) + payload)
+    block = data
+    if kind == 2:
+        import lz4.block
+        block = lz4.block.compress(data, store_size=False)
+    info = (bytes(16) + struct.pack(">IIIH", 1, len(data), len(block), kind) +
+            struct.pack(">IQQI", 1, 0, len(data), 4) + b"CAB-test\0")
+    head = (b"UnityFS\0" + struct.pack(">I", 6) + b"5.x.x\0" + b"2019.4.9f1\0" +
+            struct.pack(">QIII", 0, len(info), len(info), 0))
+    return head + info + block, zlib.crc32(data)
+
+
+def unmask(raw, path):
+    key = mods.bundles.mask(path)
+    out = bytearray(raw)
+    for i in range(1, min(256, len(out))):
+        out[i] ^= key[i % len(key)]
+    out[0] = ord("U")
+    return bytes(out)
+
+
+def catalog_row(path, key):
+    def field(tag, value):
+        return bytes([tag * 8 + 2, len(value)]) + value
+    return field(2, field(3, path.encode()) + field(11, key.encode()))
 
 
 class SharedPacks(unittest.TestCase):
@@ -506,6 +541,134 @@ class SharedPacks(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "event map changed"):
                     mods.stages.prepare(tools, platform, [active], [])
                 self.assertEqual(listing.read_bytes(), field(2, record))
+
+    def phone_files(self):
+        """The phone's asset root and one list.bin per platform naming COSTUME."""
+        assets = self.root/"assets"
+        config = types.SimpleNamespace(GAME_DB_PATH=self.root/"game.db", DATA_DIR=self.root, ASSETS_DIR=assets,
+                                       REVISIONS_DIR=assets/"revisions",
+                                       find_master_data_bin=lambda: assets/"20240404193219.bin.e")
+        self.enterContext(patch.dict(sys.modules, web=types.SimpleNamespace(config=config)))
+        lists = {}
+        for platform in MOBILE:
+            folder = config.REVISIONS_DIR/"0"/("ios" if platform == "ios" else "")
+            folder.mkdir(parents=True, exist_ok=True)
+            lists[platform] = folder/"list.bin"
+            lists[platform].write_bytes(catalog_row("ui)other", "other") + catalog_row(COSTUME, platform + "_costume"))
+        return assets, lists
+
+    def test_phone_bundle_replacements(self):
+        bundles = {p: phone_bundle(mods.bundles.TARGETS[p], p.encode()) for p in MOBILE}
+        desktop = {p: b"UnityFS\0" + p.encode() for p in ("windows", "linux")}
+        spec = manifest("costume", bundles={"windows": {"a"*64: "windows.bundle"}, "linux": {"a"*64: "linux.bundle"},
+                                            "android": {COSTUME: "android.bundle"}, "ios": {COSTUME: "ios.bundle"}})
+        media = {p + ".bundle": data for p, data in desktop.items()}
+        media.update({p + ".bundle": data for p, (data, _) in bundles.items()})
+        path = self.root/"costume.zip"
+        self.assertEqual(len(mod_pack.build(self.source(spec, **media), path)), 4)
+        assets, lists = self.phone_files()
+        for platform in PLATFORMS:
+            with self.subTest(platform=platform):
+                client, tools = self.player(platform)
+                self.assertEqual(client.post(BASE+"/import", files={"file": (path.name, path.read_bytes())}).json(),
+                                 {"id": "costume"})
+                item, = client.get(BASE+"/library").json()["mods"]
+                row = dict(id=item["id"], digest=item["digest"], enabled=True, values={})
+                self.assertEqual(client.post(BASE+"/apply", json=[row]).status_code, 200)
+                record, = mods.state(tools)["active"]
+                scenes = assets.parent/"external-mod-scenes"/platform
+                if platform not in MOBILE:
+                    # The desktop record is the one the launcher has always read.
+                    self.assertEqual(record["bundles"], {"a"*64: hashlib.sha256(desktop[platform]).hexdigest() + ".bundle"})
+                    self.assertFalse(scenes.exists())
+                    continue
+                plain, crc = bundles[platform]
+                self.assertEqual(record["bundles"], {COSTUME: hashlib.sha256(plain).hexdigest() + ".bundle"})
+                slot, = json.loads((scenes/"enabled.json").read_bytes())["enabled"]
+                self.assertRegex(slot, r"^scene-[0-9a-f]{32}\Z")  # the server's external-mod-scenes fallback
+                pack = json.loads((scenes/(slot + "." + platform)/"pack.json").read_bytes())
+                key = platform + "_costume"
+                served = (scenes/(slot + "." + platform)/"bundles"/(key + ".assetbundle")).read_bytes()
+                self.assertEqual((pack["id"], pack["platform"], pack["list_md5"]),
+                                 (slot, platform, hashlib.md5(lists[platform].read_bytes()).hexdigest()))
+                self.assertEqual(pack["bundles"], {key: dict(path=COSTUME, size=len(plain), crc=crc,
+                                                             md5=hashlib.md5(served).hexdigest())})
+                self.assertEqual(served[0], 0x31)
+                self.assertNotEqual(served, plain)
+                self.assertEqual(unmask(served, COSTUME), plain)
+                self.assertEqual(client.post(BASE+"/apply", json=[row]).status_code, 200)
+                self.assertEqual(json.loads((scenes/"enabled.json").read_bytes())["enabled"], [slot])
+                row["enabled"] = False
+                self.assertEqual(client.post(BASE+"/apply", json=[row]).status_code, 200)
+                self.assertEqual(json.loads((scenes/"enabled.json").read_bytes())["enabled"], [])
+
+    def test_phone_bundle_refusals(self):
+        _, lists = self.phone_files()
+        client, _ = self.player("android")
+        good, _ = phone_bundle(mods.bundles.TARGETS["android"])
+        ios, _ = phone_bundle(mods.bundles.TARGETS["ios"])
+        lzma, _ = phone_bundle(mods.bundles.TARGETS["android"], kind=1)
+        masked = bytes([0x31]) + good[1:]
+        for data, message in ((ios, "not built for android"), (masked, "not an unmasked UnityFS"),
+                              (lzma, "compression 1"), (good[:60], "truncated|damaged")):
+            with self.subTest(message=message):
+                spec = manifest("refused", bundles={"android": {COSTUME: "a.bundle"}})
+                result = client.post(BASE+"/import", files={"file": ("a.zip", archive(spec, {"a.bundle": data}))})
+                self.assertEqual(result.status_code, 400)
+                self.assertRegex(result.json()["detail"], message)
+        for bundles in ({"android": {"ui/costume": "a.bundle"}}, {"android": {"../a": "a.bundle"}},
+                        {"windows": {COSTUME: "a.bundle"}}, {"ios": {COSTUME: "a.bundle"}}):
+            with self.subTest(bundles=bundles), self.assertRaises(ValueError):
+                mods.parse(json.dumps(manifest("refused", bundles=bundles)), "android")
+        spec = manifest("absent", bundles={"android": {"ui)absent": "a.bundle"}})
+        self.assertEqual(client.post(BASE+"/import", files={"file": ("a.zip", archive(spec, {"a.bundle": good}))}).status_code, 200)
+        item, = client.get(BASE+"/library").json()["mods"]
+        result = client.post(BASE+"/apply", json=[dict(id=item["id"], digest=item["digest"], enabled=True, values={})])
+        self.assertEqual(result.status_code, 400)
+        self.assertIn("ui)absent", result.json()["detail"])
+
+    def test_phone_bundle_lz4_crc(self):
+        try:
+            import lz4.block  # noqa: F401  (present in the Android and iOS Python)
+        except ImportError:
+            self.skipTest("lz4 is not installed")
+        data, crc = phone_bundle(mods.bundles.TARGETS["ios"], bytes(range(256)) * 64, kind=2)
+        self.assertLess(len(data), 64 * 256)
+        self.assertEqual(mods.bundles.read(io.BytesIO(data), "ios", "a.bundle"), crc)
+        with self.assertRaisesRegex(ValueError, "damaged LZ4"):
+            mods.bundles.read(io.BytesIO(data[:-8] + bytes(8)), "ios", "a.bundle")
+
+    def test_phone_fields_and_bundles_share_enabled(self):
+        _, lists = self.phone_files()
+        mod = mods.parse(json.dumps(field_spec()), "android")
+        field = mod.resolve(mod.settings({}), "android")
+        mod.stage.bind(mod, field)
+        field["assets"] = {mod.stage.file: "1"*64+".stage", mod.stage.program: "2"*64+".wasm"}
+        profile = mods.stages.templates()
+        room = profile["android"]["room"]
+        _, tools = self.player("android")
+        cache = tools/"external-files"
+        cache.mkdir()
+        data = b"android map"
+        room["sha256"] = hashlib.sha256(data).hexdigest()
+        (cache/(room["sha256"] + ".map")).write_bytes(data)
+        plain, _ = phone_bundle(mods.bundles.TARGETS["android"])
+        (cache/("3"*64 + ".bundle")).write_bytes(plain)
+        lists["android"].write_bytes(lists["android"].read_bytes() + catalog_row(room["path"], "room_slot"))
+        costume = dict(id="costume", name="Costume", bundles={COSTUME: "3"*64 + ".bundle"})
+        self.enterContext(patch.object(mods.stages, "templates", return_value=profile))
+        enabled = self.root/"external-mod-scenes"/"android"/"enabled.json"
+        changes = dict(mods.stages.prepare(tools, "android", [field, costume], []))
+        rooms, bundles = json.loads(changes[enabled])["enabled"]
+        self.assertEqual(changes[tools/mods.stages.INDEX], mods.stages.index([field]))
+        self.assertIn("room_slot", json.loads((enabled.parent/(rooms + ".android")/"pack.json").read_bytes())["bundles"])
+        self.assertIn("android_costume", json.loads((enabled.parent/(bundles + ".android")/"pack.json").read_bytes())["bundles"])
+        # Turning the bundle pack off keeps the field's room, and the reverse.
+        self.assertEqual(json.loads(dict(mods.stages.prepare(tools, "android", [field], [field, costume]))[enabled]),
+                         dict(format=1, enabled=[rooms]))
+        only = dict(mods.stages.prepare(tools, "android", [costume], [costume]))
+        self.assertEqual(json.loads(only[enabled])["enabled"], [bundles])
+        self.assertNotIn(tools/mods.stages.INDEX, only)
 
     def test_scene_indexes_rollback_together(self):
         book = self.root/"external-scenes.bin"

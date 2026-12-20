@@ -11,7 +11,7 @@ import time
 import zipfile
 
 from .manifest import Manifest, MOBILE, PLATFORM
-from . import effects, fields, game, stages, stories, tables, updates, workshop
+from . import bundles, effects, fields, game, stages, stories, tables, updates, workshop
 
 ROOT = Path(__file__).parent
 MAX_MANIFEST = 1024 * 1024
@@ -76,7 +76,10 @@ def read_pack(folder, stage=None, *, platform=PLATFORM, existing=False):
                 if pixels > 4 * 1024 * 1024:
                     raise ValueError("Total model textures exceed four megapixels")
                 stream.seek(0)
-            if name.lower().endswith(".bundle"):
+            if name.lower().endswith(".bundle") and platform in MOBILE:
+                bundles.read(stream, platform, name)
+                stream.seek(0)
+            elif name.lower().endswith(".bundle"):
                 if stream.read(8) != b"UnityFS\0":
                     raise ValueError(f"{name} is not a UnityFS desktop bundle")
                 stream.seek(0)

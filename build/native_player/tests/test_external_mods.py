@@ -136,6 +136,9 @@ class Library(unittest.TestCase):
             self.assertEqual(self.pack(scenes={"intro":{"text":"X","music":bad}}).status_code,400)
         self.assertEqual(self.pack(menu=[{"scene":"missing", "title":"Absent"}]).status_code,400)
         source = "a"*64
+        # Desktop keys stay converted source digests. Game asset paths are for phone players.
+        self.assertEqual(self.pack(files={"art.bundle":b"UnityFS\0fake"},
+                                   bundles={mods.PLATFORM:{"ui)art":"art.bundle"}}).status_code,400)
         result = self.pack(files={"audio.wav":b"audio","art.bundle":b"UnityFS\0fake"},
                            scenes={"intro":{"text":"X","music":"audio.wav"}},
                            bundles={mods.PLATFORM:{source:"art.bundle"}})
