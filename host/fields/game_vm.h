@@ -29,7 +29,7 @@ struct Package {
         };
         Package p;
         p.actor=name(true);
-        auto animations=b.number(16),outfits=b.number(8);
+        auto animations=b.number(64),outfits=b.number(8);
         verify(!p.actor.empty() || (!animations && !outfits));
         for(unsigned i=0;i<animations;i++)p.clips.push_back({name(),name(true)});
         for(unsigned i=0;i<outfits;i++) {

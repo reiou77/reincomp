@@ -28,7 +28,7 @@ class Costume(Model):
 class GameProgram(Model):
     file: Name
     actor: Name | None = None
-    animations: conlist(Animation, max_items=16) = []
+    animations: conlist(Animation, max_items=64) = []
     costumes: conlist(Costume, max_items=8) = []
 
     @root_validator(skip_on_failure=True)

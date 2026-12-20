@@ -127,10 +127,29 @@ class SharedPacks(unittest.TestCase):
     def test_game_program_requires_a_bounded_allowlist(self):
         for data in (dict(file="../bad.wasm"), dict(file="native.dll"),
                      dict(file="a.wasm", animations=[dict(clip="wave")]),
-                     dict(file="a.wasm", actor="hero", animations=[dict(clip="wave")]*17),
+                     dict(file="a.wasm", actor="hero", animations=[dict(clip="wave")]*65),
                      dict(file="a.wasm", actor="hero", costumes=[dict(parts=[dict(source="a", target="a")])])):
             with self.subTest(spec=data), self.assertRaises(ValueError):
                 mods.parse(json.dumps(manifest("invalid", gameProgram=data)), "android")
+
+    def test_game_program_clip_limit(self):
+        from external_mods import game
+        program = bytes.fromhex("0061736d01000000 01060160017f017f 03020100 050401010110 "
+                                "071202066d656d6f72790200056669656c640000 0a0601040020000b")
+        for count in (17, 64):
+            with self.subTest(count=count):
+                clips = [dict(clip="clip%d" % i, state="state%d" % i) for i in range(count)]
+                data = dict(file="a.wasm", actor="hero", animations=clips)
+                parsed = mods.parse(json.dumps(manifest("many", gameProgram=data)), "android")
+                self.assertEqual(len(parsed.gameProgram.animations), count)
+                (self.root / "a.wasm").write_bytes(program)
+                active = [dict(gameProgram=data, assets={"a.wasm": "a.wasm"})]
+                encoded = game.encode(active, self.root)
+                self.assertEqual(struct.unpack_from("<4s64sII", encoded)[2], count)
+                self.assertEqual(len(encoded), 76 + 128 * count + len(program))
+        data = dict(file="a.wasm", actor="hero", animations=[dict(clip="wave")] * 65)
+        with self.assertRaises(ValueError):
+            mods.parse(json.dumps(manifest("many", gameProgram=data)), "android")
 
     def test_menu_toggle_and_text_substitution(self):
         path = self.root / "test.zip"
