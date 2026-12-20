@@ -2,6 +2,7 @@
 // Compile sdk/field/game_example.cpp to WebAssembly, pass the packaged bin.
 #include "../../../host/fields/game_runtime.h"
 #include <cassert>
+#include <deque>
 #include <iostream>
 using namespace reincomp::game;
 namespace {
@@ -24,8 +25,31 @@ V vectorValue{};
 int moveLevel=2,speeds=0,resets=0,order=0,movedAt=0,spedAt=0,textures=0,decoded=0;
 float speed=0;
 bool decodes=true;
+// The game's HUD. The Mama button has no CanvasGroup, so it is its own part.
+// The access button has the game's group, so its children are the parts,
+// except a child that has a group of its own.
+using reincomp::field::V2;
+struct Owner {uintptr_t reserved[2]{},native=1;P go;};
+Node mamaClass,accessClass,groupClass,canvasClass,canvas;
+Node mamaButton,accessButton,accessIcon,accessFrame,accessGlow,gameGroup;
+Owner mamaOwner{{},1,&mamaButton},accessOwner{{},1,&accessButton};
+Array mamaOwners{{},1,&mamaOwner},accessOwners{{},1,&accessOwner},noHud{{},0,nullptr};
+std::map<P,V2> positions;
+std::map<P,P> ours;          // GameObject -> the host's CanvasGroup
+std::deque<Node> groups;
+std::map<P,float> alphas;std::map<P,bool> blocking;
+int placed=0,searches=0,destroyed=0;
+bool hudPresent=true;
+struct Box{float x,y,width,height;} canvasRect{0,0,1600,720};
 P invoke(P method,P self,P *args,P *) {
     std::string m=static_cast<const char *>(method);
+    if(m=="get_anchoredPosition")return &positions[self];
+    if(m=="set_anchoredPosition"){positions[self]=*static_cast<V2*>(args[0]);++placed;}
+    if(m=="GetComponentInParent"){assert(args[0]==&canvasClass);return &canvas;}
+    if(m=="get_rootCanvas" || m=="get_transform"){assert(self==&canvas);return &canvas;}
+    if(m=="get_rect"){assert(self==&canvas);return &canvasRect;}
+    if(m=="set_alpha")alphas[self]=*static_cast<float*>(args[0]);
+    if(m=="set_blocksRaycasts")blocking[self]=*static_cast<bool*>(args[0]);
     if(m=="get_StateActor" || m=="get_Accessor" || m=="get_Input")return &shell;
     if(m=="get_IsValidCurrentUserActor"||m=="get_IsInitialized")return &enabled;
     if(m=="get_IsInPlayEvent"||m=="IsAutoPlaying")return &disabled;
@@ -65,21 +89,34 @@ P engine(const char *raw) {
 #define FN(key,fn) if(n=="UnityEngine." key)return reinterpret_cast<P>(+fn)
     FN("Component::get_gameObject",[](P p)->P{return p;});
     FN("GameObject::get_activeInHierarchy",[](P)->uint8_t{return 1;});
-    FN("GameObject::GetComponent",[](P p,P)->P{return p==&model?nullptr:p;});
+    FN("GameObject::GetComponent",[](P p,P k)->P{
+        if(k!=&groupClass)return p==&model?nullptr:p;
+        if(p==&accessButton || p==&accessGlow)return &gameGroup;
+        return ours.count(p)?ours[p]:nullptr;});
     FN("GameObject::get_transform",[](P p)->P{return p;});
     FN("GameObject::Find",[](P)->P{return &shell;});
     FN("GameObject::Internal_CreateGameObject",[](P,P){++roots;});
-    FN("GameObject::Internal_AddComponentWithType",[](P p,P)->P{return p;});
+    FN("GameObject::Internal_AddComponentWithType",[](P p,P k)->P{
+        if(k!=&groupClass)return p;
+        assert(!ours.count(p) && p!=&accessButton && p!=&accessGlow);
+        return ours[p]=&groups.emplace_back();});
     FN("GameObject::SetActive",[](P,uint8_t){});
     FN("GameObject::set_layer",[](P,int){});
     FN("Transform::SetParent",[](P,P,uint8_t){});
-    FN("Transform::get_childCount",[](P p)->int{return p==&model?2:0;});
-    FN("Transform::GetChild",[](P,int i)->P{return i?&coat:&body;});
+    FN("Transform::get_childCount",[](P p)->int{return p==&model?2:p==&accessButton?3:0;});
+    FN("Transform::GetChild",[](P p,int i)->P{
+        if(p==&accessButton)return i==0?&accessIcon:i==1?&accessFrame:&accessGlow;
+        return i?&coat:&body;});
+    FN("Object::FindObjectsOfType",[](P k)->P{
+        ++searches;
+        return !hudPresent?&noHud:k==&mamaClass?&mamaOwners:k==&accessClass?&accessOwners:&noHud;});
     FN("Renderer::get_enabled",[](P p)->uint8_t{return static_cast<Node*>(p)->visible;});
     FN("Renderer::set_enabled",[](P p,uint8_t on){static_cast<Node*>(p)->visible=on;});
     FN("SkinnedMeshRenderer::get_bones",[](P p)->P{return incompatible && p==&donor?&wrong:&rig;});
     FN("Object::GetName",[](P p)->P{return p==&newMesh?&alternateMesh:p==&clip?&waveName:p==&body?&bodyName:&coatName;});
-    FN("Object::Destroy",[](P,float){--roots;});
+    FN("Object::Destroy",[](P p,float){
+        for(auto it=ours.begin();it!=ours.end();++it)if(it->second==p){ours.erase(it);++destroyed;return;}
+        --roots;});
     FN("Canvas::set_scaleFactor",[](P,float v){assert(v>0);});
     FN("Canvas::set_sortingOrder",[](P,int){});
     FN("Canvas::set_renderMode",[](P,int){});
@@ -100,7 +137,15 @@ P api(const char *name) {
     FN(domain_get,[]()->P{return &shell;});
     FN(domain_get_assemblies,[](P,size_t *n)->P*{*n=1;static P a=&shell;return &a;});
     FN(assembly_get_image,[](P p)->P{return p;});
-    FN(class_from_name,[](P,const char*,const char*)->P{return &shell;});
+    FN(class_from_name,[](P,const char*,const char *name)->P{
+        std::string n=name;
+        return n=="MomMenuButtonAction"?&mamaClass:n=="AccessButtonPlayer"?&accessClass:
+               n=="CanvasGroup"?&groupClass:n=="Canvas"?&canvasClass:&shell;});
+    FN(class_get_field_from_name,[](P,const char *s)->P{return const_cast<char*>(s);});
+    FN(field_get_offset,[](P f)->size_t{
+        std::string n=static_cast<const char *>(f);
+        assert(n=="_momMenuButtonRootObject" || n=="_accessButton");
+        return offsetof(Owner,go);});
     FN(class_get_method_from_name,[](P,const char *s,int)->P{return const_cast<char*>(s);});
     FN(object_new,[](P)->P{return &shell;});
     FN(object_unbox,[](P o)->P{return o;});
@@ -226,6 +271,56 @@ int main(int argc,char **argv) {
         bad.count=1;bad.widgets[0].image=2;assert(rejected(bad));
         bad.widgets[0].image=1;assert(!rejected(bad));
     }
+    // The game's HUD. The fixture's LB + Down hides the touch interact button
+    // and raises the Mama button by a fifth of the screen: 144 of the root
+    // canvas's 720 units.
+    positions[&mamaButton]={-500,300};
+    int found=searches;
+    tick(0);assert(!placed && ours.empty() && searches==found);
+    tick(LB|Down);
+    assert(searches==found+2 && placed==1);
+    assert(positions[&mamaButton].x==-500 && positions[&mamaButton].y==444);
+    assert(ours.size()==2 && ours.count(&accessIcon) && ours.count(&accessFrame));
+    for(auto &[go,g]:ours)assert(alphas[g]==0 && !blocking[g]);
+    tick(0);tick(0);assert(placed==1 && searches==found+2 && ours.size()==2);
+    // When the game places the button itself, that becomes the base.
+    positions[&mamaButton]={-500,250};
+    tick(0);assert(positions[&mamaButton].y==394 && placed==2);
+    // Stock hands both back: the base is written back, the groups go.
+    tick(LB|Down);
+    assert(positions[&mamaButton].y==250 && ours.empty() && destroyed==2 && placed==3);
+    tick(0);assert(placed==3 && searches==found+2);
+    // Outside the field the program is blocked: both come back at once, and
+    // nothing touches the HUD while it stays blocked.
+    tick(LB|Down);assert(ours.size()==2 && positions[&mamaButton].y==394);
+    int layoutWrites=placed;
+    r.frame(bridge,true);
+    assert(positions[&mamaButton].y==250 && ours.empty() && !handles && placed==layoutWrites+1);
+    r.frame(bridge,true);r.frame(bridge,true);assert(placed==layoutWrites+1 && ours.empty());
+    // Removing the pack restores them too.
+    tick(LB|Down);assert(ours.size()==2 && positions[&mamaButton].y==394);
+    assert(!r.refresh({},bridge));
+    assert(positions[&mamaButton].y==250 && ours.empty() && !handles);
+    assert(r.refresh(argv[1],bridge));
+    // A field without the HUD yet: one search, then 30 frames before the next.
+    hudPresent=false;
+    tick(LB|Down);int searched=searches;
+    for(int i=0;i<30;i++)tick(0);
+    assert(searches==searched && ours.empty());
+    hudPresent=true;tick(0);
+    assert(searches==searched+2 && ours.size()==2);
+    r.frame(bridge,true);assert(ours.empty() && !handles);
+    // A player that cannot reach the HUD leaves it alone.
+    r.layout.ready=false;
+    tick(LB|Down);assert(ours.empty() && positions[&mamaButton].y==250);
+    r.frame(bridge,true);r.layout.ready=true;
+    {
+        Output bad;bad.hud[MamaButton].placement=Placement(3);assert(rejected(bad));
+        bad=Output{};bad.hud[AccessButton].placement=Placement::Offset;
+        bad.hud[AccessButton].x=1.5f;assert(rejected(bad));
+        bad.hud[AccessButton].x=NAN;assert(rejected(bad));
+        bad.hud[AccessButton].x=-1;bad.hud[AccessButton].y=1;assert(!rejected(bad));
+    }
     // An image the player cannot decode leaves the label and sets the bit.
     decodes=false;r.frame(bridge,true);
     int shown=labels,drawn=textures;
@@ -253,6 +348,8 @@ int main(int argc,char **argv) {
         tick(0);assert(r.menu.count==4 && r.menu.pictures.empty());
         tick(LB|Up|X|Y|RB);assert(moves==moved+1 && !body.visible && coat.visible);
         tick(0);assert(speeds==set && textures==drawn);
+        int writes=placed;
+        tick(LB|Down);tick(0);assert(ours.empty() && placed==writes);
         r.frame(bridge,true);assert(!handles && body.visible);
     }
     std::cout<<"game-v1 integration passed\n";

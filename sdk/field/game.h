@@ -15,9 +15,16 @@ enum Button : uint32_t {
     Touch=1024, FirstWidget=1u<<16
 };
 enum Capability : uint32_t {
-    Movement=1, Animation=2, Costume=4, Overlay=8, MeshSwap=16, Speed=32, Image=64
+    Movement=1, Animation=2, Costume=4, Overlay=8, MeshSwap=16, Speed=32, Image=64,
+    HudLayout=128
 };
 enum class Drive : uint32_t { Stock, Move, Stop };
+// The game's own field HUD elements a program may hide or move: the Mama menu
+// button and the touch interact button beside it. The interaction marker over
+// objects in the world is not one of them.
+enum HudElement : unsigned { MamaButton, AccessButton };
+constexpr unsigned hudElements = 2;
+enum class Placement : uint32_t { Stock, Hide, Offset };
 
 // The original layout. Players still run packs without "abi": 2 with it.
 namespace v1 {
@@ -48,17 +55,26 @@ struct Widget {
     uint32_t color=0x242620ef, button=0, image=0;
     char label[80]{};
 };
+// Offset moves the element by x and y fractions of the screen's width and
+// height, each between -1 and 1, positive right and up. Stock leaves it to
+// the game.
+struct Hud {
+    Placement placement=Placement::Stock;
+    float x=0, y=0;
+};
 // A nonzero speed sets the actor's movement speed in meters per second while
-// it moves. Zero returns movement to the playing clip's own speed.
+// it moves. Zero returns movement to the playing clip's own speed. hud is
+// indexed by HudElement.
 struct Output {
     uint32_t abi=version;
     Drive drive=Drive::Stock;
     float x=0, z=0;
     uint32_t level=0, animation=0, costume=0, count=0;
     float speed=0;
+    Hud hud[hudElements]{};
     Widget widgets[maxWidgets]{};
 };
-static_assert(sizeof(Widget)==108 && sizeof(Output)==900, "game-v2 layout");
+static_assert(sizeof(Hud)==12 && sizeof(Widget)==108 && sizeof(Output)==924, "game-v2 layout");
 } // namespace v2
 
 #ifdef REINCOMP_GAME_V1

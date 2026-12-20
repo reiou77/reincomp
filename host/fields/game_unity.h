@@ -10,6 +10,7 @@ using field::host;
 using field::P;
 using field::U;
 using field::V;
+using field::V2;
 
 // CanvasView uses the field host's engine bindings. The built-in game hook can
 // run without a field pack, and must not claim that player's engine state.
@@ -114,6 +115,148 @@ struct Menu {
         }
         verify(!field::unity.failed,"Cannot draw game overlay");
         field::visible(canvas.root,true);
+    }
+};
+
+// The game's own field HUD elements (game.h HudElement), each a GameObject
+// field of a HUD component, found by name like the actor's methods. One
+// GameObject holds one CanvasGroup, and the game animates its own, so where
+// an element already has one, the host works on its direct children instead.
+// A hidden part gets a CanvasGroup of the host's at alpha 0 that also lets
+// touches through, destroyed to show it again. A moved part keeps the game's
+// position as its base: when the game places it again, that becomes the new
+// base, and on restore the host only writes the base back.
+struct Layout {
+    struct Source {const char *space,*name,*field;};
+    static constexpr Source sources[hudElements]={
+        {"Dark.View.HeadUpDisplay.Menu","MomMenuButtonAction","_momMenuButtonRootObject"},
+        {"Dark.Conductor.View.HeadUpDisplay.Access","AccessButtonPlayer","_accessButton"}};
+    struct Box {float x,y,width,height;};
+    struct Part {
+        P go=nullptr,t=nullptr,group=nullptr;
+        V2 base{},written{};
+        bool moved=false;
+    };
+    struct Element {
+        std::vector<P> owners;
+        std::vector<Part> parts;
+        P canvas=nullptr; // the root canvas transform, for screen fractions
+        unsigned wait=0;
+    };
+    P types[hudElements]{};
+    size_t fields[hudElements]{};
+    P groupType=nullptr,canvasType=nullptr,inParent=nullptr,rootCanvas=nullptr,transform=nullptr;
+    P rect=nullptr,getAnchored=nullptr,setAnchored=nullptr,setAlpha=nullptr,setBlocks=nullptr;
+    bool ready=false;
+    field::World pins;
+    std::array<Element,hudElements> elements;
+
+    // Optional: a player without these leaves the HUD to the game.
+    bool bind(U &u) {
+        auto method=[&](P c,const char *name,int args=0)->P {
+            return c?u.class_get_method_from_name(c,name,args):nullptr;
+        };
+        ready=true;
+        for(unsigned i=0;i<hudElements;i++) {
+            types[i]=u.klass(sources[i].space,sources[i].name);
+            fields[i]=types[i]?u.offset(types[i],sources[i].field):0;
+            ready=ready && fields[i];
+        }
+        groupType=u.klass("UnityEngine","CanvasGroup");canvasType=u.klass("UnityEngine","Canvas");
+        auto rt=u.klass("UnityEngine","RectTransform"),component=u.klass("UnityEngine","Component");
+        inParent=method(component,"GetComponentInParent",1);transform=method(component,"get_transform");
+        rootCanvas=method(canvasType,"get_rootCanvas");
+        rect=method(rt,"get_rect");getAnchored=method(rt,"get_anchoredPosition");
+        setAnchored=method(rt,"set_anchoredPosition",1);
+        setAlpha=method(groupType,"set_alpha",1);setBlocks=method(groupType,"set_blocksRaycasts",1);
+        ready=ready && !u.failed && inParent && transform && rootCanvas && rect && getAnchored &&
+              setAnchored && setAlpha && setBlocks;
+        u.failed=false;
+        return ready;
+    }
+    P group(P go) {
+        P g=field::component(go,groupType);
+        return field::alive(g)?g:nullptr;
+    }
+    void scan(unsigned i) {
+        auto &u=field::unity;
+        auto &e=elements[i];
+        for(P owner:field::instances(types[i])) {
+            P go=field::alive(owner)?U::read<P>(owner,fields[i]):nullptr;
+            if(!field::alive(go) || std::find(e.owners.begin(),e.owners.end(),go)!=e.owners.end())continue;
+            e.owners.push_back(pins.keep(go));
+            P t=field::tr(go);
+            if(!e.canvas) {
+                P c=u.call(inParent,t,{u.type(canvasType)});
+                P root=c?u.call(rootCanvas,c):nullptr, ct=root?u.call(transform,root):nullptr;
+                if(field::alive(ct))e.canvas=pins.keep(ct);
+            }
+            if(!group(go)) {e.parts.push_back({go,pins.keep(t)});continue;}
+            int count=FIELD_ENGINE("Transform::get_childCount",int(*)(P))(t);
+            for(int j=0;j<count && j<32;j++) {
+                P child=FIELD_ENGINE("Transform::GetChild",P(*)(P,int))(t,j);
+                P part=field::alive(child)?field::object(child):nullptr;
+                if(field::alive(part) && !group(part))e.parts.push_back({pins.keep(part),pins.keep(child)});
+            }
+        }
+        u.failed=false;
+    }
+    // d is in the root canvas's units. A zero d puts the base back.
+    void place(Part &p,V2 d) {
+        auto &u=field::unity;
+        bool back=!d.x && !d.y;
+        if(back && !p.moved)return;
+        auto now=u.value<V2>(u.call(getAnchored,p.t));
+        if(!p.moved || now.x!=p.written.x || now.y!=p.written.y)p.base=now;
+        V2 next=back?p.base:V2{p.base.x+d.x,p.base.y+d.y};
+        if(next.x!=now.x || next.y!=now.y)u.call(setAnchored,p.t,{&next});
+        p.written=next;p.moved=!back;
+    }
+    void show(Part &p) {
+        if(field::alive(p.t))place(p,{});
+        p.moved=false;
+        if(p.group)field::destroy(p.group);
+        p.group=nullptr;
+    }
+    void apply(const Output &out) {
+        if(!ready)return;
+        auto &u=field::unity;
+        for(unsigned i=0;i<hudElements;i++) {
+            auto &want=out.hud[i];auto &e=elements[i];
+            if(want.placement==Placement::Stock) {for(auto &p:e.parts)show(p);continue;}
+            e.parts.erase(std::remove_if(e.parts.begin(),e.parts.end(),[](const Part &p){
+                return !field::alive(p.t);}),e.parts.end());
+            if(e.parts.empty()) {
+                // The game builds its HUD after the field. Look again later.
+                if(e.wait){--e.wait;continue;}
+                e.owners.clear();e.canvas=nullptr;
+                scan(i);
+                if(e.parts.empty()){e.wait=30;continue;}
+            }
+            bool hide=want.placement==Placement::Hide;
+            V2 d{};
+            if(!hide && field::alive(e.canvas)) {
+                auto size=u.value<Box>(u.call(rect,e.canvas));
+                d={want.x*size.width,want.y*size.height};
+            }
+            for(auto &p:e.parts) {
+                if(hide && !p.group) {
+                    if(P g=field::add(p.go,groupType)) {
+                        p.group=pins.keep(g);
+                        float clear=0;bool through=false;
+                        u.call(setAlpha,g,{&clear});u.call(setBlocks,g,{&through});
+                    }
+                } else if(!hide && p.group) {field::destroy(p.group);p.group=nullptr;}
+                place(p,hide?V2{}:d);
+            }
+            u.failed=false;
+        }
+    }
+    void clear() {
+        for(auto &e:elements)for(auto &p:e.parts)show(p);
+        field::unity.failed=false;
+        pins.close();
+        elements={};
     }
 };
 

@@ -60,7 +60,8 @@ int main() {
     size_t header=4+64+8+16*128+8*(4+8*132)+4+maxImages*4;
     assert(header<=16384);
 
-    // An RGH1 frame becomes the current one with no speed and no images.
+    // An RGH1 frame becomes the current one with no speed, no images and the
+    // game's HUD left alone.
     v1::Output before;
     before.drive=Drive::Move;before.x=1;before.level=2;before.animation=0;before.count=1;
     before.widgets[0].button=LB;before.widgets[0].color=0x11223344;
@@ -68,6 +69,7 @@ int main() {
     auto after=upgrade(before);
     assert(after.abi==version && after.drive==Drive::Move && after.x==1 && after.level==2 && after.count==1);
     assert(after.speed==0 && after.widgets[0].image==0 && after.widgets[0].button==LB);
+    for(auto &h:after.hud)assert(h.placement==Placement::Stock && !h.x && !h.y);
     assert(after.widgets[0].color==0x11223344 && !std::strcmp(after.widgets[0].label,"Hold LB"));
     validate(after,old);
     before.abi=v2::version;

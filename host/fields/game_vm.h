@@ -86,6 +86,8 @@ inline void validate(const Output &out,const Package &pack) {
     verify(std::abs(out.x)<=1 && std::abs(out.z)<=1 && out.level<=3);
     if(out.drive==Drive::Move)verify(out.level>0 && out.x*out.x+out.z*out.z>=0.0001f);
     verify(out.speed>=0 && out.speed<=maxSpeed,"Invalid game hook speed");
+    for(auto &h:out.hud)verify(uint32_t(h.placement)<=uint32_t(Placement::Offset) &&
+                               std::abs(h.x)<=1 && std::abs(h.y)<=1,"Invalid game HUD layout");
     for(unsigned i=0;i<out.count;i++)verify(out.widgets[i].image<=pack.images.size(),"Invalid game overlay image");
     for(unsigned i=0;i<out.count;i++) {
         auto &w=out.widgets[i];
@@ -99,7 +101,8 @@ inline void validate(const Output &out,const Package &pack) {
     }
 }
 
-// An RGH1 guest writes the original layout: no speed and no images.
+// An RGH1 guest writes the original layout: no speed, no images and the
+// game's HUD left as it is.
 inline Output upgrade(const v1::Output &old) {
     Output out;
     out.abi=old.abi==v1::version?version:0;

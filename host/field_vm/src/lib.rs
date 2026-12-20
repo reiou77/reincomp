@@ -175,7 +175,7 @@ mod tests {
 
     #[test]
     fn output_size_is_the_hosts_choice() {
-        // game-v1 copies 864 output bytes and game-v2 copies 900. The host picks
+        // game-v1 copies 864 output bytes and game-v2 copies 924. The host picks
         // the size from the package tag: an RGH1 frame ending at the top of
         // memory reads cleanly at its own size and fails at the larger one.
         let top = program(
@@ -183,9 +183,9 @@ mod tests {
         );
         let mut vm = Vm::load(&top, &[]).unwrap();
         assert!(vm.tick(&[0; 144], &mut [0; 864]).is_some());
-        assert!(vm.tick(&[0; 144], &mut [0; 900]).is_none());
+        assert!(vm.tick(&[0; 144], &mut [0; 924]).is_none());
         let mut low = Vm::load(&program("i32.const 0"), &[]).unwrap();
-        assert!(low.tick(&[0; 144], &mut [0; 900]).is_some());
+        assert!(low.tick(&[0; 144], &mut [0; 924]).is_some());
     }
 
     #[test]

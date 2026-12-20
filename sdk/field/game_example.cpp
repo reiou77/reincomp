@@ -1,12 +1,16 @@
 // Example game guest. No Unity headers, imports or file access.
 // Without REINCOMP_GAME_V1 the pack declares "abi": 2. Without CONTROLS_ONLY
-// it also lists one overlay image, drawn on the first button.
+// it also lists one overlay image, drawn on the first button, and LB + Down
+// makes room in the game's own HUD.
 #include "game.h"
 using namespace reincomp::game;
 static Input sample;
 static Output command;
 #ifndef CONTROLS_ONLY
 static bool alternate=false, emote=false;
+#endif
+#if !defined(CONTROLS_ONLY) && !defined(REINCOMP_GAME_V1)
+static bool room=false;
 #endif
 
 static void control(unsigned i,float x,uint32_t key,const char *label,bool active) {
@@ -51,6 +55,13 @@ extern "C" uint32_t field(int op) {
     control(1,-130,Up,"Forward",command.drive==Drive::Move);
 #if !defined(CONTROLS_ONLY) && !defined(REINCOMP_GAME_V1)
     command.widgets[0].image=1;
+    // Hide the touch interact button and raise the Mama button by a fifth of
+    // the screen. Stock hands both back to the game.
+    if(sample.chord(LB|Down))room=!room;
+    const bool layout=room && (sample.capabilities&HudLayout);
+    command.hud[AccessButton].placement=layout?Placement::Hide:Placement::Stock;
+    command.hud[MamaButton].placement=layout?Placement::Offset:Placement::Stock;
+    command.hud[MamaButton].y=layout?.2f:0;
 #endif
 #ifndef CONTROLS_ONLY
     control(2,130,X,(sample.unavailable&Costume)?"No outfit":"Outfit",alternate);

@@ -6,6 +6,7 @@ struct Runtime {
     Actor actor;
     Program program;
     Menu menu;
+    Layout layout;
     Controls controls;
     Package pack;
     field::Path source;
@@ -16,6 +17,7 @@ struct Runtime {
 
     void release() {
         actor.clear();
+        layout.clear();
         menu.clear();
         program={};
     }
@@ -37,6 +39,7 @@ struct Runtime {
             pack=Package::decode(field::readFile(file,512*1024+maxImageTotal+16384));
             if(!bound) {
                 verify(h.api && h.engine && actor.bind(h),"No compatible main-game bindings");
+                layout.bind(actor.u);
                 bound=true;
             }
         } catch(const std::exception &e) {
@@ -62,12 +65,14 @@ struct Runtime {
                 actor.attach(controller,model,sample.scene);
                 program.open(pack);
             }
+            if(layout.ready)sample.capabilities|=HudLayout;
             sample.animation=actor.animation;sample.costume=actor.costume;
             sample.unavailable=actor.unavailable|menu.unavailable;
             controls.sample(sample,program);
             const auto before=program.last;
             const auto &out=program.tick(sample,pack);
             actor.apply(out,before,sample,pack);
+            layout.apply(out);
             menu.show(out,scale(controls.width,controls.height),pack,sample.capabilities&Image);
         } catch(const std::exception &e) {
             failed=true;
