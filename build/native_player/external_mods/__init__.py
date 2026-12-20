@@ -60,6 +60,8 @@ def read_pack(folder, stage=None, *, platform=PLATFORM, existing=False):
     total = pixels = 0
     textures = ({resources[p.texture] for parts in mod.campaign.models.values()
                  for p in parts if p.texture} if mod.campaign else set())
+    overlay = set(mod.gameProgram.images) if mod.gameProgram else set()
+    pictures = []
     for name in sorted(set(resources.values())):
         path = regular(folder / name)
         total += path.stat().st_size
@@ -68,6 +70,10 @@ def read_pack(folder, stage=None, *, platform=PLATFORM, existing=False):
         with path.open("rb") as stream:
             if name == mod.cameraProgram or (mod.gameProgram and name == mod.gameProgram.file):
                 fields.program(stream.read(512 * 1024 + 1))
+                stream.seek(0)
+            if name in overlay:
+                pictures.append((name, stream.read(game.MAX_IMAGE_BYTES + 1)))
+                game.images(pictures)
                 stream.seek(0)
             if name in textures:
                 if path.stat().st_size > 8 * 1024 * 1024:

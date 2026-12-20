@@ -12,20 +12,28 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "build"))
 import mod_pack
 from external_mods import game, read_pack
+from mod_fixtures import pixel
 
 
-def generate(parent, fixture):
-    name = "fixture" if fixture else "field-controls"
+def generate(parent, fixture, legacy=False):
+    """legacy builds the guest for the RGH1 frame, as packs made before "abi": 2."""
+    name = ("fixture" if fixture else "field-controls") + ("-v1" if legacy else "")
     source = parent / name
     source.mkdir()
     program = dict(file="controls.wasm")
+    if not legacy:
+        program.update(abi=2)
     if fixture:
         program.update(actor="hero", animations=[dict(clip="wave", state="idle")],
                        costumes=[dict(parts=[dict(source="body", target="coat")])])
+        if not legacy:
+            program.update(images=["badge.png"])
+            (source / "badge.png").write_bytes(pixel(7))
     spec = dict(api=1, id=name, name="Field controls", author="Bunker", version="1", gameProgram=program)
     (source / "mod.json").write_text(json.dumps(spec), encoding="utf-8")
     subprocess.run(["clang++", "--target=wasm32", "-std=c++17", "-ffreestanding", "-fno-exceptions",
                     "-fno-rtti", "-nostdlib", "-O2", *([] if fixture else ["-DCONTROLS_ONLY"]),
+                    *(["-DREINCOMP_GAME_V1"] if legacy else []),
                     "-Wl,--no-entry,--export=field,--export-memory,--max-memory=1048576,--strip-all",
                     ROOT / "sdk/field/game_example.cpp", "-o", source / program["file"]], check=True)
     archive = parent / (name + ".zip")
@@ -50,6 +58,7 @@ def main():
             shutil.copyfile(sample.with_suffix(".zip"), args.sample)
         if args.vm:
             fixture = generate(work, True)
+            legacy = generate(work, True, legacy=True)
             exe = work / ("test.exe" if os.name == "nt" else "test")
             libraries = (["-static", "-lbcrypt", "-lws2_32", "-luserenv", "-lntdll", "-lsynchronization"]
                          if os.name == "nt" else ["-lpthread", "-lm", "-ldl"])
@@ -57,7 +66,7 @@ def main():
                 subprocess.run([os.environ.get("CXX", "g++"), "-std=c++17", "-O1", *defines,
                                 "-I" + str(ROOT / "host"), Path(__file__).with_name("game-hooks.cpp"),
                                 args.vm, *libraries, "-o", exe], check=True)
-                subprocess.run([exe, fixture, sample], check=True)
+                subprocess.run([exe, fixture, sample, legacy], check=True)
 
 
 if __name__ == "__main__":

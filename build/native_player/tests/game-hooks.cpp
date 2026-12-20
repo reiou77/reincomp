@@ -20,6 +20,10 @@ bool enabled=true,disabled=false,blocked=false;
 int moves=0,stops=0,replaced=0,restored=0,labels=0,roots=0,handles=0;
 int maxLevel=2,scene=12;
 V vectorValue{};
+// Speed and overlay images. order shows SetMoveSpeed follows Move in a frame.
+int moveLevel=2,speeds=0,resets=0,order=0,movedAt=0,spedAt=0,textures=0,decoded=0;
+float speed=0;
+bool decodes=true;
 P invoke(P method,P self,P *args,P *) {
     std::string m=static_cast<const char *>(method);
     if(m=="get_StateActor" || m=="get_Accessor" || m=="get_Input")return &shell;
@@ -38,15 +42,19 @@ P invoke(P method,P self,P *args,P *) {
     if(m=="get_Position" || m=="get_Direction")return &vectorValue;
     if(m=="get_CurrentSceneId")return &scene;
     if(m=="get_Id")return &actorId;
-    if(m=="get_MoveLevel" || m=="get_MoveLevelCapacity")return &maxLevel;
+    if(m=="get_MoveLevel")return &moveLevel;
+    if(m=="get_MoveLevelCapacity")return &maxLevel;
     if(m=="FindObjectsOfTypeAll"){++scans;return &clips;}
     if(m=="get_font")return &shell;
     if(m=="set_text"){assert(*static_cast<const char*>(args[0]));++labels;}
     if(m=="Move") {
         auto &d=*static_cast<V*>(args[0]);
         assert(self==&actor && d.z==1 && !d.x && !d.y && *static_cast<int*>(args[1])==2);
-        ++moves;
+        ++moves;movedAt=++order;
     }
+    if(m=="SetMoveSpeed"){assert(self==&actor);speed=*static_cast<float*>(args[0]);++speeds;spedAt=++order;}
+    if(m=="ResetMoveSpeed"){assert(self==&actor);++resets;}
+    if(m=="set_texture"){assert(args[0]);++textures;}
     if(m=="Stop")++stops;
     if(m=="ReplaceAnimation"){assert(args[1]==&clip);++replaced;}
     if(m=="ResetAnimation")++restored;
@@ -77,6 +85,12 @@ P engine(const char *raw) {
     FN("Canvas::set_renderMode",[](P,int){});
     FN("RectTransform::set_sizeDelta_Injected",[](P,reincomp::field::V2*){});
     FN("RectTransform::set_anchoredPosition_Injected",[](P,reincomp::field::V2*){});
+    FN("Texture2D::Internal_CreateImpl",[](P,int,int,int,int,int,P)->uint8_t{return 1;});
+    FN("ImageConversion::LoadImage",[](P,P bytes,uint8_t)->uint8_t{
+        assert(!std::memcmp(static_cast<char*>(bytes)+32,"\x89PNG",4));++decoded;return decodes;});
+    FN("Texture::set_wrapMode",[](P,int){});
+    FN("Texture::set_filterMode",[](P,int){});
+    FN("Texture::set_anisoLevel",[](P,int){});
 #undef FN
     return nullptr;
 }
@@ -96,12 +110,13 @@ P api(const char *name) {
     FN(runtime_invoke,invoke);
     FN(gchandle_new,[](P,int)->uint32_t{return ++handles;});
     FN(gchandle_free,[](uint32_t){--handles;});
+    FN(array_new,[](P,size_t n)->P{static std::vector<std::vector<char>> keep;return keep.emplace_back(32+n).data();});
 #undef FN
     return reinterpret_cast<P>(+[](){assert(false);});
 }
 }
 int main(int argc,char **argv) {
-    assert(argc==2 || argc==3);
+    assert(argc>=2 && argc<=4);
 #ifdef REINCOMP_HANDHELD_SCENE
     rein_game_buttons((1<<4)|(1<<11)|(1<<1)|(1<<2));
     assert(mobileHeld.load()==(LB|Up|X|Y));
@@ -118,6 +133,10 @@ int main(int argc,char **argv) {
     auto tick=[&](uint32_t keys){r.controls.held=keys;r.frame(bridge,false);assert(!r.failed);};
     tick(0);
     assert(labels==4 && r.actor.controller==&actor);
+    // The first button's image is decoded once and drawn under its label.
+    assert(r.pack.abi==v2::version && r.pack.images.size()==1 && r.menu.pictures.size()==4);
+    assert(decoded==1 && textures==1 && !r.menu.unavailable);
+    tick(0);assert(decoded==1 && textures==1);
     tick(LB|Up|X|Y);
     assert(moves==1 && !body.visible && coat.visible && replaced==1);
     tick(LB|Up|X|Y);
@@ -186,7 +205,35 @@ int main(int argc,char **argv) {
     tick(LB|X);assert(wornMaterials==&originals && wornMesh==&oldMesh && (r.actor.unavailable&Costume));
     r.frame(bridge,true);
     assert(!handles);
-    if(argc==3) {
+    // Speed follows the actor's own movement. It is set after Move on every
+    // frame that asks, also for the player's own stick (Drive::Stock with a
+    // move level), and handed back with ResetMoveSpeed when the guest stops
+    // asking, the actor stands still or the program is released.
+    incompatible=false;clips.value=&clip;
+    tick(LB|Up|RB);assert(speeds==1 && speed==7.5f && spedAt>movedAt && !resets);
+    tick(LB|Up|RB);assert(speeds==2 && spedAt>movedAt);
+    tick(LB|Up);assert(speeds==2 && resets==1);
+    tick(RB);assert(speeds==3 && resets==1);
+    moveLevel=0;tick(RB);assert(speeds==3 && resets==2);
+    moveLevel=2;tick(RB);assert(speeds==4);
+    r.frame(bridge,true);assert(resets==3 && !handles);
+    tick(0);assert(resets==3);
+    {
+        Output bad;bad.speed=-1;assert(rejected(bad));
+        bad.speed=NAN;assert(rejected(bad));
+        bad.speed=maxSpeed+1;assert(rejected(bad));
+        bad.speed=maxSpeed;assert(!rejected(bad));
+        bad.count=1;bad.widgets[0].image=2;assert(rejected(bad));
+        bad.widgets[0].image=1;assert(!rejected(bad));
+    }
+    // An image the player cannot decode leaves the label and sets the bit.
+    decodes=false;r.frame(bridge,true);
+    int shown=labels,drawn=textures;
+    tick(0);assert((r.menu.unavailable&Image) && labels>shown && textures==drawn);
+    decodes=true;r.frame(bridge,true);
+    tick(0);assert(!r.menu.unavailable && textures==drawn+1);
+    r.frame(bridge,true);assert(!handles);
+    if(argc>=3) {
         assert(r.refresh(argv[2],bridge));
         tick(0);
         assert(r.menu.count==2);
@@ -197,6 +244,16 @@ int main(int argc,char **argv) {
         tick(0);assert(!r.actor.moving);
         tick(LB|X|Y);assert(!r.actor.animation && !r.actor.costume);
         r.frame(bridge,true);assert(!handles);
+    }
+    if(argc==4) {
+        // A pack built before "abi": 2 runs as before: RGH1 frame, no
+        // speed and no images, on the same player.
+        assert(r.refresh(argv[3],bridge) && r.pack.abi==v1::version && r.pack.images.empty());
+        int set=speeds,drawn=textures,moved=moves;
+        tick(0);assert(r.menu.count==4 && r.menu.pictures.empty());
+        tick(LB|Up|X|Y|RB);assert(moves==moved+1 && !body.visible && coat.visible);
+        tick(0);assert(speeds==set && textures==drawn);
+        r.frame(bridge,true);assert(!handles && body.visible);
     }
     std::cout<<"game-v1 integration passed\n";
 }

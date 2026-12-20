@@ -24,11 +24,40 @@ struct Menu {
     field::World world;
     field::CanvasView canvas;
     size_t count=0;
+    // Only for packs with images: one RawImage per widget, between its
+    // background and its label, and textures decoded once per attachment.
+    std::vector<field::CanvasView::Element> pictures;
+    std::vector<P> shown;
+    std::map<unsigned,P> textures;
+    unsigned unavailable=0; // Image while a shown widget's image cannot be drawn
     void clear() {
         if(world.root || !world.handles.empty())world.close();
         canvas={};count=0;
+        pictures.clear();shown.clear();textures.clear();unavailable=0;
     }
-    void show(const Output &out,float factor) {
+    // A failure leaves the widget with its colour and label.
+    P texture(unsigned index,const Package &pack) {
+        auto [it,fresh]=textures.emplace(index,nullptr);
+        if(!fresh)return it->second;
+        try {
+            auto &png=pack.images.at(index-1);
+            it->second=field::loadImage(world,{png.data(),png.size()},true);
+        } catch(const std::exception &) {it->second=nullptr;}
+        if(field::unity.failed)it->second=nullptr;
+        field::unity.failed=false;
+        return it->second;
+    }
+    field::CanvasView::Element picture(P owner) {
+        field::CanvasView::Element e;
+        e.go=world.node("Picture",owner);
+        e.t=world.keep(field::add(e.go,field::klass("RectTransform")));
+        e.graphic=world.keep(field::add(e.go,field::klass("RawImage","UnityEngine.UI")));
+        field::unity.set(canvas.raycast,e.graphic,false);
+        e.show(false);
+        return e;
+    }
+    void show(const Output &out,float factor,const Package &pack,bool images) {
+        unavailable=0;
         if(!out.count){field::visible(canvas.root,false);return;}
         if(!field::alive(canvas.root)) {
             clear();
@@ -37,8 +66,13 @@ struct Menu {
         }
         // Grow a bounded pool so blinking or conditional UI doesn't create
         // and destroy a Unity canvas on every frame.
+        images=images && !pack.images.empty();
         while(count<out.count) {
             auto bg=canvas.box(world,canvas.rect,0,0,100,52);
+            if(images) {
+                pictures.push_back(picture(bg.t));
+                shown.push_back(nullptr);
+            }
             auto text=canvas.box(world,bg.t,0,0,100,52,{},nullptr,20);
             canvas.elements.push_back({bg,nullptr,{}});
             canvas.elements.push_back({text,nullptr,{}});
@@ -58,7 +92,19 @@ struct Menu {
             if(item.width!=before.width || item.height!=before.height) {
                 bg.element.dims(item.width,item.height);
                 text.element.dims(item.width-8,item.height);
+                if(i<pictures.size())pictures[i].dims(item.width,item.height);
             }
+            if(i<pictures.size()) {
+                P art=item.image?texture(item.image,pack):nullptr;
+                if(item.image && !art)unavailable|=Image;
+                if(art && art!=shown[i]) {
+                    static P set=field::unity.method(field::klass("RawImage","UnityEngine.UI"),"set_texture",1);
+                    field::unity.call(set,pictures[i].graphic,{art});
+                    if(field::unity.failed){field::unity.failed=false;art=nullptr;unavailable|=Image;}
+                }
+                shown[i]=art;
+                pictures[i].show(art!=nullptr);
+            } else if(item.image)unavailable|=Image;
             auto c=item.color;
             field::Color color{(c>>24)/255.f,((c>>16)&255)/255.f,((c>>8)&255)/255.f,(c&255)/255.f};
             if(!before.width || std::memcmp(&color,&before.color,sizeof color))
@@ -92,7 +138,7 @@ struct Actor {
     P rejected=nullptr,level=nullptr,capacity=nullptr,direction=nullptr,move=nullptr,stop=nullptr;
     P replace=nullptr,reset=nullptr,once=nullptr,stopSlot=nullptr,inSlot=nullptr;
     P resources=nullptr,clipType=nullptr,rendererType=nullptr,getMesh=nullptr,setMesh=nullptr;
-    P materials=nullptr,setMaterials=nullptr;
+    P materials=nullptr,setMaterials=nullptr,setSpeed=nullptr,resetSpeed=nullptr;
     using Bones=P(*)(P);
     Bones bones=nullptr;
     P controller=nullptr,model=nullptr;
@@ -100,7 +146,7 @@ struct Actor {
     std::map<std::string,P> clips,donors,renderers;
     bool indexed=false;
     Wardrobe wardrobe;
-    bool moving=false;
+    bool moving=false,speeding=false,pictures=false;
     unsigned animation=0,costume=0,unavailable=0,sceneId=0;
     std::string stateName;
     bool bind(const ReincompSceneHost &h) {
@@ -126,6 +172,7 @@ struct Actor {
             return c?u.class_get_method_from_name(c,name,args):nullptr;
         };
         move=method(ac,"Move",2);stop=method(ac,"Stop");
+        setSpeed=method(ac,"SetMoveSpeed",1);resetSpeed=method(ac,"ResetMoveSpeed");
         replace=method(ac,"ReplaceAnimation",2);reset=method(ac,"ResetAnimation",1);
         once=method(ac,"PlayOneShotSlot",3);stopSlot=method(ac,"StopSlot");inSlot=method(ac,"get_IsInSlotting");
         resources=method(u.klass("UnityEngine","Resources"),"FindObjectsOfTypeAll",1);
@@ -135,6 +182,11 @@ struct Actor {
         auto renderer=u.klass("UnityEngine","Renderer");
         materials=method(renderer,"get_sharedMaterials");setMaterials=method(renderer,"set_sharedMaterials",1);
         bones=reinterpret_cast<Bones>(h.engine("UnityEngine.SkinnedMeshRenderer::get_bones"));
+        // Overlay images use the field art loader and the RawImage that every
+        // player keeps. Without them a widget shows only its label.
+        pictures=method(u.klass("UnityEngine.UI","RawImage"),"set_texture",1) &&
+                 h.engine("UnityEngine.Texture2D::Internal_CreateImpl") &&
+                 h.engine("UnityEngine.ImageConversion::LoadImage");
         u.failed=false;
         return true;
     }
@@ -164,6 +216,8 @@ struct Actor {
         }
         sample.capabilities=Overlay;
         if(move && stop && sample.maxLevel)sample.capabilities|=Movement;
+        if(setSpeed && resetSpeed && (sample.capabilities&Movement))sample.capabilities|=Speed;
+        if(pictures)sample.capabilities|=Image;
         if(resources && clipType && ((once&&stopSlot&&inSlot)||(replace&&reset)))sample.capabilities|=Animation;
         if(rendererType)sample.capabilities|=Costume;
         if(bones && setMesh && getMesh && materials && setMaterials)sample.capabilities|=MeshSwap;
@@ -321,12 +375,26 @@ struct Actor {
             if(stop && (out.drive==Drive::Stop || moving))u.call(stop,controller);
             moving=false;
         }
+        // The game's Stop clears a set speed, and Move can call Stop, so set it
+        // again after Move on every frame that asks. Only while the actor
+        // moves: a speed left set slides a stopping actor at full speed.
+        if(out.speed>0 && (sample.capabilities&Speed) && out.drive!=Drive::Stop &&
+           (out.drive==Drive::Move || sample.level>0)) {
+            float speed=out.speed;
+            u.call(setSpeed,controller,{&speed});
+            speeding=true;
+        } else if(speeding) {
+            u.call(resetSpeed,controller);
+            speeding=false;
+        }
         verify(!u.failed,"Field actor rejected a game hook command");
     }
     void clear() {
         u.failed=false;
         if(moving && field::alive(model))u.call(stop,controller);
         moving=false;u.failed=false;
+        if(speeding && field::alive(model))u.call(resetSpeed,controller);
+        speeding=false;u.failed=false;
         undoClip();u.failed=false;
         undress();
         clips.clear();donors.clear();renderers.clear();indexed=false;

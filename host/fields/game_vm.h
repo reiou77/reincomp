@@ -5,20 +5,35 @@
 #include <cmath>
 #include <string_view>
 
+#ifdef REINCOMP_GAME_V1
+#error "The host reads both layouts. Define REINCOMP_GAME_V1 only for a guest."
+#endif
+
 namespace reincomp::game {
 using field::verify;
+
+// Overlay images are PNG files, as for field art. The limits keep one pack's
+// decoded RGBA textures near 4 MiB on a phone.
+constexpr unsigned maxImages=16;
+constexpr size_t maxImageBytes=256*1024, maxImageTotal=1024*1024;
+constexpr uint32_t maxImageSide=512, maxImagePixels=1024*1024;
 
 struct Clip { std::string name, state; };
 struct Part { std::string source, target; unsigned mode; };
 struct Package {
+    uint32_t abi=version;
     std::string actor;
     std::vector<Clip> clips;
     std::vector<std::vector<Part>> costumes;
+    std::vector<field::Bytes> images;
     field::Bytes wasm;
 
     static Package decode(const field::Bytes &bytes) {
         field::Block b{bytes.data(),bytes.size()};
-        verify(b.get<uint32_t>()==version,"Unsupported game hook version");
+        // RGH1 packages keep the original frame layout and have no images.
+        Package p;
+        p.abi=b.get<uint32_t>();
+        verify(p.abi==v1::version || p.abi==v2::version,"Unsupported game hook version");
         auto name=[&](bool optional=false) {
             auto s=b.take(64);
             const char *text=reinterpret_cast<const char *>(s.p);
@@ -27,7 +42,6 @@ struct Package {
             verify(value.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_ .()-")==std::string::npos);
             return value;
         };
-        Package p;
         p.actor=name(true);
         auto animations=b.number(16),outfits=b.number(8);
         verify(!p.actor.empty() || (!animations && !outfits));
@@ -42,6 +56,23 @@ struct Package {
                 parts.push_back(part);
             }
         }
+        if(p.abi==v2::version) {
+            auto count=b.number(maxImages);
+            size_t total=0,pixels=0;
+            for(unsigned i=0;i<count;i++) {
+                auto image=b.take(b.number(maxImageBytes,33));
+                verify(!std::memcmp(image.p,"\211PNG\r\n\032\n\0\0\0\rIHDR",16),"Invalid game overlay image");
+                auto side=[&](size_t at) {
+                    auto q=image.p+at;
+                    return (uint32_t(q[0])<<24)|(uint32_t(q[1])<<16)|(uint32_t(q[2])<<8)|q[3];
+                };
+                auto w=side(16),h=side(20);
+                total+=image.n;pixels+=size_t(w)*h;
+                verify(w && h && w<=maxImageSide && h<=maxImageSide && total<=maxImageTotal &&
+                       pixels<=maxImagePixels,"Invalid game overlay image");
+                p.images.emplace_back(image.p,image.p+image.n);
+            }
+        }
         verify(b.n>=8 && b.n<=512*1024 && !std::memcmp(b.p,"\0asm\1\0\0\0",8),"Invalid game hook module");
         p.wasm.assign(b.p,b.p+b.n);
         return p;
@@ -54,6 +85,8 @@ inline void validate(const Output &out,const Package &pack) {
            "Invalid game hook command");
     verify(std::abs(out.x)<=1 && std::abs(out.z)<=1 && out.level<=3);
     if(out.drive==Drive::Move)verify(out.level>0 && out.x*out.x+out.z*out.z>=0.0001f);
+    verify(out.speed>=0 && out.speed<=maxSpeed,"Invalid game hook speed");
+    for(unsigned i=0;i<out.count;i++)verify(out.widgets[i].image<=pack.images.size(),"Invalid game overlay image");
     for(unsigned i=0;i<out.count;i++) {
         auto &w=out.widgets[i];
         verify(w.width>=24 && w.height>=24 && w.height<=180 && w.width<=880 &&
@@ -64,6 +97,21 @@ inline void validate(const Output &out,const Package &pack) {
         verify(std::memchr(w.label,0,sizeof w.label)!=nullptr);
         for(auto p=w.label;*p;++p)verify(*p>=32 && *p<=126 && *p!='<' && *p!='>');
     }
+}
+
+// An RGH1 guest writes the original layout: no speed and no images.
+inline Output upgrade(const v1::Output &old) {
+    Output out;
+    out.abi=old.abi==v1::version?version:0;
+    out.drive=old.drive;out.x=old.x;out.z=old.z;out.level=old.level;
+    out.animation=old.animation;out.costume=old.costume;out.count=old.count;
+    for(unsigned i=0;i<maxWidgets;i++) {
+        auto &from=old.widgets[i];auto &to=out.widgets[i];
+        to.x=from.x;to.y=from.y;to.width=from.width;to.height=from.height;
+        to.color=from.color;to.button=from.button;
+        std::memcpy(to.label,from.label,sizeof to.label);
+    }
+    return out;
 }
 
 struct Program {
@@ -89,9 +137,19 @@ struct Program {
         input.pressed=input.held & ~previous;
         input.released=previous & ~input.held;
         previous=input.held;first=false;
+        // The package tag selects the frame layout. Old guests see only the
+        // capabilities and unavailable bits that existed for them.
+        input.abi=pack.abi;
         Output out;
-        verify(field::rein_field_frame(vm.get(),&input,sizeof input,&out,sizeof out),
-               "Game hook trapped or exceeded its frame budget");
+        bool ran;
+        if(pack.abi==v1::version) {
+            constexpr uint32_t known=Movement|Animation|Costume|Overlay|MeshSwap;
+            input.capabilities&=known;input.unavailable&=known;
+            v1::Output old;
+            ran=field::rein_field_frame(vm.get(),&input,sizeof input,&old,sizeof old);
+            if(ran)out=upgrade(old);
+        } else ran=field::rein_field_frame(vm.get(),&input,sizeof input,&out,sizeof out);
+        verify(ran,"Game hook trapped or exceeded its frame budget");
         validate(out,pack);
         last=out;
         return last;

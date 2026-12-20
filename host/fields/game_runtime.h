@@ -34,7 +34,7 @@ struct Runtime {
             if(bound){Bindings guard(h,actor.u);release();}
             pack={};failed=false;
             if(time==std::filesystem::file_time_type{})return false;
-            pack=Package::decode(field::readFile(file,512*1024+16384));
+            pack=Package::decode(field::readFile(file,512*1024+maxImageTotal+16384));
             if(!bound) {
                 verify(h.api && h.engine && actor.bind(h),"No compatible main-game bindings");
                 bound=true;
@@ -63,12 +63,12 @@ struct Runtime {
                 program.open(pack);
             }
             sample.animation=actor.animation;sample.costume=actor.costume;
-            sample.unavailable=actor.unavailable;
+            sample.unavailable=actor.unavailable|menu.unavailable;
             controls.sample(sample,program);
             const auto before=program.last;
             const auto &out=program.tick(sample,pack);
             actor.apply(out,before,sample,pack);
-            menu.show(out,scale(controls.width,controls.height));
+            menu.show(out,scale(controls.width,controls.height),pack,sample.capabilities&Image);
         } catch(const std::exception &e) {
             failed=true;
             if(h.log)h.log(e.what());

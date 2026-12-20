@@ -7,6 +7,9 @@ from pydantic.v1 import conlist, constr, root_validator
 from .workshop import Model
 
 FILE = "game-v1.bin"
+# Overlay images, as host/fields/game_vm.h checks them again.
+MAX_IMAGES, MAX_IMAGE_BYTES, MAX_IMAGE_TOTAL = 16, 256 * 1024, 1024 * 1024
+MAX_IMAGE_SIDE, MAX_IMAGE_PIXELS = 512, 1024 * 1024
 Name = constr(strict=True, regex=r"[A-Za-z0-9_][A-Za-z0-9_ .()-]{0,62}\Z")
 
 
@@ -27,12 +30,18 @@ class Costume(Model):
 
 class GameProgram(Model):
     file: Name
+    abi: Literal[1, 2] = 1  # 2: the guest uses the RGH2 frame with speed and images
     actor: Name | None = None
     animations: conlist(Animation, max_items=16) = []
     costumes: conlist(Costume, max_items=8) = []
+    images: conlist(Name, max_items=MAX_IMAGES) = []
 
     @root_validator(skip_on_failure=True)
     def validate_actor(cls, fields):
+        if fields["images"] and fields["abi"] != 2:
+            raise ValueError('Overlay images need "abi": 2')
+        if len(set(fields["images"])) != len(fields["images"]):
+            raise ValueError("Use distinct overlay image names")
         if (fields["animations"] or fields["costumes"]) and not fields["actor"]:
             raise ValueError("Specify the field actor for animation and costume changes")
         for costume in fields["costumes"]:
@@ -44,6 +53,22 @@ class GameProgram(Model):
         return fields
 
 
+def images(files):
+    """Check (name, bytes) PNG overlay images against the player's limits."""
+    total = pixels = 0
+    for name, data in files:
+        if (not 33 <= len(data) <= MAX_IMAGE_BYTES
+                or data[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"):
+            raise ValueError(f"{name} must be a PNG of at most {MAX_IMAGE_BYTES // 1024} KiB")
+        w, h = struct.unpack(">II", data[16:24])
+        if not (0 < w <= MAX_IMAGE_SIDE and 0 < h <= MAX_IMAGE_SIDE):
+            raise ValueError(f"{name} needs an image of at most {MAX_IMAGE_SIDE} by {MAX_IMAGE_SIDE}")
+        total += len(data)
+        pixels += w * h
+    if total > MAX_IMAGE_TOTAL or pixels > MAX_IMAGE_PIXELS:
+        raise ValueError("Overlay images exceed 1 MiB or one megapixel together")
+
+
 def encode(active, cache):
     for row in active:
         if not row.get("gameProgram"):
@@ -53,7 +78,9 @@ def encode(active, cache):
         if not 0 < len(raw) <= 512 * 1024:
             raise ValueError("Invalid game program size")
         name = lambda value: (value or "").encode("ascii")
-        out = bytearray(struct.pack("<4s64sII", b"RGH1", name(spec.actor), len(spec.animations), len(spec.costumes)))
+        # Keep RGH1 for packs without "abi": 2, so they run unchanged on older players.
+        tag = b"RGH2" if spec.abi == 2 else b"RGH1"
+        out = bytearray(struct.pack("<4s64sII", tag, name(spec.actor), len(spec.animations), len(spec.costumes)))
         for a in spec.animations:
             out += struct.pack("<64s64s", name(a.clip), name(a.state))
         for c in spec.costumes:
@@ -61,5 +88,11 @@ def encode(active, cache):
             for p in c.parts:
                 out += struct.pack("<64s64sI", name(p.source), name(p.target),
                                    ("variant", "materials", "mesh").index(p.mode))
+        if spec.abi == 2:
+            files = [(image, (cache / row["assets"][image]).read_bytes()) for image in spec.images]
+            images(files)
+            out += struct.pack("<I", len(files))
+            for _, data in files:
+                out += struct.pack("<I", len(data)) + data
         return bytes(out) + raw
     return None

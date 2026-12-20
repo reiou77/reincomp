@@ -350,6 +350,9 @@ class Manifest(Model):
                 raise ValueError("Use a separate main game program")
             files.add(program)
             result[program] = program
+            for image in self.gameProgram.images:
+                files.add(filename(image, (".png",)))
+                result[image] = image
         if self.cameraProgram is not None:
             if not self.camera:
                 raise ValueError("A cameraProgram needs a follow camera profile")
@@ -419,7 +422,9 @@ class Manifest(Model):
             patches.append(row)
         extended = {}
         if self.gameProgram:
-            extended["gameProgram"] = self.gameProgram.dict()
+            # Records of packs without "abi": 2 stay as older players wrote them.
+            extended["gameProgram"] = self.gameProgram.dict(
+                exclude={"abi", "images"} if self.gameProgram.abi == 1 else set())
         if self.cameraProgram:
             extended["cameraProgram"] = self.cameraProgram
         menu = [m.dict(exclude=({"slot"} if m.slot == "both" else set()) |

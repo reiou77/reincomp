@@ -124,6 +124,52 @@ class SharedPacks(unittest.TestCase):
                 self.assertEqual(client.post(BASE+"/apply", json=[row]).status_code, 200)
                 self.assertFalse(target.exists())
 
+    def test_game_program_abi_2_with_images(self):
+        program = bytes.fromhex("0061736d01000000 01060160017f017f 03020100 050401010110 "
+                                "071202066d656d6f72790200056669656c640000 0a0601040020000b")
+        badge, dash = pixel(1), pixel(2)
+        controls = dict(file="controls.wasm", abi=2, images=["badge.png", "dash.png"])
+        spec = manifest("pictures", gameProgram=controls)
+        path = self.root / "pictures.zip"
+        media = {"controls.wasm": program, "badge.png": badge, "dash.png": dash}
+        mod_pack.build(self.source(spec, **media), path)
+        target = self.root / "game-v1.bin"
+        for platform in PLATFORMS:
+            with self.subTest(platform=platform):
+                client, _ = self.player(platform)
+                def upload(data):
+                    return client.post(BASE+"/import", files={"file": (path.name, data)})
+                for name, bad in (("badge.png", b"GIF89a" + badge[6:]), ("dash.png", badge + bytes(256 * 1024)),
+                                  ("dash.png", badge[:16] + struct.pack(">II", 513, 1) + badge[24:])):
+                    self.assertEqual(upload(archive(spec, {**media, name: bad})).status_code, 400)
+                self.assertEqual(upload(path.read_bytes()).json(), {"id": "pictures"})
+                item, = client.get(BASE+"/library").json()["mods"]
+                row = dict(id=item["id"], digest=item["digest"], enabled=True, values={})
+                self.assertEqual(client.post(BASE+"/apply", json=[row]).status_code, 200)
+                encoded = (struct.pack("<4s64sIII", b"RGH2", b"", 0, 0, 2) + struct.pack("<I", len(badge)) + badge
+                           + struct.pack("<I", len(dash)) + dash + program)
+                self.assertEqual(target.read_bytes(), encoded)
+                row["enabled"] = False
+                self.assertEqual(client.post(BASE+"/apply", json=[row]).status_code, 200)
+                self.assertFalse(target.exists())
+
+    def test_game_program_abi_and_image_rules(self):
+        parsed = mods.parse(json.dumps(manifest("old", gameProgram=dict(file="a.wasm"))), "android")
+        self.assertEqual(parsed.gameProgram.abi, 1)
+        self.assertNotIn("abi", parsed.resolve(parsed.settings({}), "android")["gameProgram"])
+        for data in (dict(file="a.wasm", abi=3), dict(file="a.wasm", images=["a.png"]),
+                     dict(file="a.wasm", abi=1, images=["a.png"]), dict(file="a.wasm", abi=2, images=["a.png"] * 2),
+                     dict(file="a.wasm", abi=2, images=["a.jpg"]), dict(file="a.wasm", abi=2, images=["../a.png"]),
+                     dict(file="a.wasm", abi=2, images=["i%d.png" % i for i in range(17)])):
+            with self.subTest(spec=data), self.assertRaises(ValueError):
+                mods.parse(json.dumps(manifest("invalid", gameProgram=data)), "android").resources("android")
+        from external_mods import game
+        game.images([("a.png", pixel(1))] * 16)
+        for files in ([("a.png", pixel(1)[:30])], [("a.png", pixel(1)[:16] + struct.pack(">II", 0, 1) + pixel(1)[24:])],
+                      [("a.png", pixel(1)[:16] + struct.pack(">II", 512, 512) + pixel(1)[24:])] * 5):
+            with self.subTest(files=len(files)), self.assertRaises(ValueError):
+                game.images(files)
+
     def test_game_program_requires_a_bounded_allowlist(self):
         for data in (dict(file="../bad.wasm"), dict(file="native.dll"),
                      dict(file="a.wasm", animations=[dict(clip="wave")]),

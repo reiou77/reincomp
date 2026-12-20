@@ -1,4 +1,6 @@
-// Example game-v1 guest. No Unity headers, imports or file access.
+// Example game guest. No Unity headers, imports or file access.
+// Without REINCOMP_GAME_V1 the pack declares "abi": 2. Without CONTROLS_ONLY
+// it also lists one overlay image, drawn on the first button.
 #include "game.h"
 using namespace reincomp::game;
 static Input sample;
@@ -35,6 +37,11 @@ extern "C" uint32_t field(int op) {
         command.level=2;
         command.x=0;command.z=1;
     }
+#ifndef REINCOMP_GAME_V1
+    // Hold RB while moving to run at 7.5 m/s. The host applies it only while
+    // the actor moves and returns to the clip's own speed when it is zero.
+    command.speed=(sample.held&RB) && (sample.capabilities&Speed)?7.5f:0;
+#endif
 #ifdef CONTROLS_ONLY
     command.count=2;
 #else
@@ -42,6 +49,9 @@ extern "C" uint32_t field(int op) {
 #endif
     control(0,-390,LB,"Hold LB",modifier);
     control(1,-130,Up,"Forward",command.drive==Drive::Move);
+#if !defined(CONTROLS_ONLY) && !defined(REINCOMP_GAME_V1)
+    command.widgets[0].image=1;
+#endif
 #ifndef CONTROLS_ONLY
     control(2,130,X,(sample.unavailable&Costume)?"No outfit":"Outfit",alternate);
     control(3,390,Y,(sample.unavailable&Animation)?"No clip":"Animation",emote);
