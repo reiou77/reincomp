@@ -1,6 +1,7 @@
 #pragma once
 #include "game_swap.h"
 #include <chrono>
+#include <mutex>
 
 namespace reincomp::game {
 struct Runtime {
@@ -125,6 +126,7 @@ inline Runtime &runtime() {
 template<class Keys> inline bool input(const Keys &keys) {
     auto &r=runtime();
     r.controls={keys.width,keys.height,keys.gameButtons,keys.dt,keys.x,keys.y,keys.inactive,keys.pointerHeld || keys.click};
+    r.controls.pad={keys.pad,keys.padLX,keys.padLY,keys.padRX,keys.padRY,keys.padLT,keys.padRT,keys.padDead};
     if(!r.active() || keys.inactive || !r.controls.touch)return false;
     float factor=scale(keys.width,keys.height);
     return r.program.hit((keys.x-keys.width*.5f)/factor,(keys.y-keys.height*.5f)/factor)!=0;
@@ -154,11 +156,24 @@ template<class Blocked> inline void desktopFrame(const ReincompSceneHost &h,Bloc
 inline std::atomic<uint32_t> mobileHeld{0};
 extern "C" void rein_game_buttons(unsigned buttons) {
     unsigned keys=0;
-    for(auto [bit,key]:std::array<std::pair<unsigned,Button>,14>{{
-        {13,A},{3,B},{1,X},{2,Y},{4,LB},{5,RB},{11,Up},{12,Right},{14,Left},{15,Down},
+    for(auto [bit,key]:std::array<std::pair<unsigned,Button>,16>{{
+        {13,A},{3,B},{1,X},{2,Y},{4,LB},{5,RB},{8,LS},{9,RS},{11,Up},{12,Right},{14,Left},{15,Down},
         {16,Up},{18,Down},{17,Left},{19,Right}}})
         if(buttons & (1u<<bit))keys|=key;
     mobileHeld.store(keys);
+}
+// The connected controller's sticks and triggers, as in PadFrame. The platform
+// UI thread sends them while the field has the controller, and connected=0 once
+// when it does not. A lock keeps the six values from one moment.
+struct MobilePad {
+    std::mutex lock;
+    PadFrame frame{};
+    void store(const PadFrame &next) {std::lock_guard<std::mutex> hold(lock);frame=next;}
+    PadFrame load() {std::lock_guard<std::mutex> hold(lock);return frame;}
+};
+inline MobilePad &mobilePad() {static MobilePad pad;return pad;}
+extern "C" void rein_game_pad(int connected,float lx,float ly,float rx,float ry,float lt,float rt,float dead) {
+    mobilePad().store(connected?PadFrame{true,lx,ly,rx,ry,lt,rt,dead}:PadFrame{});
 }
 #endif
 } // namespace reincomp::game

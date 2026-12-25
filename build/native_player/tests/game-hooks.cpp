@@ -265,14 +265,20 @@ P api(const char *name) {
 }
 }
 int main(int argc,char **argv) {
-    assert(argc>=2 && argc<=5);
+    assert(argc>=2 && argc<=6);
 #ifdef REINCOMP_HANDHELD_SCENE
     rein_game_buttons((1<<4)|(1<<11)|(1<<1)|(1<<2));
     assert(mobileHeld.load()==(LB|Up|X|Y));
     rein_game_buttons((1<<4)|(1<<16));
     assert(mobileHeld.load()==(LB|Up));
+    rein_game_buttons((1<<8)|(1<<9));
+    assert(mobileHeld.load()==(LS|RS));
     rein_game_buttons(0);
     assert(!mobileHeld.load());
+    rein_game_pad(1,.5f,-1,0,1,.25f,1,1);
+    assert(mobilePad().load().connected && mobilePad().load().ly==-1 && mobilePad().load().rt==1);
+    rein_game_pad(0,1,1,1,1,1,1,1);
+    assert(!mobilePad().load().connected && !mobilePad().load().lx);
 #endif
     const ReincompSceneHost bridge{api,engine,[](const char *s){std::cerr<<s<<'\n';}};
     Runtime r;
@@ -506,7 +512,7 @@ int main(int argc,char **argv) {
         tick(LB|Down);tick(0);assert(ours.empty() && placed==writes);
         r.frame(bridge,true);assert(!handles && body.visible);
     }
-    if(argc==5) {
+    if(argc>=5) {
         // Actor swap, through the game's own factory and ReplaceCurrentUserActor.
         r.clock=[]{return clockNow;};
         classOf[&agent]=&classes["MovementStrategyAttachingActorByAgent"];
@@ -620,6 +626,32 @@ int main(int argc,char **argv) {
         Node sixth;made(1013901,sixth);tick(0);tick(0);tick(0);
         assert(user==&sixth && !third.active && r.swap.result==SwapState::Done);
         assert(shows(("S2 "+std::to_string(swapActor|1013901u)+"c").c_str()));
+        r.frame(bridge,true);assert(!handles);
+    }
+    if(argc>=6) {
+        // An RGH3 pack reads the whole controller.
+        assert(r.refresh(argv[5],bridge) && r.pack.abi==v3::version);
+        tick(0);assert(lastLabel=="0 0 0 0 0 0 0 -");
+        r.controls.pad={true,1,0,0,-1,0,1,1};
+        tick(LS);assert(lastLabel=="100 0 0 -100 0 100 6 p");
+        // A trigger is pressed at half and let go below a quarter.
+        r.controls.pad={true,.1f,.1f,0,.6325f,.4f,.3f,1};
+        tick(0);assert(lastLabel=="0 0 0 50 40 30 2 p");
+        r.controls.pad.rt=.2f;
+        tick(0);assert(lastLabel=="0 0 0 50 40 20 0 p");
+        r.controls.pad.rt=.4f;
+        tick(RS);assert(lastLabel=="0 0 0 50 40 40 8 p");
+        r.controls.pad={};
+        // A touch control may act as a trigger.
+        r.controls.touch=true;r.controls.x=r.controls.width/2.f;r.controls.y=r.controls.height/2.f;
+        tick(0);assert(lastLabel=="0 0 0 0 0 0 2 -");
+        r.controls.touch=false;
+        // Older guests get neither the buttons nor the capability.
+        r.controls.pad={true,1,0,0,0,1,1,1};
+        assert(r.refresh(argv[2],bridge));
+        tick(LS|RS|Up);assert(r.pack.abi==v2::version && !r.actor.moving);
+        assert(r.program.previous==Up);
+        r.controls.pad={};
         r.frame(bridge,true);assert(!handles);
     }
     std::cout<<"game-v1 integration passed\n";

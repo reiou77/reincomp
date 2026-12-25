@@ -229,7 +229,15 @@ class LinuxDesktopInput {
                                    use && pad.held[linux_pad::B],use && pad.held[linux_pad::X]);
             if(use)keys.gameButtons|=(pad.held[linux_pad::Y]?8u:0u)|(pad.held[linux_pad::LB]?16u:0u)|
                                       (pad.held[linux_pad::RB]?32u:0u)|(pad.up?64u:0u)|(pad.down?128u:0u)|
-                                      (pad.left?256u:0u)|(pad.right?512u:0u);
+                                      (pad.left?256u:0u)|(pad.right?512u:0u)|
+                                      (pad.held[linux_pad::L3]?8192u:0u)|(pad.held[linux_pad::R3]?16384u:0u);
+            if(use) {
+                keys.pad=true;
+                keys.padLX=pad.lx/32767.f; keys.padLY=-pad.ly/32767.f;
+                keys.padRX=pad.rx/32767.f; keys.padRY=-pad.ry/32767.f;
+                keys.padLT=pad.lt; keys.padRT=pad.rt;
+                keys.padDead=play.settings().dead;
+            }
             keys.pointerHeld=focused && !covered && button;
             storyCovered=onStory(keys);
         }

@@ -191,13 +191,21 @@ class SharedPacks(unittest.TestCase):
         parsed = mods.parse(json.dumps(manifest("old", gameProgram=dict(file="a.wasm"))), "android")
         self.assertEqual(parsed.gameProgram.abi, 1)
         self.assertNotIn("abi", parsed.resolve(parsed.settings({}), "android")["gameProgram"])
-        for data in (dict(file="a.wasm", abi=3), dict(file="a.wasm", images=["a.png"]),
+        for data in (dict(file="a.wasm", abi=4), dict(file="a.wasm", images=["a.png"]),
                      dict(file="a.wasm", abi=1, images=["a.png"]), dict(file="a.wasm", abi=2, images=["a.png"] * 2),
                      dict(file="a.wasm", abi=2, images=["a.jpg"]), dict(file="a.wasm", abi=2, images=["../a.png"]),
                      dict(file="a.wasm", abi=2, images=["i%d.png" % i for i in range(17)])):
             with self.subTest(spec=data), self.assertRaises(ValueError):
                 mods.parse(json.dumps(manifest("invalid", gameProgram=data)), "android").resources("android")
         from external_mods import game
+        program = self.root / "a.wasm"
+        program.write_bytes(b"\0asm\1\0\0\0")
+        for abi, images in ((1, b""), (2, bytes(4)), (3, bytes(4))):
+            with self.subTest(abi=abi):
+                pad = mods.parse(json.dumps(manifest("pad", gameProgram=dict(file="a.wasm", abi=abi))), "android")
+                active = dict(pad.resolve(pad.settings({}), "android"), assets={"a.wasm": program.name})
+                self.assertEqual(game.encode([active], self.root),
+                                 struct.pack("<4s64sII", b"RGH%d" % abi, b"", 0, 0) + images + program.read_bytes())
         game.images([("a.png", pixel(1))] * 16)
         for files in ([("a.png", pixel(1)[:30])], [("a.png", pixel(1)[:16] + struct.pack(">II", 0, 1) + pixel(1)[24:])],
                       [("a.png", pixel(1)[:16] + struct.pack(">II", 512, 512) + pixel(1)[24:])] * 5):

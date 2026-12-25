@@ -46,7 +46,9 @@ int main() {
     assert(full.images.size()==maxImages && full.images[0]==many[0]);
     // A tag this player does not know is refused with the version message,
     // which is what a player built before RGH2 says about an RGH2 package.
-    assert(refusal(package("RGH3"))=="Unsupported game hook version");
+    assert(refusal(package("RGH4"))=="Unsupported game hook version");
+    auto pad=Package::decode(package("RGH3",{png(1,1)}));
+    assert(pad.abi==v3::version && pad.images.size()==1 && pad.wasm.size()==8);
     assert(refusal(package("RGH2",{png(1,1,32)}))!="");
     Bytes notPng=png(1,1);notPng[1]='J';
     assert(refusal(package("RGH2",{notPng}))=="Invalid game overlay image");
@@ -65,7 +67,7 @@ int main() {
     // An RGH1 frame becomes the current one with no speed, images or swap, and
     // the game's HUD left alone.
     // An RGH1 guest is given the Input fields before swap and nothing after.
-    static_assert(offsetof(Input,swap)==v1::inputSize && sizeof(Input)==v1::inputSize+8);
+    static_assert(offsetof(Input,swap)==v1::inputSize && v2::inputSize==v1::inputSize+8);
     v1::Output before;
     before.drive=Drive::Move;before.x=1;before.level=2;before.animation=0;before.count=1;
     before.widgets[0].button=LB;before.widgets[0].color=0x11223344;
@@ -80,5 +82,21 @@ int main() {
     bool refused=false;
     try {validate(upgrade(before),old);} catch(const std::exception &) {refused=true;}
     assert(refused);
+
+    // Only an RGH3 pack may put a trigger or stick click on a widget.
+    Output touch;
+    touch.count=1;touch.widgets[0].button=RT;
+    validate(touch,pad);
+    refused=false;
+    try {validate(touch,none);} catch(const std::exception &) {refused=true;}
+    assert(refused);
+
+    // Sticks: at rest inside the dead zone, 0 to 1 past it, never longer than 1.
+    float x=9,y=9;
+    stick(.1f,-.1f,.24f,x,y);assert(!x && !y);
+    stick(0,1,.24f,x,y);assert(!x && std::abs(y-1)<1e-5f);
+    stick(-1,1,.24f,x,y);assert(std::abs(std::hypot(x,y)-1)<1e-5f && x<0 && y>0);
+    stick(.62f,0,.24f,x,y);assert(std::abs(x-.5f)<1e-5f && !y);
+    stick(NAN,1,.24f,x,y);assert(!x && !y);
     std::cout<<"game package and frame layouts passed\n";
 }

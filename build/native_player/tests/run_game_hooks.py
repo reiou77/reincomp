@@ -15,15 +15,16 @@ from external_mods import game, read_pack
 from mod_fixtures import pixel
 
 
-def generate(parent, fixture, legacy=False, swap=False):
+def generate(parent, fixture, legacy=False, swap=False, pad=False):
     """legacy builds the guest for the RGH1 frame, as packs made before "abi": 2.
-    swap builds the actor swap test guest, which has no actor filter."""
-    name = "swap" if swap else ("fixture" if fixture else "field-controls") + ("-v1" if legacy else "")
+    swap builds the actor swap test guest, which has no actor filter.
+    pad builds the RGH3 test guest, which shows the controller it was given."""
+    name = "pad" if pad else "swap" if swap else ("fixture" if fixture else "field-controls") + ("-v1" if legacy else "")
     source = parent / name
     source.mkdir()
     program = dict(file="controls.wasm")
     if not legacy:
-        program.update(abi=2)
+        program.update(abi=3 if pad else 2)
     if fixture:
         program.update(actor="hero", animations=[dict(clip="wave", state="idle")],
                        costumes=[dict(parts=[dict(source="body", target="coat")])])
@@ -40,7 +41,9 @@ def generate(parent, fixture, legacy=False, swap=False):
                     "-fno-rtti", "-nostdlib", "-O2", *([] if fixture else ["-DCONTROLS_ONLY"]),
                     *(["-DREINCOMP_GAME_V1"] if legacy else []),
                     "-Wl,--no-entry,--export=field,--export-memory,--max-memory=1048576,--strip-all",
-                    Path(__file__).with_name("game-swap-guest.cpp") if swap else ROOT / "sdk/field/game_example.cpp",
+                    *(["-DREINCOMP_GAME_V3"] if pad else []),
+                    Path(__file__).with_name("game-pad-guest.cpp" if pad else "game-swap-guest.cpp") if swap or pad
+                    else ROOT / "sdk/field/game_example.cpp",
                     "-o", source / program["file"]], check=True)
     archive = parent / (name + ".zip")
     print(*mod_pack.build(source, archive), sep="\n", flush=True)
@@ -66,6 +69,7 @@ def main():
             fixture = generate(work, True)
             legacy = generate(work, True, legacy=True)
             swap = generate(work, False, swap=True)
+            pad = generate(work, False, pad=True)
             exe = work / ("test.exe" if os.name == "nt" else "test")
             libraries = (["-static", "-lbcrypt", "-lws2_32", "-luserenv", "-lntdll", "-lsynchronization"]
                          if os.name == "nt" else ["-lpthread", "-lm", "-ldl"])
@@ -73,7 +77,7 @@ def main():
                 subprocess.run([os.environ.get("CXX", "g++"), "-std=c++17", "-O1", *defines,
                                 "-I" + str(ROOT / "host"), Path(__file__).with_name("game-hooks.cpp"),
                                 args.vm, *libraries, "-o", exe], check=True)
-                subprocess.run([exe, fixture, sample, legacy, swap], check=True)
+                subprocess.run([exe, fixture, sample, legacy, swap, pad], check=True)
 
 
 if __name__ == "__main__":

@@ -796,7 +796,15 @@ static void advance(){
         int y=buttons&XINPUT_GAMEPAD_DPAD_UP?32767:buttons&XINPUT_GAMEPAD_DPAD_DOWN?-32767:pad.sThumbLY;
         remote.update(keys,usePad?x:0,usePad?y:0,buttons&XINPUT_GAMEPAD_A,buttons&XINPUT_GAMEPAD_B,buttons&XINPUT_GAMEPAD_X);
         keys.gameButtons|=(buttons&XINPUT_GAMEPAD_Y?8u:0u)|(buttons&XINPUT_GAMEPAD_LEFT_SHOULDER?16u:0u)|
-                          (buttons&XINPUT_GAMEPAD_RIGHT_SHOULDER?32u:0u);
+                          (buttons&XINPUT_GAMEPAD_RIGHT_SHOULDER?32u:0u)|
+                          (buttons&XINPUT_GAMEPAD_LEFT_THUMB?8192u:0u)|(buttons&XINPUT_GAMEPAD_RIGHT_THUMB?16384u:0u);
+        if(usePad){
+            keys.pad=true;
+            keys.padLX=pad.sThumbLX/32767.f;keys.padLY=pad.sThumbLY/32767.f;
+            keys.padRX=pad.sThumbRX/32767.f;keys.padRY=pad.sThumbRY/32767.f;
+            keys.padLT=pad.bLeftTrigger/255.f;keys.padRT=pad.bRightTrigger/255.f;
+            keys.padDead=tuning.dead;
+        }
         storyCovered=story(&keys);
         if(storyCovered){pad={};padConnected=false;swipe={};touchpadClick=false;}
     }

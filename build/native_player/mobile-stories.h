@@ -190,6 +190,7 @@ struct MobileStories {
             bunker_pad_state(&pad);
             auto &controls=hooks.controls;
             controls={next.width,next.height,reincomp::game::mobileHeld.load(),next.dt,next.x,next.y,inactive};
+            controls.pad=reincomp::game::mobilePad().load();
             // Keep the two physical contacts independent. Menu hit tests
             // never use the story player's tap-on-release interpretation.
             for(int i=0;i<n && i<2 && !inactive;i++) {
@@ -201,7 +202,7 @@ struct MobileStories {
                     else {controls.second=true;controls.x2=p.x;controls.y2=p.y;}
                 }
             }
-            if(inactive)reincomp::game::mobileHeld.store(0);
+            if(inactive){reincomp::game::mobileHeld.store(0);reincomp::game::mobilePad().store({});}
             hooks.frame(bridge,inactive || u.failed || player.opened || pad.screen!=PAD_SCREEN_FIELD ||
                         pad.popover || stage.runner.pending.load()!=0);
         }

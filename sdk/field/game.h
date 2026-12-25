@@ -3,7 +3,8 @@
 // Export memory and field(int). Return the Input offset for field(0), 0 for
 // field(1), and the updated Output offset for field(2). One VM per field actor.
 // A pack declares "abi": 2 to run a guest built with this layout. Define
-// REINCOMP_GAME_V1 to build a guest for a pack without it (RGH1).
+// REINCOMP_GAME_V1 to build a guest for a pack without it (RGH1), or
+// REINCOMP_GAME_V3 for a pack with "abi": 3, which reads the whole controller.
 #include <stdint.h>
 
 namespace reincomp::game {
@@ -12,11 +13,14 @@ constexpr unsigned maxWidgets = 8;
 constexpr float maxSpeed = 15;
 enum Button : uint32_t {
     A=1, B=2, X=4, Y=8, LB=16, RB=32, Up=64, Down=128, Left=256, Right=512,
-    Touch=1024, FirstWidget=1u<<16
+    Touch=1024,
+    // RGH3 only: the triggers, pulled halfway or more, and the stick clicks.
+    LT=2048, RT=4096, LS=8192, RS=16384,
+    FirstWidget=1u<<16
 };
 enum Capability : uint32_t {
     Movement=1, Animation=2, Costume=4, Overlay=8, MeshSwap=16, Speed=32, Image=64,
-    HudLayout=128, Swap=256
+    HudLayout=128, Swap=256, Pad=512
 };
 enum class Drive : uint32_t { Stock, Move, Stop };
 // The game's own field HUD elements a program may hide or move: the Mama menu
@@ -88,12 +92,29 @@ struct Output {
     Widget widgets[maxWidgets]{};
 };
 static_assert(sizeof(Hud)==12 && sizeof(Widget)==108 && sizeof(Output)==928, "game-v2 layout");
+// An RGH2 guest is given only the first 152 bytes of Input.
+constexpr unsigned inputSize = 152;
 } // namespace v2
 
-#ifdef REINCOMP_GAME_V1
+// RGH3 adds the controller's sticks, triggers and stick clicks to Input. Its
+// Output is RGH2's, and a widget may also act as one of the new buttons.
+namespace v3 {
+constexpr uint32_t version = 0x33484752u; // RGH3
+using v2::Widget;
+struct Output : v2::Output {
+    constexpr Output() { abi=version; }
+};
+static_assert(sizeof(Output)==sizeof(v2::Output), "game-v3 layout");
+} // namespace v3
+
+#if defined(REINCOMP_GAME_V1)
 using v1::version;
 using v1::Widget;
 using v1::Output;
+#elif defined(REINCOMP_GAME_V3)
+using v3::version;
+using v3::Widget;
+using v3::Output;
 #else
 using v2::version;
 using v2::Widget;
@@ -111,9 +132,13 @@ struct Input {
     // A request made while another is Working is refused and not queued.
     uint32_t swap=0;
     SwapState swapState=SwapState::Idle;
+    // RGH3 only: the sticks past their dead zone, at most 1 long, positive right
+    // and up, and the triggers from 0 to 1. All zero without the Pad capability.
+    float leftX=0, leftY=0, rightX=0, rightY=0, leftTrigger=0, rightTrigger=0;
     bool chord(uint32_t mask) const {
         return (held & mask)==mask && (pressed & mask)!=0;
     }
 };
-static_assert(sizeof(Input)==152 && __builtin_offsetof(Input,swap)==v1::inputSize, "game input layout");
+static_assert(sizeof(Input)==176 && __builtin_offsetof(Input,swap)==v1::inputSize &&
+              __builtin_offsetof(Input,leftX)==v2::inputSize, "game input layout");
 } // namespace reincomp::game

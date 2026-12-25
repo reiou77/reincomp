@@ -5,8 +5,8 @@
 #include <cmath>
 #include <string_view>
 
-#ifdef REINCOMP_GAME_V1
-#error "The host reads both layouts. Define REINCOMP_GAME_V1 only for a guest."
+#if defined(REINCOMP_GAME_V1) || defined(REINCOMP_GAME_V3)
+#error "The host reads every layout. Define REINCOMP_GAME_V1 or REINCOMP_GAME_V3 only for a guest."
 #endif
 
 namespace reincomp::game {
@@ -38,7 +38,7 @@ struct Package {
         // RGH1 packages keep the original frame layout and have no images.
         Package p;
         p.abi=b.get<uint32_t>();
-        verify(p.abi==v1::version || p.abi==v2::version,"Unsupported game hook version");
+        verify(p.abi==v1::version || p.abi==v2::version || p.abi==v3::version,"Unsupported game hook version");
         auto name=[&](bool optional=false) {
             auto s=b.take(64);
             const char *text=reinterpret_cast<const char *>(s.p);
@@ -61,7 +61,7 @@ struct Package {
                 parts.push_back(part);
             }
         }
-        if(p.abi==v2::version) {
+        if(p.abi!=v1::version) {
             auto count=b.number(maxImages);
             size_t total=0,pixels=0;
             for(unsigned i=0;i<count;i++) {
@@ -124,7 +124,11 @@ inline bool validLabel(const char *text) {
     return true;
 }
 
+// The buttons only an RGH3 guest reads, or may put on a widget.
+constexpr uint32_t padButtons=LT|RT|LS|RS;
+
 inline void validate(const Output &out,const Package &pack) {
+    const uint32_t buttons=1023|(pack.abi==v3::version?padButtons:0u);
     verify(out.abi==version && out.count<=maxWidgets && out.animation<=pack.clips.size() &&
            out.costume<=pack.costumes.size() && uint32_t(out.drive)<=uint32_t(Drive::Stop),
            "Invalid game hook command");
@@ -138,7 +142,7 @@ inline void validate(const Output &out,const Package &pack) {
         auto &w=out.widgets[i];
         verify(w.width>=24 && w.height>=24 && w.height<=180 && w.width<=880 &&
                std::abs(w.x)+w.width/2<=640 && std::abs(w.y)+w.height/2<=360 &&
-               w.button<=1023 && !(w.button & (w.button-1)), "Invalid game overlay bounds");
+               !(w.button & ~buttons) && !(w.button & (w.button-1)), "Invalid game overlay bounds");
         // TextMeshPro parses rich text by default. Never forward tags, embedded
         // links or unterminated guest strings to the player's UI.
         verify(std::memchr(w.label,0,sizeof w.label)!=nullptr);
@@ -181,6 +185,7 @@ struct Program {
         return 0;
     }
     const Output &tick(Input input,const Package &pack) {
+        if(pack.abi!=v3::version){input.held&=~padButtons;input.capabilities&=~uint32_t(Pad);}
         input.first=first;
         input.pressed=input.held & ~previous;
         input.released=previous & ~input.held;
@@ -196,7 +201,12 @@ struct Program {
             v1::Output old;
             ran=field::rein_field_frame(vm.get(),&input,v1::inputSize,&old,sizeof old);
             if(ran)out=upgrade(old);
-        } else ran=field::rein_field_frame(vm.get(),&input,sizeof input,&out,sizeof out);
+        } else {
+            const bool pad=pack.abi==v3::version;
+            ran=field::rein_field_frame(vm.get(),&input,pad?sizeof input:v2::inputSize,&out,sizeof out);
+            // Both write the same frame, each with its own tag.
+            if(ran)out.abi=out.abi==pack.abi?version:0;
+        }
         verify(ran,"Game hook trapped or exceeded its frame budget");
         validate(out,pack);
         last=out;
@@ -209,6 +219,22 @@ struct Program {
 inline float scale(int width,int height) {
     return std::max(.01f,std::min(width/1280.f,height/720.f));
 }
+// One controller frame, as each player reads it: sticks and triggers before any
+// dead zone, positive right and up. The player's dead zone setting scales the
+// share of a stick's travel that counts as rest.
+struct PadFrame {
+    bool connected=false;
+    float lx=0,ly=0,rx=0,ry=0,lt=0,rt=0,dead=1;
+};
+inline void stick(float x,float y,float dead,float &outX,float &outY) {
+    outX=outY=0;
+    if(!std::isfinite(x) || !std::isfinite(y))return;
+    const float length=std::hypot(x,y);
+    dead=std::clamp(dead,0.f,.9f);
+    if(length<=dead)return;
+    const float amount=std::min(1.f,(length-dead)/(1-dead))/length;
+    outX=x*amount;outY=y*amount;
+}
 struct Controls {
     int width=0,height=0;
     uint32_t held=0;
@@ -216,11 +242,24 @@ struct Controls {
     bool inactive=true, touch=false;
     float x2=0,y2=0;
     bool second=false;
+    PadFrame pad{};
     void sample(Input &in,const Program &program) const {
         float s=scale(width,height);
         in.seconds=std::isfinite(seconds)?std::clamp(seconds,0.f,.1f):0.f;
         in.pointerX=(x-width*.5f)/s;in.pointerY=(y-height*.5f)/s;
         in.held=held;
+        if(pad.connected) {
+            in.capabilities|=Pad;
+            const float rest=std::isfinite(pad.dead)?pad.dead:1;
+            stick(pad.lx,pad.ly,.24f*rest,in.leftX,in.leftY);
+            stick(pad.rx,pad.ry,.265f*rest,in.rightX,in.rightY);
+            auto pull=[](float v){return std::isfinite(v)?std::clamp(v,0.f,1.f):0.f;};
+            in.leftTrigger=pull(pad.lt);in.rightTrigger=pull(pad.rt);
+            // Half a pull presses the button and a quarter lets it go, as in the
+            // player's own controls.
+            auto pulled=[&](float v,uint32_t key){return v>=(program.previous&key?.25f:.5f)?key:0u;};
+            in.held|=pulled(in.leftTrigger,LT)|pulled(in.rightTrigger,RT);
+        }
         if(touch)in.held|=Touch|program.hit(in.pointerX,in.pointerY);
         if(second)in.held|=Touch|program.hit((x2-width*.5f)/s,(y2-height*.5f)/s);
     }

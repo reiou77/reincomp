@@ -11,6 +11,10 @@ struct Input {
     bool pointerHeld=false;
     unsigned short bindings; // bit 0 selects controls, bits 1..9 are shortcuts
     float dragX,dragY; // normalized single finger direction, positive up
+    // The controller for field programs: sticks before any dead zone, positive
+    // right and up, the triggers, and the player's dead zone setting.
+    bool pad=false;
+    float padLX=0,padLY=0,padRX=0,padRY=0,padLT=0,padRT=0,padDead=1;
 };
 
 struct Controller {

@@ -78,7 +78,7 @@ def sources():
     paths.update(tests + name for name in ("test_gameplay_packs.py", "test_mod_mesh.py",
                  "test_mod_server.py", "test_workshop.py", "test_shared_packs.py", "test_external_mods.py",
                  "test_picturebook.py", "test_fields.py", "mod_fixtures.py", "verify_gameplay.py", "mod-story.cpp",
-                 "mobile-stories.cpp", "game-hooks.cpp", "game-swap-guest.cpp", "run_game_hooks.py", "portable-field.cpp", "field-handheld.cpp",
+                 "mobile-stories.cpp", "game-hooks.cpp", "game-swap-guest.cpp", "game-pad-guest.cpp", "run_game_hooks.py", "portable-field.cpp", "field-handheld.cpp",
                  "mod-tactics.cpp", "mod-workshop.cpp", "inertia-camera.c", "external-follow.c",
                  "free-cam-controls.cpp", "camera/free_cam_pose.h"))
     paths.update("build/picturebook/" + name for name in
