@@ -2,6 +2,7 @@
 #include "../../host/mod_story_input.h"
 #include "control_latch.h"
 #include "pad-native.h"
+#include "../../host/pad_layout.h"
 namespace desktop_input {
 // The native focus and movement rules every player shares, and the game side's half of them.
 static pad_native::Router padNative;
@@ -63,20 +64,35 @@ static bool boundKey(int scope,int vk){
     const bool held=allowedKey(code) && physicalKey(nativeKey(code));
     return scope==CB_CAMERA ? held : latch.key(code,held);
 }
+// XInput bits by Bunker's button numbers (PadButton). The last two are its own
+// button (Back, or View) and the touchpad pressed, which does what A does.
+static constexpr WORD padMasks[]={0,XINPUT_GAMEPAD_X,XINPUT_GAMEPAD_Y,XINPUT_GAMEPAD_B,
+    XINPUT_GAMEPAD_LEFT_SHOULDER,XINPUT_GAMEPAD_RIGHT_SHOULDER,0,0,XINPUT_GAMEPAD_LEFT_THUMB,
+    XINPUT_GAMEPAD_RIGHT_THUMB,XINPUT_GAMEPAD_START,XINPUT_GAMEPAD_DPAD_UP,XINPUT_GAMEPAD_DPAD_RIGHT,
+    XINPUT_GAMEPAD_A,XINPUT_GAMEPAD_DPAD_LEFT,XINPUT_GAMEPAD_DPAD_DOWN,XINPUT_GAMEPAD_BACK,XINPUT_GAMEPAD_A};
+// A game program's layout in place of the bindings. True when it applied.
+static bool layOut(XINPUT_GAMEPAD &pad,bool touchpadClick,const reincomp::game::PadNow &now,
+                   reincomp::game::PadRemap &state){
+    float values[reincomp::game::padButtonCount]{};
+    for(int i=1;i<reincomp::game::PadClick;++i)values[i]=(pad.wButtons&padMasks[i])?255.f:0.f;
+    values[6]=pad.bLeftTrigger;values[7]=pad.bRightTrigger;
+    values[reincomp::game::PadClick]=touchpadClick?255.f:0.f;
+    const bool mapped=state.apply(now,values,255);
+    for(WORD mask:padMasks)pad.wButtons&=~mask;
+    for(int i=1;i<reincomp::game::padButtonCount;++i)if(values[i]>=128)pad.wButtons|=padMasks[i];
+    pad.bLeftTrigger=BYTE(values[6]);pad.bRightTrigger=BYTE(values[7]);
+    return mapped;
+}
 static void mapPad(XINPUT_GAMEPAD &pad,int scope){
     if(!bindings.active || scope<0 || scope>=CB_COUNT)return;
-    static constexpr WORD masks[]={0,XINPUT_GAMEPAD_X,XINPUT_GAMEPAD_Y,XINPUT_GAMEPAD_B,
-        XINPUT_GAMEPAD_LEFT_SHOULDER,XINPUT_GAMEPAD_RIGHT_SHOULDER,0,0,XINPUT_GAMEPAD_LEFT_THUMB,
-        XINPUT_GAMEPAD_RIGHT_THUMB,XINPUT_GAMEPAD_START,XINPUT_GAMEPAD_DPAD_UP,XINPUT_GAMEPAD_DPAD_RIGHT,
-        XINPUT_GAMEPAD_A,XINPUT_GAMEPAD_DPAD_LEFT,XINPUT_GAMEPAD_DPAD_DOWN};
     float values[CB_PAD_END]{};
-    for(int i=1;i<CB_PAD_END;++i)values[i]=(pad.wButtons&masks[i])?255.f:0.f;
+    for(int i=1;i<CB_PAD_END;++i)values[i]=(pad.wButtons&padMasks[i])?255.f:0.f;
     values[6]=pad.bLeftTrigger;values[7]=pad.bRightTrigger;
     if(scope!=CB_CAMERA)latch.filter(values,64.f);
     cb_buttons(&bindings,scope,values);
     for(int i=1;i<CB_PAD_END;++i){
-        if(values[i]>=128)pad.wButtons|=masks[i];
-        else pad.wButtons&=~masks[i];
+        if(values[i]>=128)pad.wButtons|=padMasks[i];
+        else pad.wButtons&=~padMasks[i];
     }
     pad.bLeftTrigger=BYTE(values[6]);pad.bRightTrigger=BYTE(values[7]);
 }
@@ -273,7 +289,7 @@ struct FreeCam {
         input=reinterpret_cast<void(*)(const float *)>(GetProcAddress(dll,"DesktopFreeCamInput"));
     }
     // True while the camera is flown: the controller and the wheel are used up here.
-    bool sample(bool game,bool connected,XINPUT_GAMEPAD &pad,Point mouse,bool look,float *wheel,float dt,float dead,bool keyboard){
+    bool sample(bool game,bool connected,XINPUT_GAMEPAD &pad,WORD chord,Point mouse,bool look,float *wheel,float dt,float dead,bool keyboard){
         resolve();
         if(!toggle || !active || !input)return false;
         const auto held=[&](int vk){return game && keyboard && boundKey(CB_CAMERA,vk);};
@@ -291,7 +307,7 @@ struct FreeCam {
             const auto move=thumb(pad.sThumbLX,pad.sThumbLY,int(XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE*dead));
             const auto aim=thumb(pad.sThumbRX,pad.sThumbRY,int(XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE*dead));
             stick.connected=true;
-            stick.sticks=(pad.wButtons&sticks)==sticks;
+            stick.sticks=(chord&sticks)==sticks;
             stick.fast=(cameraPad.wButtons&XINPUT_GAMEPAD_A)!=0;
             stick.x=(cameraPad.wButtons&XINPUT_GAMEPAD_X)!=0; stick.y=(cameraPad.wButtons&XINPUT_GAMEPAD_Y)!=0;
             stick.rb=(pad.wButtons&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0;
@@ -797,7 +813,10 @@ static void advance(){
         remote.update(keys,usePad?x:0,usePad?y:0,buttons&XINPUT_GAMEPAD_A,buttons&XINPUT_GAMEPAD_B,buttons&XINPUT_GAMEPAD_X);
         keys.gameButtons|=(buttons&XINPUT_GAMEPAD_Y?8u:0u)|(buttons&XINPUT_GAMEPAD_LEFT_SHOULDER?16u:0u)|
                           (buttons&XINPUT_GAMEPAD_RIGHT_SHOULDER?32u:0u)|
-                          (buttons&XINPUT_GAMEPAD_LEFT_THUMB?8192u:0u)|(buttons&XINPUT_GAMEPAD_RIGHT_THUMB?16384u:0u);
+                          (buttons&XINPUT_GAMEPAD_LEFT_THUMB?8192u:0u)|(buttons&XINPUT_GAMEPAD_RIGHT_THUMB?16384u:0u)|
+                          (buttons&XINPUT_GAMEPAD_BACK?uint32_t(reincomp::game::View):0u)|
+                          (buttons&XINPUT_GAMEPAD_START?uint32_t(reincomp::game::Start):0u)|
+                          (usePad && tuning.touchpad && touchpadClick?uint32_t(reincomp::game::TouchpadClick):0u);
         if(usePad){
             keys.pad=true;
             keys.padLX=pad.sThumbLX/32767.f;keys.padLY=pad.sThumbLY/32767.f;
@@ -879,10 +898,15 @@ static void advance(){
     // A held attack or dodge must not become Auto Run, a skill or Back
     // when a menu opens or the wave ends. Wait for a physical release.
     static WORD battleButtons=0;
+    static bool laidOut=false,paneUp=false;  // last frame's
+    static reincomp::game::PadRemap laid;
     battleButtons &= pad.wButtons;
-    if (!inBattle && !bindings.active) pad.wButtons &= ~battleButtons;
+    if (!inBattle && !bindings.active && !laidOut) pad.wButtons &= ~battleButtons;
     if(!tuning.touchpad){swipe={};touchpadClick=false;}
-    flying=freeCam.sample((gameKeys || backgroundPad) && !storyCovered,padConnected,pad,pos,
+    // The free camera's two sticks are Bunker's chord: under a program's layout they are the jobs.
+    auto chord=pad;
+    if(laidOut){auto state=laid;layOut(chord,false,laid.last,state);}
+    flying=freeCam.sample((gameKeys || backgroundPad) && !storyCovered,padConnected,pad,chord.wButtons,pos,
                           gameKeys && mouseHeld(1)!=0,wheel,dt,tuning.dead,gameKeys);
     if(flying){swipe={};touchpadClick=false;}
     // Which screen the game shows decides what X, Y and the D-pad do; a battle rests the ring on the selected character.
@@ -910,7 +934,15 @@ static void advance(){
         }
         lastScreen=screen;
     }
-    if(touchpadClick)pad.wButtons|=XINPUT_GAMEPAD_A;
+    // A game program's controller layout (host/pad_layout.h) takes the place of the bindings where it has
+    // one. Bunker's own pane and the free camera keep their controls.
+    static const auto layoutNow=reinterpret_cast<void(*)(int,reincomp::game::PadNow *)>(
+        GetProcAddress(GetModuleHandleW(L"GameAssembly.dll"),"GamePadNow"));
+    reincomp::game::PadNow layout;
+    if(padConnected && !paneUp && !flying && layoutNow)layoutNow(inBattle?CB_REALTIME:screen,&layout);
+    laidOut=layOut(pad,touchpadClick,layout,laid);
+    if(layout.sticks&reincomp::game::PadLeftStick)pad.sThumbLX=pad.sThumbLY=0;
+    if(layout.sticks&reincomp::game::PadRightStick)pad.sThumbRX=pad.sThumbRY=0;
     // Bunker owns keyboard focus while open, so handle its toggle on both
     // sides of the WebView. Require a release after reconnect or refocus.
     static bool launcherButtonReady=false;
@@ -938,6 +970,7 @@ static void advance(){
     const bool aiming=aim.x || aim.y || swipe.x || swipe.y || touchpadClick;
     const bool dashboard=storyCovered || browserPad.route(window,focused && padConnected,pad,controllerCursor.client,dt,hit,
                                                           bunker::web_controller::post,aiming);
+    paneUp=dashboard;
     if(browserPad.selecting && controllerCursor.showing){
         controller_cursor::display(window,{},0);
         controllerCursor.showing=false;
@@ -946,7 +979,7 @@ static void advance(){
     const int scope=inBattle ? CB_REALTIME : screen;
     latch.begin(bindings,dashboard ? CB_COUNT : flying ? CB_CAMERA : scope,
                 [&](int code){return gameKeys && GetAsyncKeyState(nativeKey(code))<0;});
-    if(!dashboard && !flying)mapPad(pad,scope);
+    if(!dashboard && !flying && !laidOut)mapPad(pad,scope);
     // Bunker gets first refusal on Back, even when an item pop-up is
     // visible in the game underneath it. A held B closes only one layer.
     static bool popoverBack=false;

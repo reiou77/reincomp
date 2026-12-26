@@ -70,6 +70,7 @@ def sources():
              "docs/portable-mods.md", "docs/game-hooks.md", "docs/external-mods.md", "docs/external-gameplay.md",
              "docs/build-a-mod.md", "docs/portable-fields.md", "docs/picturebooks.md",
              "sdk/reincomp_scene.h", "sdk/reincomp_mod.h",
+             "host/pad_layout.h",
              "host/field_vm/Cargo.toml", "host/field_vm/Cargo.lock", "host/field_vm/src/lib.rs",
              native + "external_mods/field-notices.txt"}
     paths.update(native + name for name in ("external-mods.js", "external-mods.css", "octo_cache.py",

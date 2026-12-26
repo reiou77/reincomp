@@ -143,7 +143,8 @@ class LinuxDesktopInput {
             const auto move=bunker::desktop_touch::thumb(pad.lx,up(pad.ly),7849*dead);
             const auto aim=bunker::desktop_touch::thumb(pad.rx,up(pad.ry),8689*dead);
             stick.connected=true;
-            stick.sticks=pad.held[linux_pad::L3] && pad.held[linux_pad::R3];
+            const auto chord=play.underLayout(pad);
+            stick.sticks=chord.held[linux_pad::L3] && chord.held[linux_pad::R3];
             stick.fast=cameraPad.held[linux_pad::A];
             stick.x=cameraPad.held[linux_pad::X]; stick.y=cameraPad.held[linux_pad::Y];
             stick.rb=pad.held[linux_pad::RB];
@@ -214,7 +215,7 @@ class LinuxDesktopInput {
         const float dt=delta();
         int w=width(),h=height();
         auto pad=joystick.read(now,play.settings().enabled);
-        bunker(w,h,focused,pad.connected && pad.held[linux_pad::Bunker]);
+        bunker(w,h,focused,pad.connected && play.underLayout(pad).held[linux_pad::Bunker]);
         if (onFrame) onFrame();
         const bool page=pageCovers && pageCovers(w,h);
         const bool backgroundPad=backgroundInput && pad.connected && !page && !covered;
@@ -230,7 +231,9 @@ class LinuxDesktopInput {
             if(use)keys.gameButtons|=(pad.held[linux_pad::Y]?8u:0u)|(pad.held[linux_pad::LB]?16u:0u)|
                                       (pad.held[linux_pad::RB]?32u:0u)|(pad.up?64u:0u)|(pad.down?128u:0u)|
                                       (pad.left?256u:0u)|(pad.right?512u:0u)|
-                                      (pad.held[linux_pad::L3]?8192u:0u)|(pad.held[linux_pad::R3]?16384u:0u);
+                                      (pad.held[linux_pad::L3]?8192u:0u)|(pad.held[linux_pad::R3]?16384u:0u)|
+                                      (pad.held[linux_pad::Bunker]?uint32_t(reincomp::game::View):0u)|
+                                      (pad.held[linux_pad::Menu]?uint32_t(reincomp::game::Start):0u);
             if(use) {
                 keys.pad=true;
                 keys.padLX=pad.lx/32767.f; keys.padLY=-pad.ly/32767.f;

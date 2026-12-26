@@ -110,6 +110,7 @@ play_controller::Core linuxPadCore() {
     core.walk=bunker_pad_walk;
     core.backs=bunker_pad_host_backs;
     core.native=linuxPadNative();
+    core.padNow=[](int screen,reincomp::game::PadNow *out){*out=reincomp::game::sharedPad().now(screen);};
     core.background=linuxPadBackground;
     return core;
 }

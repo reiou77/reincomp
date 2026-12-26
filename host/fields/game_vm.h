@@ -5,8 +5,8 @@
 #include <cmath>
 #include <string_view>
 
-#if defined(REINCOMP_GAME_V1) || defined(REINCOMP_GAME_V3)
-#error "The host reads every layout. Define REINCOMP_GAME_V1 or REINCOMP_GAME_V3 only for a guest."
+#if defined(REINCOMP_GAME_V1) || defined(REINCOMP_GAME_V3) || defined(REINCOMP_GAME_V4)
+#error "The host reads every layout. Define REINCOMP_GAME_V1, _V3 or _V4 only for a guest."
 #endif
 
 namespace reincomp::game {
@@ -38,7 +38,8 @@ struct Package {
         // RGH1 packages keep the original frame layout and have no images.
         Package p;
         p.abi=b.get<uint32_t>();
-        verify(p.abi==v1::version || p.abi==v2::version || p.abi==v3::version,"Unsupported game hook version");
+        verify(p.abi==v1::version || p.abi==v2::version || p.abi==v3::version || p.abi==v4::version,
+               "Unsupported game hook version");
         auto name=[&](bool optional=false) {
             auto s=b.take(64);
             const char *text=reinterpret_cast<const char *>(s.p);
@@ -124,11 +125,19 @@ inline bool validLabel(const char *text) {
     return true;
 }
 
-// The buttons only an RGH3 guest reads, or may put on a widget.
+// The buttons only an RGH3 or RGH4 guest reads, or may put on a widget.
 constexpr uint32_t padButtons=LT|RT|LS|RS;
+// And those only an RGH4 guest does.
+constexpr uint32_t layoutButtons=View|Start|TouchpadClick;
+
+inline void validate(const PadLayout &pad) {
+    verify(pad.maps<(1u<<padContexts) && pad.sticks<=(PadLeftStick|PadRightStick),"Invalid controller layout");
+    for(auto &context:pad.map)for(auto job:context)verify(job<=PadView,"Invalid controller layout");
+}
 
 inline void validate(const Output &out,const Package &pack) {
-    const uint32_t buttons=1023|(pack.abi==v3::version?padButtons:0u);
+    const uint32_t buttons=1023|(pack.abi==v3::version?padButtons:0u)|
+                           (pack.abi==v4::version?padButtons|layoutButtons:0u);
     verify(out.abi==version && out.count<=maxWidgets && out.animation<=pack.clips.size() &&
            out.costume<=pack.costumes.size() && uint32_t(out.drive)<=uint32_t(Drive::Stop),
            "Invalid game hook command");
@@ -169,12 +178,13 @@ inline Output upgrade(const v1::Output &old) {
 struct Program {
     std::unique_ptr<field::Vm,decltype(&field::rein_field_free)> vm{nullptr,field::rein_field_free};
     Output last{};
+    PadLayout layout{};  // RGH4's, from the last frame
     uint32_t previous=0;
     bool first=true;
     void open(const Package &pack) {
         vm.reset(field::rein_field_create(pack.wasm.data(),pack.wasm.size(),nullptr,0));
         verify(bool(vm),"Cannot load game-v1 program");
-        previous=0;first=true;last=Output{};
+        previous=0;first=true;last=Output{};layout=PadLayout{};
     }
     uint32_t hit(float x,float y) const {
         for(unsigned i=last.count;i>0;--i) {
@@ -185,7 +195,10 @@ struct Program {
         return 0;
     }
     const Output &tick(Input input,const Package &pack) {
-        if(pack.abi!=v3::version){input.held&=~padButtons;input.capabilities&=~uint32_t(Pad);}
+        const bool lays=pack.abi==v4::version;
+        // View, Start and the touchpad click come only with a controller.
+        if(!lays && (input.capabilities&Pad))input.held&=~layoutButtons;
+        if(pack.abi!=v3::version && !lays){input.held&=~padButtons;input.capabilities&=~uint32_t(Pad);}
         input.first=first;
         input.pressed=input.held & ~previous;
         input.released=previous & ~input.held;
@@ -201,9 +214,18 @@ struct Program {
             v1::Output old;
             ran=field::rein_field_frame(vm.get(),&input,v1::inputSize,&old,sizeof old);
             if(ran)out=upgrade(old);
+        } else if(lays) {
+            v4::Output own;
+            ran=field::rein_field_frame(vm.get(),&input,sizeof input,&own,sizeof own);
+            if(ran) {
+                validate(own.pad);
+                layout=own.pad;
+                out=own;
+                out.abi=own.abi==pack.abi?version:0;
+            }
         } else {
-            const bool pad=pack.abi==v3::version;
-            ran=field::rein_field_frame(vm.get(),&input,pad?sizeof input:v2::inputSize,&out,sizeof out);
+            const unsigned size=pack.abi==v3::version?v3::inputSize:v2::inputSize;
+            ran=field::rein_field_frame(vm.get(),&input,size,&out,sizeof out);
             // Both write the same frame, each with its own tag.
             if(ran)out.abi=out.abi==pack.abi?version:0;
         }

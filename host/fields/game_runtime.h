@@ -1,5 +1,6 @@
 #pragma once
 #include "game_swap.h"
+#include "../pad_layout.h"
 #include <chrono>
 #include <mutex>
 
@@ -21,8 +22,40 @@ struct Runtime {
     bool bound=false,failed=false;
     unsigned retry=0;
     bool active() const {return !pack.wasm.empty() && !failed;}
+    // An RGH4 layout outlives its program: kept beside the package, so the menus
+    // already follow it at the next start, before the field is walked.
+    PadLayout kept{};
+    field::Path keptIn;  // the loaded pack's folder
+    double nextKeep=0;
+    void restoreLayout() {
+        keptIn=source;
+        kept=PadLayout{};
+        if(pack.abi==v4::version) try {
+            const auto data=field::readFile(keptIn/"game-pad.bin",sizeof kept);
+            PadLayout read;
+            verify(data.size()==sizeof read);
+            std::memcpy(&read,data.data(),sizeof read);
+            validate(read);
+            kept=read;
+        } catch(const std::exception &) {}  // none yet, or not one of ours
+        sharedPad().publish(kept,false);
+    }
+    void keepLayout(bool now) {
+        if(failed || pack.abi!=v4::version || program.first || !std::memcmp(&program.layout,&kept,sizeof kept))return;
+        if(!now && clock()<nextKeep)return;
+        nextKeep=clock()+1;
+        kept=program.layout;
+        const auto partial=keptIn/"game-pad.tmp";
+        std::ofstream file(partial,std::ios::binary|std::ios::trunc);
+        file.write(reinterpret_cast<const char *>(&kept),sizeof kept);
+        file.close();
+        std::error_code ec;
+        if(file)std::filesystem::rename(partial,keptIn/"game-pad.bin",ec);
+    }
 
     void release() {
+        keepLayout(true);
+        sharedPad().stop();
         actor.clear();
         layout.clear();
         menu.clear();
@@ -53,7 +86,8 @@ struct Runtime {
                 release();
                 actor.forget();
             }
-            pack={};failed=false;
+            pack={};failed=false;program={};
+            sharedPad().publish(PadLayout{},false);
             if(time==std::filesystem::file_time_type{})return false;
             pack=Package::decode(field::readFile(file,512*1024+maxImageTotal+32768+maxClipBundle));
             if(!bound) {
@@ -62,6 +96,7 @@ struct Runtime {
                 swap.bind(actor.u,h);
                 bound=true;
             }
+            restoreLayout();
         } catch(const std::exception &e) {
             failed=true;
             if(h.log)h.log(e.what());
@@ -101,8 +136,18 @@ struct Runtime {
             sample.unavailable=actor.unavailable|menu.unavailable;
             swap.report(sample);
             controls.sample(sample,program);
+            const bool lays=pack.abi==v4::version;
+            if(lays) {
+                const auto layout=sharedPad().load();
+                std::memcpy(sample.store,layout.store,sizeof sample.store);
+            }
             const auto before=program.last;
             const auto &out=program.tick(sample,pack);
+            if(lays) {
+                const auto covered=fieldCovered.load();
+                sharedPad().publish(program.layout,!(covered && covered()));
+                keepLayout(false);
+            }
             actor.apply(out,before,sample,pack);
             layout.apply(out);
             if(out.swap && out.swap!=before.swap)swap.request(out.swap,sample.scene,clock());
@@ -110,6 +155,8 @@ struct Runtime {
         } catch(const std::exception &e) {
             failed=true;
             if(h.log)h.log(e.what());
+            // A broken program takes no buttons from the player.
+            sharedPad().publish(PadLayout{},false);
             field::unity.failed=false;
             try {swap.abandon(clock());} catch(const std::exception &) {swap.finish(SwapState::Failed);}
             try {release();actor.forget();} catch(const std::exception &) {if(h.log)h.log("Game hook cleanup failed");}
@@ -156,11 +203,33 @@ template<class Blocked> inline void desktopFrame(const ReincompSceneHost &h,Bloc
 inline std::atomic<uint32_t> mobileHeld{0};
 extern "C" void rein_game_buttons(unsigned buttons) {
     unsigned keys=0;
-    for(auto [bit,key]:std::array<std::pair<unsigned,Button>,16>{{
+    for(auto [bit,key]:std::array<std::pair<unsigned,Button>,19>{{
         {13,A},{3,B},{1,X},{2,Y},{4,LB},{5,RB},{8,LS},{9,RS},{11,Up},{12,Right},{14,Left},{15,Down},
-        {16,Up},{18,Down},{17,Left},{19,Right}}})
+        {16,Up},{18,Down},{17,Left},{19,Right},{10,Start},{22,View},{23,TouchpadClick}}})
         if(buttons & (1u<<bit))keys|=key;
     mobileHeld.store(keys);
+}
+// Applies a program's layout to the buttons of one frame, on Bunker's controller
+// scope. Bits 1 to 15 of held are Bunker's buttons, 22 its own button and 23 the
+// touchpad click; jobs gets the same bits back, moved to their jobs, with every
+// other bit as it was. sticks: the PadStick bits to leave alone. Returns 1 when
+// the layout applied, so that Bunker's own bindings must not.
+extern "C" int rein_game_map(int screen,unsigned held,unsigned *jobs,unsigned *sticks) {
+    static PadRemap remap;
+    constexpr unsigned view=1u<<22, click=1u<<23, buttons=0xfffeu|view|click;
+    const auto now=sharedPad().now(screen);
+    float values[padButtonCount]{};
+    for(unsigned i=1;i<=PadDown;i++)values[i]=held>>i&1;
+    values[PadView]=held>>22&1;
+    values[PadClick]=held>>23&1;
+    const bool mapped=remap.apply(now,values);
+    unsigned out=held&~buttons;
+    for(unsigned i=1;i<=PadDown;i++)if(values[i]>0)out|=1u<<i;
+    if(values[PadView]>0)out|=view;
+    if(!mapped && values[PadClick]>0)out|=click;
+    *jobs=out;
+    *sticks=now.sticks;
+    return mapped;
 }
 // The connected controller's sticks and triggers, as in PadFrame. The platform
 // UI thread sends them while the field has the controller, and connected=0 once

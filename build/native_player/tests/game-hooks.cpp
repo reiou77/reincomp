@@ -265,7 +265,7 @@ P api(const char *name) {
 }
 }
 int main(int argc,char **argv) {
-    assert(argc>=2 && argc<=6);
+    assert(argc>=2 && argc<=7);
 #ifdef REINCOMP_HANDHELD_SCENE
     rein_game_buttons((1<<4)|(1<<11)|(1<<1)|(1<<2));
     assert(mobileHeld.load()==(LB|Up|X|Y));
@@ -653,6 +653,76 @@ int main(int argc,char **argv) {
         assert(r.program.previous==Up);
         r.controls.pad={};
         r.frame(bridge,true);assert(!handles);
+    }
+    if(argc>=7) {
+        // An RGH4 pack also lays the controller out.
+        std::filesystem::remove(std::filesystem::path(argv[6])/"game-pad.bin");
+        assert(r.refresh(argv[6],bridge) && r.pack.abi==v4::version);
+        assert(sharedPad().now(PadMenus).context<0);
+        r.controls.pad={true,0,0,0,0,0,0,1};
+        tick(View|Start|TouchpadClick);assert(lastLabel=="0 0 0 0 0 0 0 p 7 0 ");
+        tick(0);assert(lastLabel=="0 0 0 0 0 0 0 p 0 1 ");
+        const auto menus=sharedPad().now(PadMenus);
+        assert(menus.context==PadMenus && menus.map[PadA]==PadB && menus.map[PadB]==PadA && menus.map[PadY]==PadY &&
+               menus.map[PadView]==PadView && menus.map[PadClick]==PadA && !menus.sticks);
+        const auto walking=sharedPad().now(PadWalking);
+        assert(walking.context==PadWalking && walking.map[PadA]==PadNone && walking.map[PadB]==PadA &&
+               walking.sticks==PadRightStick);
+        // What the program does not map is the player's, and so is the free camera.
+        assert(sharedPad().now(PadBattle).context<0 && sharedPad().now(4).context<0);
+        // A conversation over the field is laid out as a menu.
+        fieldCovered=[]{return true;};
+        tick(0);assert(sharedPad().now(PadWalking).context==PadMenus && !sharedPad().now(PadWalking).sticks);
+        fieldCovered=nullptr;
+        tick(0);assert(sharedPad().now(PadWalking).context==PadWalking);
+        // Released, the program's layout and store stay.
+        r.frame(bridge,true);
+        assert(sharedPad().now(PadWalking).context==PadMenus);
+        tick(0);assert(lastLabel=="0 0 0 0 0 0 0 p 0 4 ");
+
+        // Buttons move to their jobs, and one held over a change of layout waits for its release.
+        PadRemap remap;
+        float values[padButtonCount]{};
+        auto moved=[&](int screen,std::initializer_list<int> down){
+            std::fill(values,values+padButtonCount,0.f);
+            for(int button:down)values[button]=1;
+            const bool mapped=remap.apply(sharedPad().now(screen),values);
+            unsigned out=0;
+            for(unsigned i=1;i<padButtonCount;i++)if(values[i]>0)out|=1u<<i;
+            return std::pair{mapped,out};
+        };
+        assert((moved(PadBattle,{PadA,PadRT})==std::pair{false,1u<<PadA|1u<<PadRT}));
+        assert((moved(PadMenus,{PadA,PadRT})==std::pair{true,0u}));  // both were already down
+        assert((moved(PadMenus,{PadA,PadRT,PadY})==std::pair{true,1u<<PadY}));
+        assert((moved(PadMenus,{})==std::pair{true,0u}));
+        assert((moved(PadMenus,{PadA})==std::pair{true,1u<<PadB}));
+        assert((moved(PadMenus,{PadB,PadClick})==std::pair{true,1u<<PadA}));
+        assert((moved(PadMenus,{})==std::pair{true,0u}));
+        assert((moved(PadWalking,{PadA})==std::pair{true,0u}));
+        assert((moved(PadWalking,{PadB,PadView})==std::pair{true,1u<<PadA|1u<<PadView}));
+#ifdef REINCOMP_HANDHELD_SCENE
+        rein_game_buttons(1u<<10|1u<<22|1u<<23);
+        assert(mobileHeld.load()==(Start|View|TouchpadClick));
+        unsigned jobs=0,sticks=0;
+        // Bits past the pad's buttons (here the keyboard's forward) pass through.
+        assert(rein_game_map(PadMenus,1u<<13|1u<<16,&jobs,&sticks)==1 && jobs==(1u<<3|1u<<16) && !sticks);
+        assert(rein_game_map(PadWalking,1u<<13,&jobs,&sticks)==1 && !jobs && sticks==PadRightStick);
+        assert(rein_game_map(PadWalking,0,&jobs,&sticks)==1 && !jobs);
+        assert(rein_game_map(PadWalking,1u<<3|1u<<22,&jobs,&sticks)==1 && jobs==(1u<<13|1u<<22));
+        assert(rein_game_map(PadBattle,0,&jobs,&sticks)==0 && !jobs && !sticks);
+        const unsigned stock=1u<<13|1u<<3|1u<<19|1u<<22|1u<<23;
+        assert(rein_game_map(PadBattle,stock,&jobs,&sticks)==0 && jobs==stock);
+#endif
+        // Another pack gives every button back; this one's layout is restored with it.
+        assert(r.refresh(argv[2],bridge));
+        assert(sharedPad().now(PadMenus).context<0);
+        assert(r.refresh(argv[6],bridge));
+        assert(sharedPad().now(PadMenus).context==PadMenus && sharedPad().load().store[0]==5);
+        // So does a program that fails.
+        tick(0);
+        r.program.vm.reset(reincomp::field::rein_field_create(trap,sizeof trap,nullptr,0));
+        r.frame(bridge,false);
+        assert(r.failed && sharedPad().now(PadMenus).context<0);
     }
     std::cout<<"game-v1 integration passed\n";
 }

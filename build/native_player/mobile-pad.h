@@ -8,6 +8,7 @@
 // shows; the movement stick (and the field's D-pad) with native movement on. Native movement is the
 // field's only: in a real-time battle the phones steer the battle with the movement finger itself.
 #include "pad-native-game.h"
+#include "../../host/pad_layout.h"
 #include <atomic>
 #include <cstring>
 extern "C" {
@@ -80,6 +81,7 @@ inline void settings(const char *path) {
 inline void frame(pad_native_game::Resolve resolve,uint64_t ms) {
     auto &s=shared();
     pad_native_game::start(resolve);
+    reincomp::game::fieldCovered=pad_native_game::desktop_focus::fieldPaused;
     static uint64_t nextSettings=0;
     static uint32_t pathSeen=0;
     if (ms>=nextSettings || s.pathSerial.load(std::memory_order_acquire)!=pathSeen) {

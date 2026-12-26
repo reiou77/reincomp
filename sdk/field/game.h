@@ -4,7 +4,8 @@
 // field(1), and the updated Output offset for field(2). One VM per field actor.
 // A pack declares "abi": 2 to run a guest built with this layout. Define
 // REINCOMP_GAME_V1 to build a guest for a pack without it (RGH1), or
-// REINCOMP_GAME_V3 for a pack with "abi": 3, which reads the whole controller.
+// REINCOMP_GAME_V3 for a pack with "abi": 3, which reads the whole controller,
+// or REINCOMP_GAME_V4 for a pack with "abi": 4, which also lays it out.
 #include <stdint.h>
 
 namespace reincomp::game {
@@ -16,7 +17,11 @@ enum Button : uint32_t {
     Touch=1024,
     // RGH3 only: the triggers, pulled halfway or more, and the stick clicks.
     LT=2048, RT=4096, LS=8192, RS=16384,
-    FirstWidget=1u<<16
+    FirstWidget=1u<<16,
+    // RGH4 only: the buttons on either side of the centre (Back, Share or
+    // Create; Start, Options or Menu) and the touchpad of a DualShock or
+    // DualSense pressed.
+    View=1u<<24, Start=1u<<25, TouchpadClick=1u<<26
 };
 enum Capability : uint32_t {
     Movement=1, Animation=2, Costume=4, Overlay=8, MeshSwap=16, Speed=32, Image=64,
@@ -107,6 +112,74 @@ struct Output : v2::Output {
 static_assert(sizeof(Output)==sizeof(v2::Output), "game-v3 layout");
 } // namespace v3
 
+// The player's controller as Bunker numbers it, by position: A is the bottom
+// face button (Cross), B the right one (Circle), X the left, Y the top. A
+// number names a button, and also the job Bunker gives that button out of the
+// box.
+enum PadButton : uint8_t {
+    PadNone,      // as a job: Bunker ignores the button
+    PadX,         // auto-run; first weapon skill in a battle
+    PadY,         // skip; second weapon skill
+    PadB,         // back and cancel; dodge in a real-time battle
+    PadLB, PadRB, // tabs; allies
+    PadLT,        // the companion's skill
+    PadRT,        // the character's own skill
+    PadL3,        // walk
+    PadR3,        // next target
+    PadStart,     // menu
+    PadUp,        // auto battle
+    PadRight,     // battle speed
+    PadA,         // confirm: acts on what is in focus, else taps at the ring
+    PadLeft, PadDown,
+    PadView,      // opens Bunker
+    PadClick,     // the touchpad pressed; out of the box it does PadA's job
+    padButtonCount
+};
+// Where a layout applies. PadWalking is the field while this program runs on
+// it. PadMenus is every menu, and the field while a question, dialog or
+// conversation is over it.
+enum PadContext : unsigned { PadWalking, PadBattle, PadMenus, PadRealTime, padContexts };
+enum PadStick : uint32_t { PadLeftStick=1, PadRightStick=2 };
+// What an RGH4 program asks of the controller. It holds until the next frame
+// replaces it, also while the program is not running, and the next run of the
+// app starts with it.
+struct PadLayout {
+    uint32_t maps=0;    // one bit for each PadContext that follows map
+    uint32_t sticks=0;  // PadStick bits Bunker leaves to the program while walking
+    // map[context][button] is the job Bunker gives that button there. A mapped
+    // context replaces the player's Bunker controller bindings in it, and a
+    // button does nothing until it is released when the layout under it
+    // changes. If no button opens Bunker, View does.
+    uint8_t map[padContexts][padButtonCount]{};
+    // Kept by the host and given back in Input.store: the program's own settings.
+    uint8_t store[256]{};
+    // Gives a context Bunker's own jobs, ready to be changed.
+    void stock(PadContext context) {
+        for(unsigned i=0;i<padButtonCount;i++)map[context][i]=uint8_t(i);
+        map[context][PadClick]=PadA;
+        maps|=1u<<context;
+    }
+    void set(PadContext context,PadButton button,PadButton job) {
+        if(!(maps & (1u<<context)))stock(context);
+        map[context][button]=job;
+    }
+};
+
+// RGH4 is RGH3 with the controller layout: a program writes it in Output.pad,
+// every frame, and reads what it stored in Input.store. Input.held also has
+// View, Start and TouchpadClick. All the buttons are the physical ones,
+// whatever the layout.
+namespace v4 {
+constexpr uint32_t version = 0x34484752u; // RGH4
+using v2::Widget;
+struct Output : v2::Output {
+    constexpr Output() { abi=version; }
+    PadLayout pad{};
+};
+static_assert(sizeof(PadLayout)==336 && sizeof(Output)==sizeof(v2::Output)+sizeof(PadLayout),
+              "game-v4 layout");
+} // namespace v4
+
 #if defined(REINCOMP_GAME_V1)
 using v1::version;
 using v1::Widget;
@@ -115,6 +188,10 @@ using v1::Output;
 using v3::version;
 using v3::Widget;
 using v3::Output;
+#elif defined(REINCOMP_GAME_V4)
+using v4::version;
+using v4::Widget;
+using v4::Output;
 #else
 using v2::version;
 using v2::Widget;
@@ -135,10 +212,17 @@ struct Input {
     // RGH3 only: the sticks past their dead zone, at most 1 long, positive right
     // and up, and the triggers from 0 to 1. All zero without the Pad capability.
     float leftX=0, leftY=0, rightX=0, rightY=0, leftTrigger=0, rightTrigger=0;
+    // RGH4 only: PadLayout::store as last written.
+    uint8_t store[256]{};
     bool chord(uint32_t mask) const {
         return (held & mask)==mask && (pressed & mask)!=0;
     }
 };
-static_assert(sizeof(Input)==176 && __builtin_offsetof(Input,swap)==v1::inputSize &&
-              __builtin_offsetof(Input,leftX)==v2::inputSize, "game input layout");
+namespace v3 {
+// An RGH3 guest is given only the first 176 bytes of Input.
+constexpr unsigned inputSize = 176;
+}
+static_assert(sizeof(Input)==432 && __builtin_offsetof(Input,swap)==v1::inputSize &&
+              __builtin_offsetof(Input,leftX)==v2::inputSize &&
+              __builtin_offsetof(Input,store)==v3::inputSize, "game input layout");
 } // namespace reincomp::game

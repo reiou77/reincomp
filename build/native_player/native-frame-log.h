@@ -110,6 +110,10 @@ extern "C" __declspec(dllexport) bool ModStoryInput(const reincomp::stories::Inp
     bool hit=reincomp::game::input(*input);
     return external_scenes::input(*input) || modStories.input(*input) || hit;
 }
+// A game program's controller layout, for desktop-input.h.
+extern "C" __declspec(dllexport) void GamePadNow(int screen,reincomp::game::PadNow *out) {
+    *out=reincomp::game::sharedPad().now(screen);
+}
 namespace battle_hud {
 static bunker::battle::Scene scene;
 extern "C" __declspec(dllexport) void RealTimeBattleHud(const bunker::battle::Display *d,bunker::battle::MotionSample *motion) {
@@ -642,6 +646,7 @@ static void observePlayerFrame(){
         return it == registry.end() ? nullptr : it->second;
     }, bunkerLog};
     external_scenes::frame(sceneHost);
+    reincomp::game::fieldCovered=desktop_focus::fieldPaused;
     reincomp::game::desktopFrame(sceneHost,[]{
         PadState state{};
         bunker_pad_state(&state);

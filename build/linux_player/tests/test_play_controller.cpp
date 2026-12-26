@@ -618,6 +618,42 @@ void native() {
     requests.clear(); scrolls.clear(); across.clear(); shown={};
 }
 
+// A game program's layout (host/pad_layout.h) as the Linux core hands it over.
+reincomp::game::SharedPad laidOut;
+void padNow(int screen,reincomp::game::PadNow *out) { *out=laidOut.now(screen); }
+void layout() {
+    using namespace linux_pad;
+    using namespace reincomp::game;
+    PadLayout next;
+    next.set(PadMenus,PadA,PadB); next.set(PadMenus,PadB,PadA);
+    next.set(PadWalking,PadA,PadNone); next.set(PadWalking,PadY,PadView);
+    next.sticks=PadRightStick;
+    laidOut.publish(next,true);
+    Rig r;
+    r.c.core.padNow=padNow;
+    shown={}; shown.screen=desktop_pad::Menus; r.step(); r.step();
+    // Menus: B taps where A did, and A is Back.
+    r.pad.held[B]=true; auto out=r.step(); CHECK(out.tap && !out.back);
+    r.pad.held[B]=false; r.step();
+    r.pad.held[A]=true; out=r.step(); CHECK(out.back && !out.tap);
+    // Held into another layout, it does nothing until it is released.
+    shown.screen=desktop_pad::Field; out=r.step(); CHECK(!out.back && !out.tap);
+    r.pad.held[A]=false; r.step();
+    // The walked field: A is the program's and so is the right stick.
+    r.pad.held[A]=true; r.pad.rx=32000; out=r.step(); CHECK(!out.tap && !out.back && out.ringAlpha==0);
+    r.pad.held[A]=false; r.pad.rx=0; r.step();
+    // Y opens Bunker there, so the Bunker button is its own job's only.
+    r.pad.held[Y]=true; requests.clear(); r.step(); CHECK(requests.empty() && r.c.underLayout(r.pad).held[Bunker]);
+    r.pad.held[Y]=false; r.step();
+    r.pad.held[Bunker]=true; r.step(); CHECK(r.c.underLayout(r.pad).held[Bunker]);  // mapped to itself
+    r.pad.held[Bunker]=false; r.step();
+    // No layout: as ever.
+    laidOut.publish(PadLayout{},true);
+    r.step(); r.pad.held[A]=true; out=r.step(); CHECK(out.tap);
+    CHECK(!r.c.underLayout(r.pad).held[Bunker]);
+    r.pad.held[A]=false; shown={}; requests.clear();
+}
+
 // REINCOMP_VIRTUAL_PAD's file (linux_pad.h), as build/native_player/automate.py writes it.
 void virtualPad() {
     const char *path="virtual-pad.test";
@@ -637,6 +673,7 @@ void virtualPad() {
 int main() {
     virtualPad();
     native();
+    layout();
     customBindings();
     joystick();
     refocus();

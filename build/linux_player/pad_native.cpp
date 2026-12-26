@@ -3,12 +3,14 @@
 // play_controller.h calls it from Unity's main thread, as desktop-input.h does on Windows.
 #define REINCOMP_PAD_AUTOMATION
 #include "../native_player/pad-native-game.h"
+#include "../../host/pad_layout.h"
 #include "automation_pointer.h"
 
 void *linuxBunkerResolve(const char *name);
 
 const pad_native::Game *linuxPadNative() {
     pad_native_game::start(linuxBunkerResolve);
+    reincomp::game::fieldCovered=pad_native_game::desktop_focus::fieldPaused;
     return &pad_native_game::game();
 }
 void linuxPadNativeSettings(const char *text) { pad_native_game::configure(text ? text : ""); }

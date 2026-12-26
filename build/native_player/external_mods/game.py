@@ -34,7 +34,7 @@ class Costume(Model):
 
 class GameProgram(Model):
     file: Name
-    abi: Literal[1, 2, 3] = 1  # 2: the RGH2 frame with speed and images. 3: RGH3, which adds the whole controller
+    abi: Literal[1, 2, 3, 4] = 1  # 2: RGH2, speed and images. 3: RGH3, the whole controller. 4: RGH4, its layout
     actor: Name | None = None
     animations: conlist(Animation, max_items=64) = []
     costumes: conlist(Costume, max_items=8) = []

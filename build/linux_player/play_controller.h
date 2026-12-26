@@ -11,6 +11,7 @@
 #include "../native_player/desktop-touch.h"
 #include "../native_player/pad-native.h"
 #include "linux_pad.h"
+#include "../../host/pad_layout.h"
 #include "../../host/real_time_controls.h"
 extern "C" {
 #include "controller_rules.h"
@@ -43,6 +44,8 @@ struct Core {
     const pad_native::Game *native=nullptr;
     // Unity's Application.runInBackground: on while the controller plays behind other windows.
     void (*background)(bool)=nullptr;
+    // A game program's controller layout for a scope (host/pad_layout.h).
+    void (*padNow)(int,reincomp::game::PadNow *)=nullptr;
 };
 
 // Unity's key codes: letters and digits are their ASCII values.
@@ -198,6 +201,19 @@ inline void remap(linux_pad::State &pad,const ControlBindings &bindings,int scop
     pad.lt=v[6]; pad.rt=v[7]; pad.up=v[11]>=.5f; pad.right=v[12]>=.5f;
     pad.left=v[14]>=.5f; pad.down=v[15]>=.5f;
 }
+// A game program's layout in place of the bindings. True when it applied.
+inline bool layOut(linux_pad::State &pad,const reincomp::game::PadNow &now,reincomp::game::PadRemap &state) {
+    using namespace linux_pad;
+    constexpr int slots[Count]={13,3,1,2,4,5,16,10,8,9};  // PadButton, with Options or View as PadView
+    float v[reincomp::game::padButtonCount]{};
+    for(int i=0;i<Count;++i) v[slots[i]]=pad.held[i];
+    v[6]=pad.lt; v[7]=pad.rt; v[11]=pad.up; v[12]=pad.right; v[14]=pad.left; v[15]=pad.down;
+    const bool mapped=state.apply(now,v);
+    for(int i=0;i<Count;++i) pad.held[i]=v[slots[i]]>=.5f;
+    pad.lt=v[6]; pad.rt=v[7]; pad.up=v[11]>=.5f; pad.right=v[12]>=.5f;
+    pad.left=v[14]>=.5f; pad.down=v[15]>=.5f;
+    return mapped;
+}
 class Controller {
     Cursor cursor;
     bunker::desktop_touch::ListWheel listWheel;
@@ -207,6 +223,7 @@ class Controller {
     bool backgroundSet=false;
     unsigned consumedKeys=0, consumedPad=0;
     bool padHints=false;
+    reincomp::game::PadRemap laid;
     EscapeKey escapeKey;
     struct Direct { int key; int button; int pad; int trigger; Shortcut keyPress{}, padPress{}; int armed=0; };
     Direct direct[10]={
@@ -261,6 +278,13 @@ public:
     unsigned settingsRevision=0;
 
     const desktop_pad::Tuning &settings() const { return tuning; }
+    // The buttons under the layout of the last frame, for what Bunker reads before frame():
+    // the button that opens it and the free camera's two sticks.
+    linux_pad::State underLayout(linux_pad::State pad) const {
+        auto state=laid;
+        layOut(pad,laid.last,state);
+        return pad;
+    }
     // The input shim also needs this snapshot for stories and the camera before frame().
     bool backgroundInput(double now,bool focused) {
         loadSettings(now);
@@ -282,7 +306,12 @@ public:
         scope=combat && combat->active(uint64_t(f.now*1000)) ? CB_REALTIME : screen;
         latch.begin(bindings,!game ? CB_COUNT : f.flying ? CB_CAMERA : scope,
                     [&](int code){ return f.focused && f.key && (f.key(code) || (code==304 && f.key(303))); });
-        if (game && !f.flying) remap(pad,bindings,scope,&latch);
+        // A game program's layout, where it has one, else the player's bindings.
+        reincomp::game::PadNow now;
+        if (game && !f.flying && core.padNow) core.padNow(scope,&now);
+        if (!layOut(pad,now,laid) && game && !f.flying) remap(pad,bindings,scope,&latch);
+        if (now.sticks & reincomp::game::PadLeftStick) pad.lx=pad.ly=0;
+        if (now.sticks & reincomp::game::PadRightStick) pad.rx=pad.ry=0;
         auto read=[&](int code){
             const int physical=keyCode(code);
             if (!f.focused || !f.key || physical<0) return false;

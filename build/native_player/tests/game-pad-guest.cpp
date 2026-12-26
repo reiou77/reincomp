@@ -1,6 +1,8 @@
 // Test guest for the RGH3 controller input (game-hooks.cpp). One label shows
 // what the host gives it: the sticks and triggers in hundredths, the new
-// buttons it holds, then "p" when the Pad capability is set.
+// buttons it holds, then "p" when the Pad capability is set. Built for RGH4 it
+// also lays out the controller, and the label adds View, Start and the touchpad
+// click, then how many frames its store says it has run.
 #include "../../../sdk/field/game.h"
 using namespace reincomp::game;
 static Input sample;
@@ -28,6 +30,20 @@ extern "C" uint32_t field(int op) {
         p=put(p,int(v*100+(v<0?-.5f:.5f)));
     p=put(p,int((sample.held&(LT|RT|LS|RS))/LT));
     *p++=(sample.capabilities&Pad)?'p':'-';
+#ifdef REINCOMP_GAME_V4
+    // Circle confirms in menus. On the field Cross and the right stick are the
+    // program's, and Circle does what Cross did.
+    command.pad=PadLayout{};
+    command.pad.set(PadMenus,PadA,PadB);
+    command.pad.set(PadMenus,PadB,PadA);
+    command.pad.set(PadWalking,PadA,PadNone);
+    command.pad.set(PadWalking,PadB,PadA);
+    command.pad.sticks=PadRightStick;
+    command.pad.store[0]=uint8_t(sample.store[0]+1);
+    *p++=' ';
+    p=put(p,int(sample.held>>24));
+    p=put(p,sample.store[0]);
+#endif
     *p=0;
     return uint32_t(uintptr_t(&command));
 }
