@@ -269,6 +269,15 @@ static void checkPadLayout(){
     p={};assert(desktop_input::layOut(p,false,swapped,state) && !p.wButtons);
     p={};p.wButtons=XINPUT_GAMEPAD_X;p.bRightTrigger=255;
     assert(desktop_input::layOut(p,false,swapped,state) && p.wButtons==XINPUT_GAMEPAD_Y && !p.bRightTrigger);
+    // A chord: LB does its job once, when released; LB and RB together pull the right trigger.
+    PadNow chorded=swapped;chorded.chord={uint8_t(PadLB),uint8_t(PadRB),uint8_t(PadRT)};chorded.map[PadRT]=PadRT;
+    p={};assert(desktop_input::layOut(p,false,chorded,state) && !p.wButtons);
+    p={};p.wButtons=XINPUT_GAMEPAD_LEFT_SHOULDER;
+    assert(desktop_input::layOut(p,false,chorded,state) && !p.wButtons);
+    p={};assert(desktop_input::layOut(p,false,chorded,state) && p.wButtons==XINPUT_GAMEPAD_LEFT_SHOULDER);
+    p={};p.wButtons=XINPUT_GAMEPAD_LEFT_SHOULDER|XINPUT_GAMEPAD_RIGHT_SHOULDER;
+    assert(desktop_input::layOut(p,false,chorded,state) && !p.wButtons && p.bRightTrigger==255);
+    p={};assert(desktop_input::layOut(p,false,chorded,state) && !p.wButtons && !p.bRightTrigger);
 }
 int main(){
     checkPadLayout();

@@ -673,8 +673,9 @@ int main(int argc,char **argv) {
         // A conversation over the field is laid out as a menu.
         fieldCovered=[]{return true;};
         tick(0);assert(sharedPad().now(PadWalking).context==PadMenus && !sharedPad().now(PadWalking).sticks);
+        assert(sharedPad().load().store[1]==1);  // and the program is told
         fieldCovered=nullptr;
-        tick(0);assert(sharedPad().now(PadWalking).context==PadWalking);
+        tick(0);assert(sharedPad().now(PadWalking).context==PadWalking && !sharedPad().load().store[1]);
         // Released, the program's layout and store stay.
         r.frame(bridge,true);
         assert(sharedPad().now(PadWalking).context==PadMenus);
@@ -699,6 +700,16 @@ int main(int argc,char **argv) {
         assert((moved(PadMenus,{PadB,PadClick})==std::pair{true,1u<<PadA}));
         assert((moved(PadMenus,{})==std::pair{true,0u}));
         assert((moved(PadWalking,{PadA})==std::pair{true,0u}));
+        // The chord: each button does its job once, on release, and both do the third.
+        const auto walk=[&](std::initializer_list<int> down) {return moved(PadWalking,down).second;};
+        walk({});
+        assert(!walk({PadLB}) && !walk({PadLB}) && walk({})==1u<<PadLB && !walk({}));
+        assert(!walk({PadRB}) && walk({})==1u<<PadRB);
+        assert(!walk({PadLB}) && walk({PadLB,PadRB})==1u<<PadRT && walk({PadLB,PadRB})==1u<<PadRT);
+        assert(!walk({PadRB}) && !walk({}));
+        assert(walk({PadLB,PadRB})==1u<<PadRT && !walk({}));  // both in one frame
+        assert(!walk({PadLB}) && walk({PadRB})==1u<<PadLB && walk({})==1u<<PadRB);  // rolled over
+        assert(!walk({PadLB}) && !moved(PadMenus,{PadLB}).second && !walk({PadLB}) && !walk({}));  // not across a change
         assert((moved(PadWalking,{PadB,PadView})==std::pair{true,1u<<PadA|1u<<PadView}));
 #ifdef REINCOMP_HANDHELD_SCENE
         rein_game_buttons(1u<<10|1u<<22|1u<<23);
@@ -709,6 +720,12 @@ int main(int argc,char **argv) {
         assert(rein_game_map(PadWalking,1u<<13,&jobs,&sticks)==1 && !jobs && sticks==PadRightStick);
         assert(rein_game_map(PadWalking,0,&jobs,&sticks)==1 && !jobs);
         assert(rein_game_map(PadWalking,1u<<3|1u<<22,&jobs,&sticks)==1 && jobs==(1u<<13|1u<<22));
+        // And the chord as the phones sample it: LB (bit 4) on release, both as RT (bit 7).
+        assert(rein_game_map(PadWalking,0,&jobs,&sticks)==1 && !jobs);
+        assert(rein_game_map(PadWalking,1u<<4,&jobs,&sticks)==1 && !jobs);
+        assert(rein_game_map(PadWalking,0,&jobs,&sticks)==1 && jobs==1u<<4);
+        assert(rein_game_map(PadWalking,1u<<4|1u<<5,&jobs,&sticks)==1 && jobs==1u<<7);
+        assert(rein_game_map(PadWalking,0,&jobs,&sticks)==1 && !jobs);
         assert(rein_game_map(PadBattle,0,&jobs,&sticks)==0 && !jobs && !sticks);
         const unsigned stock=1u<<13|1u<<3|1u<<19|1u<<22|1u<<23;
         assert(rein_game_map(PadBattle,stock,&jobs,&sticks)==0 && jobs==stock);

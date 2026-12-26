@@ -133,6 +133,10 @@ constexpr uint32_t layoutButtons=View|Start|TouchpadClick;
 inline void validate(const PadLayout &pad) {
     verify(pad.maps<(1u<<padContexts) && pad.sticks<=(PadLeftStick|PadRightStick),"Invalid controller layout");
     for(auto &context:pad.map)for(auto job:context)verify(job<=PadView,"Invalid controller layout");
+    for(auto &chord:pad.chords)
+        verify(chord.first<padButtonCount && chord.second<padButtonCount && chord.job<=PadView &&
+               (!chord.job || (chord.first && chord.second && chord.first!=chord.second)),
+               "Invalid controller layout");
 }
 
 inline void validate(const Output &out,const Package &pack) {

@@ -137,15 +137,18 @@ struct Runtime {
             swap.report(sample);
             controls.sample(sample,program);
             const bool lays=pack.abi==v4::version;
+            bool over=false;
             if(lays) {
                 const auto layout=sharedPad().load();
                 std::memcpy(sample.store,layout.store,sizeof sample.store);
+                const auto covered=fieldCovered.load();
+                over=covered && covered();
+                sample.covered=over;
             }
             const auto before=program.last;
             const auto &out=program.tick(sample,pack);
             if(lays) {
-                const auto covered=fieldCovered.load();
-                sharedPad().publish(program.layout,!(covered && covered()));
+                sharedPad().publish(program.layout,!over);
                 keepLayout(false);
             }
             actor.apply(out,before,sample,pack);
