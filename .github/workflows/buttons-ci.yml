@@ -370,6 +370,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ matrix.ref }}
+      - uses: actions/checkout@v4
+        with:
+          repository: veritr1x/bunker
+          ref: 4a2a8514dad808a8df725a3ff473a07c41cf08f0
+          path: bunker-pin
       - uses: msys2/setup-msys2@v2
         id: msys2
         with:
@@ -383,10 +388,12 @@ jobs:
           $bin = Join-Path $env:MSYS2_ROOT 'ucrt64/bin'
           $env:PATH = "$bin;$env:PATH"
           # engine-calls.inc is generated from the game; an empty table is enough to compile.
-          New-Item -ItemType File -Path build/native_player/engine-calls.inc -Force | Out-Null
+          Set-Content -Path build/native_player/engine-calls.inc -Value '{"",0,nullptr},'
           $status = 0
           foreach ($source in 'engine-calls', 'runtime-adapter') {
-            & g++ -std=c++17 -O2 -w -fsyntax-only -DADDRESS_SIZE_BITS=64 -Ithird_party/remill-include -Iruntime -Ihost "build/native_player/$source.cpp"
+            $define = @()
+            if ($source -eq 'runtime-adapter') { $define = @('-DREINCOMP_BUNKER_MODULES', '-DREINCOMP_VIEW_REVISION=1') }
+            & g++ -std=c++17 -O2 -w -fsyntax-only -DADDRESS_SIZE_BITS=64 @define -Ithird_party/remill-include -Iruntime -Ihost -Ibunker-pin/android/app/src/main/cpp "build/native_player/$source.cpp"
             if ($LASTEXITCODE) { Write-Host "DOES NOT COMPILE $source.cpp"; $status = 1 } else { Write-Host "COMPILES $source.cpp" }
           }
           exit $status
