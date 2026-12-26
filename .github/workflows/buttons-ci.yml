@@ -351,6 +351,10 @@ jobs:
           gen="$RUNNER_TEMP/gen"; mkdir -p "$gen"
           core="$PWD/bunker-pin/android/app/src/main/cpp"
           python3 build/native_player/mod_player.py "$core" "$gen"
+          # These are generated from the game; empty tables are enough to compile.
+          : > "$gen/api.inc"; : > "$gen/game-traces.inc"; : > "$gen/unlinked.inc"
+          echo '"",' > "$gen/engine-names.inc"
+          echo 'constexpr uintptr_t initOffset = 0, initCount = 0;' > "$gen/init.inc"
           status=0
           for f in play_core pad_native game_assembly; do
             if g++ -std=c++17 -O2 -w -fsyntax-only -DADDRESS_SIZE_BITS=64 -I"$gen" -Iruntime -Ihost \
