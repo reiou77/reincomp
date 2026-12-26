@@ -41,7 +41,7 @@ def generate(parent, fixture, legacy=False, swap=False, pad=0):
                     "-fno-rtti", "-nostdlib", "-O2", *([] if fixture else ["-DCONTROLS_ONLY"]),
                     *(["-DREINCOMP_GAME_V1"] if legacy else []),
                     "-Wl,--no-entry,--export=field,--export-memory,--max-memory=1048576,--strip-all",
-                    *([f"-DREINCOMP_GAME_V{pad}"] if pad else []),
+                    *([f"-DREINCOMP_GAME_V{pad}", "-mbulk-memory"] if pad else []),
                     Path(__file__).with_name("game-pad-guest.cpp" if pad else "game-swap-guest.cpp") if swap or pad
                     else ROOT / "sdk/field/game_example.cpp",
                     "-o", source / program["file"]], check=True)

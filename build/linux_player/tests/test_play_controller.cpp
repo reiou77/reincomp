@@ -623,7 +623,10 @@ reincomp::game::SharedPad laidOut;
 void padNow(int screen,reincomp::game::PadNow *out) { *out=laidOut.now(screen); }
 void layout() {
     using namespace linux_pad;
-    using namespace reincomp::game;
+    using reincomp::game::PadLayout;
+    using reincomp::game::PadMenus; using reincomp::game::PadWalking; using reincomp::game::PadRightStick;
+    using reincomp::game::PadA; using reincomp::game::PadB; using reincomp::game::PadY;
+    using reincomp::game::PadNone; using reincomp::game::PadView;
     PadLayout next;
     next.set(PadMenus,PadA,PadB); next.set(PadMenus,PadB,PadA);
     next.set(PadWalking,PadA,PadNone); next.set(PadWalking,PadY,PadView);
