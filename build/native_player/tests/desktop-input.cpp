@@ -19,6 +19,7 @@
 #include "../desktop-gamepad.h"
 #include "../../../host/keyboard_touch.h"
 #include "../../../host/web_controller.h"
+#include "../../../host/pad_layout.h"
 
 struct Register {union {uint64_t qword;uint32_t dword;};};
 struct State {struct {Register x0,x1,x30;} gpr;};
@@ -35,11 +36,14 @@ static BOOL keyboardInfo(DWORD,GUITHREADINFO *info){info->hwndFocus=keyboardFocu
 static SHORT heldWindowsKey(int key){return key==windowsKey?SHORT(0x8000):0;}
 static bool walkTurnEnabled=false;
 static bool dashboardOpen=false;
+static reincomp::game::PadNow gameLayout;  // what a game program laid out; none by default
 static FARPROC playerExport(HMODULE module,LPCSTR name){
     if(!std::strcmp(name,"DesktopWebTargetAt"))
         return reinterpret_cast<FARPROC>(+[](HWND,POINT,uint32_t *dashboard)->uint32_t{
             return *dashboard=dashboardOpen?1:0;
         });
+    if(!std::strcmp(name,"GamePadNow"))
+        return reinterpret_cast<FARPROC>(+[](int,reincomp::game::PadNow *out){*out=gameLayout;});
     if(!std::strcmp(name,"SetDesktopWalkTurn"))
         return reinterpret_cast<FARPROC>(+[](bool enabled){walkTurnEnabled=enabled;});
     return GetProcAddress(module,name);
@@ -250,7 +254,24 @@ static void multipleControllers(){
     assert(selector.choose(pads)==0);
 }
 
+// A game program's layout on its own: jobs move, a trigger can do a button's job, and a button held
+// while the layout changes does nothing until it is released.
+static void checkPadLayout(){
+    using namespace reincomp::game;
+    PadNow swapped;swapped.context=PadMenus;
+    for(unsigned i=0;i<padButtonCount;i++)swapped.map[i]=uint8_t(i);
+    swapped.map[PadA]=PadB;swapped.map[PadB]=PadA;swapped.map[PadRT]=PadY;swapped.map[PadX]=PadNone;
+    PadRemap state;
+    XINPUT_GAMEPAD p{};p.wButtons=XINPUT_GAMEPAD_A;
+    assert(desktop_input::layOut(p,false,swapped,state) && p.wButtons==XINPUT_GAMEPAD_B);
+    p={};p.wButtons=XINPUT_GAMEPAD_A;
+    assert(!desktop_input::layOut(p,false,PadNow{},state) && !p.wButtons);
+    p={};assert(desktop_input::layOut(p,false,swapped,state) && !p.wButtons);
+    p={};p.wButtons=XINPUT_GAMEPAD_X;p.bRightTrigger=255;
+    assert(desktop_input::layOut(p,false,swapped,state) && p.wButtons==XINPUT_GAMEPAD_Y && !p.bRightTrigger);
+}
 int main(){
+    checkPadLayout();
     multipleControllers();
     _wputenv_s(L"REINCOMP_WINDOW_PARENT",L"2");
     checkBrowserController();
@@ -418,6 +439,14 @@ int main(){
     keyboardFocus=HWND(3); // The game is foreground with keyboard focus in its WebView.
     pad.wButtons=XINPUT_GAMEPAD_BACK;next();assert(launcherToggles==2);
     keyboardFocus=HWND(1);pad.wButtons=0;next();
+    // Under a game program's layout Start does View's job and opens Bunker, and View is the program's.
+    gameLayout.context=reincomp::game::PadWalking;
+    for(unsigned i=0;i<reincomp::game::padButtonCount;i++)gameLayout.map[i]=uint8_t(i);
+    gameLayout.map[reincomp::game::PadStart]=reincomp::game::PadView;
+    gameLayout.map[reincomp::game::PadView]=reincomp::game::PadNone;
+    next();pad.wButtons=XINPUT_GAMEPAD_BACK;next();next();assert(launcherToggles==2);
+    pad.wButtons=0;next();pad.wButtons=XINPUT_GAMEPAD_START;next();next();assert(launcherToggles==3 && !skipRequested);
+    pad.wButtons=0;next();launcherToggles=2;gameLayout={};next();
     pad.sThumbRX=32767;next();assert(warps==0 && cursor.x==260);
     assert(controller_cursor::alpha==255);
     const auto aimed=controller_cursor::at;
