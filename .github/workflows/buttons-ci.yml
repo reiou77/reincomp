@@ -1,0 +1,392 @@
+# Checks what can be checked without any game file: the host layer compiles,
+# the launcher builds, and the Python tools parse.
+name: Buttons CI (temporary)
+
+on:
+  push:
+    branches: [ci-game-program-buttons]
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    name: Host layer compiles
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test Windows updater browser handoff
+        run: python launcher/test_update_player.py
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.8"
+          cache: false
+      # The Linux job cannot run what is only built for Windows.
+      - name: Test the launcher on Windows
+        run: |
+          cd launcher
+          go test .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go test -tags=reincomp_jp .
+      - name: Test Windows resource hardlinks
+        run: python recompiler/tests/windows-octo-cache.py
+      - name: Test the player package emblem check
+        run: python recompiler/tests/player-emblem.py
+      - name: Test the release tool
+        run: python release/test_desktop.py
+      - name: Check that a stale Linux Bunker window is refused
+        run: python build/linux_player/tests/test_bunker_window.py
+      - name: Check JP and Global desktop profiles
+        run: python release/test_jp.py
+      - name: Test RecompLauncher regional setup
+        run: python release/test_recomplauncher.py
+      - name: Test split downloads of the game
+        run: python release/test_game_apk.py
+      - name: Test External Mods, Display and version resources
+        run: |
+          python -m pip install -q fastapi jinja2 httpx python-multipart msgpack "pydantic>=1.10.17,<3"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $suites = @(
+            "external_mods", "gameplay_packs", "workshop", "mod_mesh", "mod_server",
+            "shared_packs", "fields", "picturebook", "display_dlss", "display_renderer", "version_resource"
+          )
+          foreach ($suite in $suites) {
+            python "build/native_player/tests/test_$suite.py"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          python build/mod_kit.py "$env:RUNNER_TEMP/creator-kit"
+      - uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
+      - name: Check the Windows field interpreter and adapter
+        shell: pwsh
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          $env:PATH = (Join-Path $env:MSYS2_ROOT 'ucrt64/bin') + ";$env:PATH"
+          rustup target add x86_64-pc-windows-gnu
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --manifest-path host/field_vm/Cargo.toml --locked --release --target x86_64-pc-windows-gnu --target-dir "$env:RUNNER_TEMP/field-vm"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          g++ -std=c++17 -O2 -static "-Wa,-mbig-obj" build/native_player/tests/portable-field.cpp "$env:RUNNER_TEMP/field-vm/x86_64-pc-windows-gnu/release/libreincomp_field.a" -lbcrypt -lws2_32 -luserenv -lntdll -lkernel32 -lsynchronization -o portable-field.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./portable-field.exe
+      # No pack and no link: this compiles every host source against game/ and third_party/.
+      - name: Compile
+        shell: pwsh
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          $bin = Join-Path $env:MSYS2_ROOT 'ucrt64/bin'
+          $env:PATH = "$bin;$env:PATH"
+          $compiler = Join-Path $bin 'g++.exe'
+          & $compiler --version
+          python recompiler/tests/runtime.py $compiler
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python build/native_player/tests/test_workshop.py --compiler $compiler
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python build/native_player/tests/test_picturebook.py --compiler $compiler
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -static recompiler/tests/windows-octo-write.cpp -o octo-write.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./octo-write.exe "$env:RUNNER_TEMP/octo-write"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -static recompiler/tests/windows-octo-library.cpp -lbcrypt -o octo-library.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./octo-library.exe "$env:RUNNER_TEMP/octo-library"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static recompiler/native/tests/trace-map.cpp -o trace-map.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./trace-map.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/field-step.cpp -o field-step.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./field-step.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/story-text-pace.cpp -o story-text-pace.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./story-text-pace.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/follower-pace.cpp -o follower-pace.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./follower-pace.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/present-sync.cpp -o present-sync.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./present-sync.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/frame-limit.cpp -o frame-limit.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./frame-limit.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/first-game-window.cpp -o first-game-window.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./first-game-window.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/live-display.cpp -o live-display.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./live-display.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/fsr31-live.cpp -o fsr31-live.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./fsr31-live.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static -DADDRESS_SIZE_BITS=64 -Ithird_party/remill-include -Ihost build/native_player/tests/registry-file.cpp host/windows_shared_preferences.cpp host/windows_android_id.cpp -ladvapi32 -o registry-file.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./registry-file.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static -DADDRESS_SIZE_BITS=64 -Ithird_party/remill-include build/native_player/tests/gc-suspension.cpp host/filesystem.cpp host/growdown_memory.cpp runtime/runtime.cpp -latomic -lbcrypt -o gc-suspension.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./gc-suspension.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($region in '-UREINCOMP_JP', '-DREINCOMP_JP') {
+            & $compiler -std=c++17 -O2 -static $region build/native_player/tests/desktop-input.cpp -ldinput8 -ldxguid -lhid -o desktop-input.exe
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            ./desktop-input.exe
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/pad-native.cpp -o pad-native.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./pad-native.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/mouse-cursor.cpp -lgdi32 -o mouse-cursor.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./mouse-cursor.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static -DREINCOMP_BUNKER_MODULES -DREINCOMP_VIEW_REVISION=1 build/native_player/tests/bunker-view.cpp host/bunker_view.cpp -lole32 -luuid -lshell32 -o bunker-view.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./bunker-view.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/scene-shadows.cpp build/native_player/scene-shadows.cpp -o scene-shadows.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scene-shadows.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/fsr4-gpu.cpp -o fsr4-gpu.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./fsr4-gpu.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/dlss-sharpen.cpp -o dlss-sharpen.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./dlss-sharpen.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/frame-times.cpp -o frame-times.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./frame-times.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/hdr-output.cpp -lopengl32 -lgdi32 -ldxgi -ld3d11 -ldcomp -o hdr-output.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./hdr-output.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/hdr-vulkan.cpp -lopengl32 -lgdi32 -o hdr-vulkan.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./hdr-vulkan.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/gpu-choice.cpp -lopengl32 -lgdi32 -o gpu-choice.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./gpu-choice.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/unity-semaphores.cpp -lsynchronization -o unity-semaphores.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./unity-semaphores.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/bone-chains.cpp -o bone-chains.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./bone-chains.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static build/native_player/tests/lookups.cpp -o lookups.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./lookups.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $compiler -std=c++17 -O2 -static -DADDRESS_SIZE_BITS=64 -Ithird_party/remill-include build/native_player/tests/gc-mark.cpp -o gc-mark.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./gc-mark.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python build/native_player/tests/test_shader_build.py --compiler $compiler
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python build/build.py --compile-only --out out --cxx $compiler
+
+  launcher:
+    name: Launcher builds
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.8"
+          cache: false
+      - run: |
+          cd launcher
+          test -z "$(gofmt -l .)"
+          GOOS=windows GOARCH=amd64 go vet .
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-H=windowsgui" -o ../out/reincomp.exe .
+          python3 ../recompiler/web/check_player.py --launcher ../out/reincomp.exe
+          GOOS=linux GOARCH=amd64 go vet .
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o ../out/launcher .
+          go test .
+          GOOS=windows GOARCH=amd64 go vet -tags=reincomp_jp .
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags=reincomp_jp -trimpath -o ../out/check-jp.exe .
+          go test -tags=reincomp_jp .
+      - name: Offline builder
+        run: |
+          cd build/offline_builder
+          test -z "$(gofmt -l .)"
+          GOOS=windows GOARCH=amd64 go vet .
+          GOOS=linux GOARCH=amd64 go vet .
+          go test .
+
+  tools:
+    name: Python tools parse
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Keep external projects out of the player repository
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, subprocess, zipfile
+
+          files = subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0")
+          projects = []
+          for entry in filter(None, files):
+              path = Path(os.fsdecode(entry))
+              if path.parts[0].lower() == "mods" or path.name.lower() == "mod.json":
+                  projects.append(path)
+              elif path.suffix.lower() == ".zip" and zipfile.is_zipfile(path):
+                  with zipfile.ZipFile(path) as pack:
+                      if any(Path(name).name.lower() == "mod.json" for name in pack.namelist()):
+                          projects.append(path)
+          if projects:
+              print("Move these mod projects or packs outside the checkout.", *projects, sep="\n")
+              raise SystemExit(1)
+          PY
+      - run: python3 -m compileall -q build recompiler sdk
+      - run: python3 recompiler/tests/runtime.py
+      - run: python3 recompiler/tests/linux-web-launch.py
+      - name: Test RecompLauncher regional setup
+        run: python3 release/test_recomplauncher.py
+      - name: Test split downloads of the game
+        run: python3 release/test_game_apk.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test portable campaign and battle rules
+        run: |
+          python3 -m pip install -q "pydantic>=1.10.17,<3" msgpack
+          python3 build/native_player/tests/test_workshop.py
+          python3 build/native_player/tests/test_mod_mesh.py
+          python3 build/native_player/tests/test_mod_server.py
+          python3 build/native_player/tests/test_fields.py
+          python3 build/native_player/tests/test_picturebook.py
+          python3 build/mod_kit.py "$RUNNER_TEMP/creator-kit"
+          python3 build/native_player/tests/test_workshop.py --compiler g++
+          python3 build/native_player/tests/test_picturebook.py --compiler g++
+      - name: Test portable fields, touch controls and the mobile renderer
+        run: |
+          cargo test --locked --release --manifest-path host/field_vm/Cargo.toml
+          rustup target add aarch64-linux-android aarch64-apple-ios aarch64-apple-ios-sim
+          for target in aarch64-linux-android aarch64-apple-ios aarch64-apple-ios-sim; do
+            cargo build --manifest-path host/field_vm/Cargo.toml --locked --release --target "$target"
+          done
+          g++ -std=c++17 -O2 build/native_player/tests/field-handheld.cpp -o "$RUNNER_TEMP/field-handheld"
+          "$RUNNER_TEMP/field-handheld"
+          g++ -std=c++17 -O2 -pthread build/native_player/tests/pad-native-game.cpp -o "$RUNNER_TEMP/pad-native-game"
+          "$RUNNER_TEMP/pad-native-game"
+          g++ -std=c++17 -O2 -pthread build/native_player/tests/pad-native-icall.cpp -o "$RUNNER_TEMP/pad-native-icall"
+          "$RUNNER_TEMP/pad-native-icall"
+      - name: Test Linux scene lighting, HDR conversion and SDR fallback
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl-dev libx11-dev mesa-vulkan-drivers xvfb xauth
+          g++ -std=c++17 -O2 build/native_player/tests/scene-shadows.cpp build/native_player/scene-shadows.cpp -o scene-shadows
+          ./scene-shadows
+          g++ -std=c++17 -O2 build/native_player/tests/hdr-vulkan.cpp -lGL -lX11 -ldl -o hdr-vulkan
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ./hdr-vulkan
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python3 build/native_player/tests/test_shader_build.py --compiler g++
+      - name: Test the collecting of the game's shaders
+        run: |
+          python3 -m pip install -q -r build/linux_player/converter-requirements.txt
+          python3 build/native_player/tests/test_shader_library.py
+      - run: python3 recompiler/native/tests/test_native.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node recompiler/native/tests/compile-library.mjs && node recompiler/native/tests/link-and-cache.mjs && node recompiler/native/tests/tune.mjs
+      - run: g++ -std=c++17 -O2 recompiler/native/tests/trace-map.cpp -o trace-map && ./trace-map
+
+  linux-player:
+    name: Linux player (${{ matrix.ref }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [game-program-buttons, game-program-pad]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: actions/checkout@v4
+        with:
+          repository: veritr1x/bunker
+          ref: 4a2a8514dad808a8df725a3ff473a07c41cf08f0
+          path: bunker-pin
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl-dev libx11-dev libssl-dev clang lld
+          python3 -m pip install -q "pydantic>=1.10.17,<3" msgpack
+          cargo build --locked --release --manifest-path host/field_vm/Cargo.toml --target-dir "$RUNNER_TEMP/field-vm"
+      - name: Linux controller and player tests
+        run: REINCOMP_FIELD_LIBRARY="$RUNNER_TEMP/field-vm/release/libreincomp_field.a" build/linux_player/tests/run.sh "$PWD/bunker-pin"
+      - name: Game hooks on the portable interpreter
+        if: success() || failure()
+        run: |
+          CXX=clang++ python3 build/native_player/tests/run_game_hooks.py --vm "$RUNNER_TEMP/field-vm/release/libreincomp_field.a"
+      - name: Compile the changed player sources
+        if: success() || failure()
+        run: |
+          gen="$RUNNER_TEMP/gen"; mkdir -p "$gen"
+          core="$PWD/bunker-pin/android/app/src/main/cpp"
+          python3 build/native_player/mod_player.py "$core" "$gen"
+          status=0
+          for f in play_core pad_native game_assembly; do
+            if g++ -std=c++17 -O2 -w -fsyntax-only -DADDRESS_SIZE_BITS=64 -I"$gen" -Iruntime -Ihost \
+                 -Ithird_party/remill-include -I"$core" "build/linux_player/$f.cpp"; then echo "COMPILES $f.cpp"
+            else echo "DOES NOT COMPILE $f.cpp"; status=1; fi
+          done
+          exit $status
+
+  windows-player-sources:
+    name: Windows player sources (${{ matrix.ref }})
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [game-program-buttons, game-program-pad]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
+      - name: Compile the changed player sources
+        shell: pwsh
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          $bin = Join-Path $env:MSYS2_ROOT 'ucrt64/bin'
+          $env:PATH = "$bin;$env:PATH"
+          # engine-calls.inc is generated from the game; an empty table is enough to compile.
+          New-Item -ItemType File -Path build/native_player/engine-calls.inc -Force | Out-Null
+          $status = 0
+          foreach ($source in 'engine-calls', 'runtime-adapter') {
+            & g++ -std=c++17 -O2 -w -fsyntax-only -DADDRESS_SIZE_BITS=64 -Ithird_party/remill-include -Iruntime -Ihost "build/native_player/$source.cpp"
+            if ($LASTEXITCODE) { Write-Host "DOES NOT COMPILE $source.cpp"; $status = 1 } else { Write-Host "COMPILES $source.cpp" }
+          }
+          exit $status
