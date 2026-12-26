@@ -98,6 +98,7 @@ command.pad.sticks=PadRightStick;  // Bunker leaves the right stick alone
 - `sticks` takes a stick from Bunker while the field is walked. The program still reads it. Sticks cannot be moved to other jobs.
 - The layout holds until the program writes another one, also while it is not running, and is saved beside the pack for the next start. A removed or failing pack gives every button back.
 - A program's memory is discarded when the player leaves the field. Keep its settings in `pad.store` (256 bytes); `Input.store` returns them.
+- Build an `RGH4` guest with `-mbulk-memory`. Newer Clang turns it on by default; without it, clearing a `PadLayout` becomes calls to `memset` and `memcpy`, which a guest does not have.
 - Inside the Bunker pane the usual controls apply. Pressing both sticks still switches the free camera where it is enabled, and the camera has its own bindings.
 
 ## Visual compatibility and cleanup
