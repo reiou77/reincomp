@@ -39,7 +39,9 @@ extern "C" uint32_t field(int op) {
     command.pad.set(PadWalking,PadA,PadNone);
     command.pad.set(PadWalking,PadB,PadA);
     command.pad.sticks=PadRightStick;
+    command.pad.chord(PadWalking,PadLB,PadRB,PadRT);
     command.pad.store[0]=uint8_t(sample.store[0]+1);
+    command.pad.store[1]=uint8_t(sample.covered);
     *p++=' ';
     p=put(p,int(sample.held>>24));
     p=put(p,sample.store[0]);

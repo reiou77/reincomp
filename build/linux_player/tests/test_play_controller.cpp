@@ -650,6 +650,17 @@ void layout() {
     r.pad.held[Y]=false; r.step();
     r.pad.held[Bunker]=true; r.step(); CHECK(r.c.underLayout(r.pad).held[Bunker]);  // mapped to itself
     r.pad.held[Bunker]=false; r.step();
+    // A chord: LB does its job (here A, a tap) once, when released; both do RB's button's job instead.
+    shown.screen=desktop_pad::Menus;
+    PadLayout chorded;
+    chorded.set(PadMenus,reincomp::game::PadLB,PadA);
+    chorded.chord(PadMenus,reincomp::game::PadLB,reincomp::game::PadRB,PadB);
+    laidOut.publish(chorded,true); r.step(); r.step();
+    r.pad.held[LB]=true; out=r.step(); CHECK(!out.tap);
+    r.pad.held[LB]=false; out=r.step(); CHECK(out.tap);
+    out=r.step(); CHECK(!out.tap);
+    r.pad.held[LB]=true; r.step(); r.pad.held[RB]=true; out=r.step(); CHECK(out.back && !out.tap);
+    r.pad.held[LB]=false; r.pad.held[RB]=false; out=r.step(); CHECK(!out.tap && !out.back);
     // No layout: as ever.
     laidOut.publish(PadLayout{},true);
     r.step(); r.pad.held[A]=true; out=r.step(); CHECK(out.tap);

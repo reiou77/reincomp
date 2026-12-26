@@ -140,6 +140,11 @@ enum PadButton : uint8_t {
 // conversation is over it.
 enum PadContext : unsigned { PadWalking, PadBattle, PadMenus, PadRealTime, padContexts };
 enum PadStick : uint32_t { PadLeftStick=1, PadRightStick=2 };
+// Two buttons that share a third job. Each then does its own job when it is
+// released, not while it is held, and pressing both does job, for as long as
+// both are down, and neither of theirs. first and second are physical buttons;
+// a chord whose job is PadNone is off.
+struct PadChord { uint8_t first=0, second=0, job=0; };
 // What an RGH4 program asks of the controller. It holds until the next frame
 // replaces it, also while the program is not running, and the next run of the
 // app starts with it.
@@ -151,6 +156,8 @@ struct PadLayout {
     // button does nothing until it is released when the layout under it
     // changes. If no button opens Bunker, View does.
     uint8_t map[padContexts][padButtonCount]{};
+    // One chord for each context that follows map.
+    PadChord chords[padContexts]{};
     // Kept by the host and given back in Input.store: the program's own settings.
     uint8_t store[256]{};
     // Gives a context Bunker's own jobs, ready to be changed.
@@ -162,6 +169,10 @@ struct PadLayout {
     void set(PadContext context,PadButton button,PadButton job) {
         if(!(maps & (1u<<context)))stock(context);
         map[context][button]=job;
+    }
+    void chord(PadContext context,PadButton first,PadButton second,PadButton job) {
+        if(!(maps & (1u<<context)))stock(context);
+        chords[context]={uint8_t(first),uint8_t(second),uint8_t(job)};
     }
 };
 
@@ -176,7 +187,7 @@ struct Output : v2::Output {
     constexpr Output() { abi=version; }
     PadLayout pad{};
 };
-static_assert(sizeof(PadLayout)==336 && sizeof(Output)==sizeof(v2::Output)+sizeof(PadLayout),
+static_assert(sizeof(PadLayout)==348 && sizeof(Output)==sizeof(v2::Output)+sizeof(PadLayout),
               "game-v4 layout");
 } // namespace v4
 
@@ -214,6 +225,9 @@ struct Input {
     float leftX=0, leftY=0, rightX=0, rightY=0, leftTrigger=0, rightTrigger=0;
     // RGH4 only: PadLayout::store as last written.
     uint8_t store[256]{};
+    // RGH4 only: 1 while a question, dialog or menu lies over the field, so
+    // the buttons are answering it and the field counts as PadMenus.
+    uint32_t covered=0;
     bool chord(uint32_t mask) const {
         return (held & mask)==mask && (pressed & mask)!=0;
     }
@@ -222,7 +236,7 @@ namespace v3 {
 // An RGH3 guest is given only the first 176 bytes of Input.
 constexpr unsigned inputSize = 176;
 }
-static_assert(sizeof(Input)==432 && __builtin_offsetof(Input,swap)==v1::inputSize &&
+static_assert(sizeof(Input)==436 && __builtin_offsetof(Input,swap)==v1::inputSize &&
               __builtin_offsetof(Input,leftX)==v2::inputSize &&
               __builtin_offsetof(Input,store)==v3::inputSize, "game input layout");
 } // namespace reincomp::game
