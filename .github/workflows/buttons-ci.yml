@@ -352,7 +352,8 @@ jobs:
           core="$PWD/bunker-pin/android/app/src/main/cpp"
           python3 build/native_player/mod_player.py "$core" "$gen"
           # These are generated from the game; empty tables are enough to compile.
-          : > "$gen/api.inc"; : > "$gen/game-traces.inc"; : > "$gen/unlinked.inc"
+          grep -oh '\bil2cpp_[a-z0-9_]*' build/linux_player/game_assembly.cpp | sort -u | awk '{print "API(" $0 ", " NR*4 ")"}' > "$gen/api.inc"
+          : > "$gen/game-traces.inc"; : > "$gen/unlinked.inc"
           echo '"",' > "$gen/engine-names.inc"
           echo 'constexpr uintptr_t initOffset = 0, initCount = 0;' > "$gen/init.inc"
           status=0
